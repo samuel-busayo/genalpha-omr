@@ -1,0 +1,62 @@
+name: OMR Mobile Foundation CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: mobile
+        run: npm ci --legacy-peer-deps --ignore-scripts
+
+      - name: Lint Verification
+        working-directory: mobile
+        run: npm run lint
+
+      - name: TypeScript Compiler Verification
+        working-directory: mobile
+        run: npm run type-check
+
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: mobile
+        run: npm ci --legacy-peer-deps --ignore-scripts
+
+      - name: Run Test Suite
+        working-directory: mobile
+        run: npm run test
+
+      - name: Expo Doctor Diagnostic Check
+        working-directory: mobile
+        run: npm run doctor

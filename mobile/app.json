@@ -1,0 +1,76 @@
+{
+  "expo": {
+    "name": "GenAlpha OMR",
+    "slug": "genalpha-omr",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "genalpha-omr",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.genalpha.omr",
+      "infoPlist": {
+        "NSCameraUsageDescription": "GenAlpha OMR requires camera access to scan OMR answer sheets.",
+        "NSPhotoLibraryUsageDescription": "GenAlpha OMR requires photo library access to save scan images."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundColor": "#570013"
+      },
+      "package": "com.genalpha.omr",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE"
+      ],
+      "usesCleartextTraffic": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "GenAlpha OMR uses Face ID to secure examiner credentials."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "GenAlpha OMR requires camera access to scan OMR answer sheets.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "backgroundColor": "#570013",
+          "resizeMode": "contain"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "genalpha-omr-placeholder"
+      }
+    }
+  }
+}

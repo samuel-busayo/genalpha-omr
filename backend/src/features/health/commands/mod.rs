@@ -1,0 +1,2 @@
+//! CQRS Commands for health.
+

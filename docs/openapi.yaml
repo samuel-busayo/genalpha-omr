@@ -1,0 +1,590 @@
+openapi: 3.1.0
+info:
+  title: GenAlpha OMR API
+  version: 1.0.0
+  description: Enterprise standalone offline-first OMR examination management platform.
+  contact:
+    name: GenAlpha EdTech Solution Ltd.
+servers:
+  - url: https://api.omr.genalphaedtech.com/api/v1
+    description: Production Server
+  - url: http://localhost:8080/api/v1
+    description: Local Development Server
+
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      tags: [System]
+      responses:
+        "200":
+          description: OK
+
+  /auth/login:
+    post:
+      summary: Authenticate a user
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+
+  /auth/register:
+    post:
+      summary: Register a new school and tenant
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "200":
+          description: Automatically logs in the user and returns tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+
+  /auth/refresh:
+    post:
+      summary: Refresh an access token
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+
+  /auth/forgot-password:
+    post:
+      summary: Queue a password reset email
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+      responses:
+        "200":
+          description: Always returns success to prevent enumeration
+
+  /auth/reset-password:
+    post:
+      summary: Reset a password using a token
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+      responses:
+        "200":
+          description: Password updated successfully
+
+  /academic/sessions:
+    post:
+      summary: Create an academic session
+      tags: [Academic]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                start_date:
+                  type: string
+                  format: date
+                end_date:
+                  type: string
+                  format: date
+      responses:
+        "200":
+          description: Session created
+    get:
+      summary: List academic sessions
+      tags: [Academic]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+
+  /academic/classes:
+    post:
+      summary: Create a class
+      tags: [Academic]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                arms:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Class created
+    get:
+      summary: List classes
+      tags: [Academic]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+
+  /academic/subjects:
+    post:
+      summary: Create a subject
+      tags: [Academic]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                code:
+                  type: string
+      responses:
+        "200":
+          description: Subject created
+    get:
+      summary: List subjects
+      tags: [Academic]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+
+  /students:
+    post:
+      summary: Create a student
+      tags: [Students]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name:
+                  type: string
+                admission_number:
+                  type: string
+                gender:
+                  type: string
+                class_id:
+                  type: string
+                  format: uuid
+                arm:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        "200":
+          description: Student created with auto-generated OMR ID
+    get:
+      summary: List and search students
+      tags: [Students]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+
+  /students/{id}:
+    get:
+      summary: Get student profile
+      tags: [Students]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+
+  /students/import/validate:
+    post:
+      summary: Validate a CSV import payload
+      tags: [Students]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Validation and duplicate detection preview returned
+
+  /students/import/commit:
+    post:
+      summary: Commit a validated import payload
+      tags: [Students]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Students imported
+
+  /exams:
+    post:
+      summary: Create an exam blueprint
+      tags: [Exams]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                session_id:
+                  type: string
+                  format: uuid
+                class_id:
+                  type: string
+                  format: uuid
+                subject_id:
+                  type: string
+                  format: uuid
+                question_count:
+                  type: integer
+                option_mode:
+                  type: string
+                score_per_question:
+                  type: number
+      responses:
+        "200":
+          description: Exam blueprint created
+    get:
+      summary: List exams
+      tags: [Exams]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+
+  /exams/{id}/validate:
+    post:
+      summary: Run the validation pipeline
+      tags: [Exams]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Validation checklist and new status returned
+
+  /exams/{id}/answer_key:
+    put:
+      summary: Update the exam answer key
+      tags: [Exams]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answer_key:
+                  type: object
+      responses:
+        "200":
+          description: Answer key updated
+
+  /omr/exams/{id}/render_preview:
+    post:
+      summary: Render a synchronous PDF preview of the OMR layout
+      tags: [OMR Generation]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Base64 encoded PDF and SVG QR payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pdf_base64:
+                    type: string
+                  qr_svg_preview:
+                    type: string
+
+  /omr/exams/{id}/start_bulk_render:
+    post:
+      summary: Dispatch an async job to render all student OMR sheets
+      tags: [OMR Generation]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Render Job ID returned
+
+  /packages:
+    get:
+      summary: List exam packages
+      tags: [Packages]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+
+  /packages/{id}:
+    get:
+      summary: Get package details and history
+      tags: [Packages]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+
+  /packages/exam/{exam_id}/generate:
+    post:
+      summary: Generate a new package version for an exam
+      tags: [Packages]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: exam_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Package generation started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  package_id:
+                    type: string
+                  status:
+                    type: string
+
+  /packages/{id}/download:
+    get:
+      summary: Download the package ZIP file
+      tags: [Packages]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: ZIP file stream
+
+  /packages/{id}/revoke:
+    post:
+      summary: Revoke a package to prevent usage
+      tags: [Packages]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Package revoked
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    RegisterRequest:
+      type: object
+      required:
+        - school_name
+        - slug
+        - full_name
+        - email
+        - password
+        - contact_email
+      properties:
+        school_name:
+          type: string
+        slug:
+          type: string
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        contact_email:
+          type: string
+          format: email
+
+    LoginResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            user:
+              $ref: "#/components/schemas/AuthUser"
+            tokens:
+              $ref: "#/components/schemas/AuthTokens"
+
+    AuthUser:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        full_name:
+          type: string
+        role:
+          type: string
+          enum: [super_admin, admin, examiner, viewer]
+
+    AuthTokens:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          example: 3600
+
+security:
+  - bearerAuth: []

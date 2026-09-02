@@ -1,0 +1,11 @@
+{
+  "name": "@genalpha-omr/types",
+  "version": "0.1.0",
+  "description": "Shared TypeScript domain types for GenAlpha OMR",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -1,0 +1,34 @@
+# Render deployment configuration
+# https://render.com/docs/yaml-spec
+
+services:
+  - type: web
+    name: genalpha-omr-api
+    runtime: rust
+    plan: starter
+    region: frankfurt
+    branch: main
+    buildCommand: cargo build --release --bin server
+    startCommand: ./target/release/server
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: BIND_ADDRESS
+        value: 0.0.0.0:10000
+      - key: DATABASE_URL
+        sync: false   # Set manually in Render dashboard
+      - key: JWT_SECRET
+        sync: false
+      - key: PACKAGE_SIGNING_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://app.omr.genalphaedtech.com
+      - key: SUPER_ADMIN_HOST
+        value: admin-omr.genalphaedtech.com
+      - key: DATABASE_MAX_CONNECTIONS
+        value: "10"
+      - key: RUST_LOG
+        value: genalpha_omr_api=info,tower_http=warn

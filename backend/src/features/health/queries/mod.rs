@@ -1,0 +1,2 @@
+//! CQRS Queries for health.
+
