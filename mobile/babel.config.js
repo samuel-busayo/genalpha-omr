@@ -14,11 +14,6 @@ module.exports = function (api) {
     presets: [
       ['babel-preset-expo', { jsxImportSource: 'nativewind' }],
     ],
-    plugins: [
-      // NativeWind must be first
-      'nativewind/babel',
-      // Reanimated must be last
-      'react-native-reanimated/plugin',
-    ],
+    plugins: [],
   };
 };
