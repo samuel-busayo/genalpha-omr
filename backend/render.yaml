@@ -25,9 +25,9 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: CORS_ALLOWED_ORIGINS
-        value: https://app.omr.genalphaedtech.com
+        value: https://omr.genalphaedtech.com,https://app.omr.genalphaedtech.com,https://admin.omr.genalphaedtech.com,http://localhost:5173
       - key: SUPER_ADMIN_HOST
-        value: admin-omr.genalphaedtech.com
+        value: admin.omr.genalphaedtech.com
       - key: DATABASE_MAX_CONNECTIONS
         value: "10"
       - key: RUST_LOG

@@ -108,12 +108,58 @@ This guide walks you through deploying the complete **GenAlpha OMR Platform** us
 
 ---
 
-## Step 4: Testing from Ground Zero
+## Step 4: Custom Subdomains Configuration (`genalphaedtech.com`)
 
-Now that the portal and backend are live with a fresh database, you can test every workflow end-to-end:
+To expose the complete system under your domain `genalphaedtech.com`, configure the following DNS records in your DNS provider (Cloudflare, Namecheap, GoDaddy, Route 53, etc.):
+
+### 1. DNS Records Table
+
+| Type | Name / Subdomain | Target / Value | Purpose |
+| :--- | :--- | :--- | :--- |
+| **CNAME** | `omr` | `cname.vercel-dns.com` | **Web Portal Dashboard** (`https://omr.genalphaedtech.com`) |
+| **CNAME** | `api.omr` | `[your-app-name].onrender.com` | **Backend API** (`https://api.omr.genalphaedtech.com`) |
+| **CNAME** | `admin.omr` | `cname.vercel-dns.com` | **Super Admin Portal** (`https://admin.omr.genalphaedtech.com`) |
+
+---
+
+### 2. Vercel Custom Domain Setup (Web Portal)
+1. Go to your **Vercel Project Dashboard** → **Settings** → **Domains**.
+2. Add `omr.genalphaedtech.com` and `admin.omr.genalphaedtech.com`.
+3. Vercel will automatically verify the DNS CNAME records and issue free automated SSL certificates (Let's Encrypt).
+
+---
+
+### 3. Render Custom Domain Setup (Backend API)
+1. Go to your **Render Web Service Dashboard** → **Settings** → **Custom Domains**.
+2. Add `api.omr.genalphaedtech.com`.
+3. Render will verify the CNAME record and provision an SSL certificate.
+
+---
+
+### 4. Production Environment Alignment
+Once your subdomains are active:
+- **Backend Environment (`Render`)**:
+  ```env
+  CORS_ALLOWED_ORIGINS=https://omr.genalphaedtech.com,https://app.omr.genalphaedtech.com,https://admin.omr.genalphaedtech.com,http://localhost:5173
+  SUPER_ADMIN_HOST=admin.omr.genalphaedtech.com
+  ```
+- **Frontend Environment (`Vercel`)**:
+  ```env
+  VITE_API_URL=https://api.omr.genalphaedtech.com/api/v1
+  ```
+- **Mobile App (`APK / Expo`)**:
+  ```env
+  EXPO_PUBLIC_API_BASE_URL=https://api.omr.genalphaedtech.com/api/v1
+  ```
+
+---
+
+## Step 5: Testing from Ground Zero
+
+Now that the portal and backend are live with a fresh database and subdomains, you can test every workflow end-to-end:
 
 1. **Register Institution**:
-   - Visit `https://your-portal.vercel.app/register`
+   - Visit `https://omr.genalphaedtech.com/register`
    - Enter your school details (e.g., *Apex International College*) and admin account credentials.
 2. **Onboarding Setup Wizard**:
    - Complete the setup wizard: configure academic sessions (e.g., `2024/2025`), terms, classes (e.g., `JSS 1`, `SSS 2`), and subjects.
@@ -140,4 +186,6 @@ Now that the portal and backend are live with a fresh database, you can test eve
 - [x] Production environment templates configured ([`frontend/.env.production`](file:///c:/Users/sammy_coord/genalpha_omr/frontend/.env.production))
 - [x] Dockerfile & Nginx fallback created ([`frontend/Dockerfile`](file:///c:/Users/sammy_coord/genalpha_omr/frontend/Dockerfile), [`frontend/nginx.conf`](file:///c:/Users/sammy_coord/genalpha_omr/frontend/nginx.conf))
 - [x] Backend Render blueprint verified ([`backend/render.yaml`](file:///c:/Users/sammy_coord/genalpha_omr/backend/render.yaml))
+- [x] Subdomain topology mapped for `genalphaedtech.com`
 - [x] Standalone Android APK ready in [`mobile/builds/`](file:///c:/Users/sammy_coord/genalpha_omr/mobile/builds/genalpha-omr-v1.0.0.apk)
+
