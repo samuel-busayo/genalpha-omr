@@ -11,7 +11,6 @@ import {
   BookOpen, 
   Clock, 
   ChevronRight, 
-  FolderKanban,
   BookMarked,
   QrCode
 } from "lucide-react";

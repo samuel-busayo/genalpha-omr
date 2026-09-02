@@ -6,7 +6,6 @@ import {
   BookOpen,
   FileText,
   GraduationCap,
-  Package,
   BarChart3,
   Settings,
   UserCheck,

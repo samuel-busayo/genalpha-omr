@@ -6,13 +6,11 @@ import axios from "axios";
 import {
   Smartphone,
   QrCode,
-  Download,
   Play,
   CheckCircle,
   FileDown,
   Loader2,
   AlertTriangle,
-  Tablet,
   Check
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -118,7 +116,7 @@ export function OMRMarkingPage() {
 
   // Helper to compute SHA-256 of string/bytes
   const computeSha256 = async (bytes: Uint8Array): Promise<string> => {
-    const hashBuffer = await crypto.subtle.digest("SHA-256", bytes);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
   };
