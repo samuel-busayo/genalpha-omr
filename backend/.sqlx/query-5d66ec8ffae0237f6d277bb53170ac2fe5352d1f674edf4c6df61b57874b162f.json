@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT \n            ep.id,\n            e.title as exam_title,\n            ep.version,\n            ep.status,\n            ep.package_hash,\n            ep.digital_signature,\n            ep.created_at,\n            ep.file_url,\n            (SELECT COUNT(*) FROM students s WHERE s.class_id = e.class_id AND s.tenant_id = ep.tenant_id AND s.status = 'active') as \"student_count!\"\n        FROM exam_packages ep\n        JOIN exams e ON ep.exam_id = e.id\n        WHERE ep.id = $1 AND ep.tenant_id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "exam_title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "package_hash",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "digital_signature",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "file_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "student_count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "5d66ec8ffae0237f6d277bb53170ac2fe5352d1f674edf4c6df61b57874b162f"
+}

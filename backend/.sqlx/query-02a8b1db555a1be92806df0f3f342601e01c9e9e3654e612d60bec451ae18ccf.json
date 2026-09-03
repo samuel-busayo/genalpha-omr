@@ -1,0 +1,119 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT \n            id, \n            title, \n            session_id, \n            class_id, \n            subject_id, \n            question_count, \n            option_mode, \n            score_per_question::float8 as \"score_per_question!\", \n            answer_key, \n            status, \n            instructions, \n            package_version, \n            created_at, \n            updated_at,\n            exam_date,\n            duration_mins,\n            term\n        FROM exams\n        WHERE id = $1 AND tenant_id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "session_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "class_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "subject_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "question_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 6,
+        "name": "option_mode",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "score_per_question!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 8,
+        "name": "answer_key",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 9,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "instructions",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "package_version",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 13,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 14,
+        "name": "exam_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 15,
+        "name": "duration_mins",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 16,
+        "name": "term",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "02a8b1db555a1be92806df0f3f342601e01c9e9e3654e612d60bec451ae18ccf"
+}

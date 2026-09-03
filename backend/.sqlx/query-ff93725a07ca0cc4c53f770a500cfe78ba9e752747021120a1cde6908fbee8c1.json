@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE students\n        SET status = 'active', updated_at = NOW()\n        WHERE tenant_id = $1 AND id = ANY($2)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ff93725a07ca0cc4c53f770a500cfe78ba9e752747021120a1cde6908fbee8c1"
+}

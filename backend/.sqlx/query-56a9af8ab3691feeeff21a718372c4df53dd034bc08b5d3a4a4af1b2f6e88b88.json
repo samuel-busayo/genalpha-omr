@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM subject_assignments WHERE class_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "56a9af8ab3691feeeff21a718372c4df53dd034bc08b5d3a4a4af1b2f6e88b88"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE academic_sessions SET is_active = false, status = 'draft' WHERE tenant_id = $1 AND is_active = true",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "502f3ed0ba5b765d1cdbbeca06c218d0e9b10e95c1883a57e6a39a1e37e1f5cf"
+}

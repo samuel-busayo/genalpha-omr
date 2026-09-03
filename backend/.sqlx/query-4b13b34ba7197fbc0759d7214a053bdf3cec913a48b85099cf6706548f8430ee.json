@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE result_packages SET status = 'approved', approved_by = $1, approved_at = NOW(), updated_at = NOW()\n         WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4b13b34ba7197fbc0759d7214a053bdf3cec913a48b85099cf6706548f8430ee"
+}

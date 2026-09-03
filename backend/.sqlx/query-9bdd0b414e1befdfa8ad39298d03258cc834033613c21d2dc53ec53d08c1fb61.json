@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE exams\n        SET \n            title = $1, \n            session_id = $2, \n            class_id = $3, \n            subject_id = $4, \n            question_count = $5, \n            option_mode = $6, \n            score_per_question = $7::float8::numeric, \n            instructions = $8,\n            exam_date = $9,\n            duration_mins = $10,\n            term = $11,\n            updated_at = NOW()\n        WHERE id = $12 AND tenant_id = $13\n        RETURNING answer_key, status, package_version, created_at, updated_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "answer_key",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "package_version",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 4,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Float8",
+        "Text",
+        "Date",
+        "Int4",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9bdd0b414e1befdfa8ad39298d03258cc834033613c21d2dc53ec53d08c1fb61"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE students\n        SET class_id = $1, arm = NULL, updated_at = NOW()\n        WHERE tenant_id = $2 AND id = ANY($3)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1246775d484c215e2a1736ab75c3cd1c8c4ba0d941989161724ada66a28e568c"
+}

@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, theme_primary, theme_secondary, address, contact_email, contact_phone, logo_url FROM tenants WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "theme_primary",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "theme_secondary",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "address",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "contact_email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "contact_phone",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "logo_url",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c9dc5f313110b0715cd88f5be309210da27dd5e4d269dc5d2e4b7350aa07fea2"
+}

@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT s.id, s.omr_id, s.full_name, s.admission_number, s.gender, s.class_id, c.name as class_name, s.arm, s.status, s.notes, s.created_at\n        FROM students s\n        JOIN classes c ON s.class_id = c.id\n        WHERE s.id = $1 AND s.tenant_id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "omr_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "full_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "admission_number",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "gender",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "class_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 6,
+        "name": "class_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "arm",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "notes",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "cf0c6b5c30c9f17ec0f6a4063461bdd9d113235ce624cb38c5967cff3c46c968"
+}

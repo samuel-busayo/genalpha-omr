@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE classes SET status = 'active', updated_at = NOW() WHERE id = $1 AND tenant_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e3b4b337e65589e4c51d0944e760f6db9958965bd03e422c6ecd2ddbe0f11c0c"
+}

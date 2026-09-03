@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE tenants\n        SET name = $1,\n            theme_primary = COALESCE($2, theme_primary),\n            theme_secondary = COALESCE($3, theme_secondary),\n            address = $4,\n            contact_email = COALESCE($5, contact_email),\n            contact_phone = $6,\n            updated_at = NOW()\n        WHERE id = $7\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "018c2616a464e51dae629da76be91d292ebc3414d73666f075e59ca7957d2b20"
+}

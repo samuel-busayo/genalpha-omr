@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE result_packages SET status = 'published', published_at = NOW(), updated_at = NOW()\n         WHERE id = $1 AND tenant_id = $2 AND status = 'approved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e88e6ff3e36bd712a14942d3346c025d231a79da2b3359b333121a748d33eaf5"
+}

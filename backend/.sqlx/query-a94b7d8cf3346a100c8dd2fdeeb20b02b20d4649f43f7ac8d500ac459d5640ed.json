@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT \n            e.id, \n            e.title, \n            e.session_id, \n            s.name as session_name,\n            e.class_id, \n            c.name as class_name,\n            e.subject_id, \n            sub.name as subject_name,\n            e.question_count, \n            e.option_mode, \n            e.score_per_question::float8 as \"score_per_question!\",\n            e.status, \n            e.created_at,\n            e.exam_date,\n            e.duration_mins,\n            e.term\n        FROM exams e\n        JOIN academic_sessions s ON e.session_id = s.id\n        JOIN classes c ON e.class_id = c.id\n        JOIN subjects sub ON e.subject_id = sub.id\n        WHERE e.tenant_id = $1\n          AND ($2::boolean IS NOT TRUE OR s.is_active = true)\n        ORDER BY e.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "session_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "session_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "class_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "class_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "subject_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 7,
+        "name": "subject_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "question_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "option_mode",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "score_per_question!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 11,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 13,
+        "name": "exam_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 14,
+        "name": "duration_mins",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 15,
+        "name": "term",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a94b7d8cf3346a100c8dd2fdeeb20b02b20d4649f43f7ac8d500ac459d5640ed"
+}

@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO tenant_sequences (tenant_id, sequence_name, current_value)\n                VALUES ($1, 'student_omr_id', 1)\n                ON CONFLICT (tenant_id, sequence_name) \n                DO UPDATE SET current_value = tenant_sequences.current_value + 1, updated_at = NOW()\n                RETURNING current_value\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "current_value",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "77863aa979c7693aa85e0b8eaeea181d0b0e3e02b4f66c93f2d27851772fadf0"
+}

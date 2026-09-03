@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO subjects (id, tenant_id, name, code, status)\n        VALUES ($1, $2, $3, $4, 'active')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b519fe8077f87a56f125a8f1615fcb77128878c9e662658887b07fb4b02149ea"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE result_packages SET status = 'rejected', rejected_reason = $1, updated_at = NOW()\n         WHERE id = $2 AND tenant_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ab0bfe6174738f676873efe65e63e7a4b44fa46025aa722d5bfac6bfa0b42f3"
+}

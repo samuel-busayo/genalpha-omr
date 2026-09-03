@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO audit_logs (id, tenant_id, user_id, action, resource_type, resource_id)\n        VALUES ($1, $2, $3, 'user_login', 'user', $3)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f03247678745490cf8e5d1275513d45c31e8d300058e05cd430a3d9766f71e57"
+}
