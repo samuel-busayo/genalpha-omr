@@ -54,6 +54,7 @@ pub struct Config {
 
     // ── Email (Resend) ────────────────────────────────────────────────────────
     /// Resend API key.
+    #[serde(default)]
     pub resend_api_key: String,
 
     /// From address for all transactional emails.
