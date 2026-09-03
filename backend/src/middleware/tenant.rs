@@ -114,6 +114,18 @@ where
         let mut inner = self.inner.clone();
 
         Box::pin(async move {
+            // ── Health check bypass ───────────────────────────────────────────
+            // Health/liveness/readiness probes must always pass regardless of
+            // host header. Inject SuperAdmin and skip DB lookup entirely.
+            let path = req.uri().path();
+            if path == "/api/v1/health"
+                || path == "/api/v1/live"
+                || path == "/api/v1/ready"
+            {
+                req.extensions_mut().insert(ResolvedTenant::SuperAdmin);
+                return inner.call(req).await;
+            }
+
             // Extract Host header (checking x-forwarded-host first to handle proxies like Vite or Nginx)
             let host = req
                 .headers()
@@ -136,6 +148,7 @@ where
             let resolved = if host_no_port == super_admin_host
                 || host_no_port == "localhost"
                 || host_no_port.starts_with("127.")
+                || host_no_port.ends_with(".onrender.com")  // Render internal / direct service URL
             {
                 // Super admin or local development — no tenant required
                 ResolvedTenant::SuperAdmin
