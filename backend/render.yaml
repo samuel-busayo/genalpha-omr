@@ -8,6 +8,7 @@ services:
     plan: starter
     region: frankfurt
     branch: main
+    rootDir: backend
     buildCommand: cargo build --release --bin server
     startCommand: ./target/release/server
     healthCheckPath: /api/v1/health
