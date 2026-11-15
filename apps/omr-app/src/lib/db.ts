@@ -1,0 +1,918 @@
+import type { Examiner, SchoolConfig } from "./auth";
+import type { LocalGradedSheetRecord, OmrExamPackage } from "./omr/ScoringEngine";
+
+type SqlDbHandle = {
+    execute: (query: string, bindValues?: unknown[]) => Promise<unknown>;
+    select: <T = Record<string, unknown>>(
+        query: string,
+        bindValues?: unknown[]
+    ) => Promise<T[]>;
+};
+
+let dbPromise: Promise<SqlDbHandle | null> | null = null;
+const migratedSchools = new Set<string>();
+
+function isTauriRuntime(): boolean {
+    return typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__);
+}
+
+async function getSqliteDb(): Promise<SqlDbHandle | null> {
+    if (!isTauriRuntime()) return null;
+    if (!dbPromise) {
+        dbPromise = (async () => {
+            try {
+                const mod = await import("@tauri-apps/plugin-sql");
+                const Database = mod.default;
+                const db = await Database.load("sqlite:omr_engine.db");
+                await initSchema(db);
+                return db;
+            } catch (err) {
+                console.warn("[OMR-DB] Falling back from SQLite plugin:", err);
+                return null;
+            }
+        })();
+    }
+    return dbPromise;
+}
+
+async function initSchema(db: SqlDbHandle) {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS schools (
+            subdomain TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            logo_url TEXT,
+            theme_primary TEXT,
+            theme_secondary TEXT,
+            is_multi_campus INTEGER DEFAULT 0,
+            campuses_json TEXT,
+            campus_id TEXT,
+            updated_at TEXT NOT NULL
+        );
+    `);
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS examiner_sessions (
+            user_id TEXT PRIMARY KEY,
+            school_id TEXT NOT NULL,
+            examiner_code TEXT,
+            name TEXT NOT NULL,
+            email TEXT,
+            role TEXT,
+            school_name TEXT,
+            campus_name TEXT,
+            token TEXT NOT NULL,
+            offline_pin_hash TEXT,
+            offline_pin_salt TEXT,
+            last_login_at TEXT NOT NULL
+        );
+    `);
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS exams (
+            id TEXT PRIMARY KEY,
+            school_id TEXT NOT NULL,
+            exam_code TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT,
+            marking_mode TEXT,
+            assignment_scope TEXT,
+            is_assigned_to_me INTEGER DEFAULT 0,
+            assigned_examiner_id TEXT,
+            assigned_examiner_name TEXT,
+            session_name TEXT,
+            term_name TEXT,
+            duration_minutes INTEGER DEFAULT 60,
+            subject_name TEXT,
+            subject_code TEXT,
+            class_name TEXT,
+            class_arm_name TEXT,
+            total_questions INTEGER NOT NULL,
+            options_count INTEGER NOT NULL,
+            total_marks REAL NOT NULL,
+            passing_score REAL DEFAULT 50,
+            scoring_type TEXT,
+            negative_mark_value REAL DEFAULT 0,
+            multiple_bubble_rule TEXT,
+            unanswered_rule TEXT,
+            answer_key_json TEXT NOT NULL,
+            layout_config_json TEXT,
+            grade_rules_json TEXT,
+            graded_sheets_count INTEGER DEFAULT 0,
+            package_version INTEGER DEFAULT 1,
+            package_hash TEXT,
+            signature TEXT,
+            updated_at TEXT NOT NULL
+        );
+    `);
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS exam_candidates (
+            id TEXT PRIMARY KEY,
+            exam_id TEXT NOT NULL,
+            school_id TEXT NOT NULL,
+            full_name TEXT NOT NULL,
+            admission_number TEXT NOT NULL,
+            sheet_barcode TEXT,
+            UNIQUE(exam_id, admission_number)
+        );
+    `);
+
+    await db.execute(`
+        CREATE INDEX IF NOT EXISTS idx_cand_barcode
+        ON exam_candidates(exam_id, sheet_barcode);
+    `);
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS graded_sheets (
+            id TEXT PRIMARY KEY,
+            exam_id TEXT NOT NULL,
+            exam_code TEXT NOT NULL,
+            exam_title TEXT NOT NULL,
+            school_id TEXT NOT NULL,
+            student_id TEXT,
+            student_identifier TEXT NOT NULL,
+            student_name TEXT NOT NULL,
+            sheet_barcode TEXT,
+            answers_json TEXT NOT NULL,
+            extracted_answers_json TEXT,
+            raw_score REAL NOT NULL,
+            total_marks REAL NOT NULL,
+            max_score REAL,
+            percentage REAL NOT NULL,
+            grade TEXT,
+            correct_count INTEGER DEFAULT 0,
+            wrong_count INTEGER DEFAULT 0,
+            blank_count INTEGER DEFAULT 0,
+            invalid_count INTEGER DEFAULT 0,
+            confidence REAL DEFAULT 1,
+            flagged_for_review INTEGER DEFAULT 0,
+            flag_reasons_json TEXT,
+            scan_metadata_json TEXT,
+            average_confidence REAL,
+            flagged_questions_json TEXT,
+            is_manual_override INTEGER DEFAULT 0,
+            synced INTEGER DEFAULT 0,
+            conflict_flagged INTEGER DEFAULT 0,
+            sync_error TEXT,
+            scanned_at TEXT NOT NULL,
+            synced_at TEXT
+        );
+    `);
+
+    await db.execute(`
+        CREATE INDEX IF NOT EXISTS idx_sheets_school_sync
+        ON graded_sheets(school_id, synced);
+    `);
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            school_id TEXT,
+            user_id TEXT,
+            action TEXT NOT NULL,
+            details_json TEXT,
+            created_at TEXT NOT NULL
+        );
+    `);
+}
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+    if (typeof raw !== "string" || !raw.trim()) return fallback;
+    try {
+        return JSON.parse(raw) as T;
+    } catch {
+        return fallback;
+    }
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+    if (typeof crypto !== "undefined" && crypto.subtle) {
+        const bytes = new TextEncoder().encode(input);
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, "0"))
+            .join("");
+    }
+    // Minimal deterministic fallback if crypto.subtle unavailable
+    let hash = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+        hash ^= input.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * Migrate existing settings.json data (exams & pending sheets) into SQLite once per schoolId.
+ */
+async function ensureLegacyMigrationForSchool(db: SqlDbHandle, schoolId: string) {
+    if (migratedSchools.has(schoolId)) return;
+    migratedSchools.add(schoolId);
+
+    try {
+        const existingFlag = await db.select<{ id: number }>(
+            `SELECT id FROM audit_logs WHERE school_id = ? AND action = ? LIMIT 1`,
+            [schoolId, "MIGRATED_LEGACY_STORE"]
+        );
+        if (existingFlag.length > 0) return;
+
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+
+        const legacyExams = await store.get<OmrExamPackage[]>(`local_exams_${schoolId}`);
+        if (Array.isArray(legacyExams) && legacyExams.length > 0) {
+            await upsertExamPackages(schoolId, legacyExams);
+        }
+
+        const legacySheets = await store.get<LocalGradedSheetRecord[]>(
+            `graded_sheets_${schoolId}`
+        );
+        if (Array.isArray(legacySheets) && legacySheets.length > 0) {
+            for (const sheet of legacySheets) {
+                await upsertGradedSheetRow(db, schoolId, sheet);
+            }
+        }
+
+        await db.execute(
+            `INSERT INTO audit_logs (school_id, action, details_json, created_at) VALUES (?, ?, ?, ?)`,
+            [
+                schoolId,
+                "MIGRATED_LEGACY_STORE",
+                JSON.stringify({
+                    exams: legacyExams?.length || 0,
+                    sheets: legacySheets?.length || 0,
+                }),
+                new Date().toISOString(),
+            ]
+        );
+    } catch {
+        // Legacy store not present or unreadable
+    }
+}
+
+// ============================================================================
+// SCHOOL CONFIG STORAGE
+// ============================================================================
+
+export async function dbSaveSchoolConfig(config: SchoolConfig): Promise<void> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set("schoolConfig", config);
+            await store.save();
+        } catch {
+            localStorage.setItem("omr_school_config", JSON.stringify(config));
+        }
+        return;
+    }
+
+    await db.execute(`DELETE FROM schools`);
+    await db.execute(
+        `INSERT OR REPLACE INTO schools
+        (subdomain, name, logo_url, theme_primary, theme_secondary, is_multi_campus, campuses_json, campus_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+            config.subdomain,
+            config.name,
+            config.logoUrl || null,
+            config.themePrimary || null,
+            config.themeSecondary || null,
+            config.isMultiCampus ? 1 : 0,
+            config.campuses ? JSON.stringify(config.campuses) : null,
+            config.campusId || null,
+            new Date().toISOString(),
+        ]
+    );
+}
+
+export async function dbGetSchoolConfig(): Promise<SchoolConfig | null> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            return (await store.get<SchoolConfig>("schoolConfig")) || null;
+        } catch {
+            const raw = localStorage.getItem("omr_school_config");
+            return raw ? (JSON.parse(raw) as SchoolConfig) : null;
+        }
+    }
+
+    const rows = await db.select<Record<string, unknown>>(
+        `SELECT * FROM schools ORDER BY updated_at DESC LIMIT 1`
+    );
+    if (rows.length > 0) {
+        const r = rows[0]!;
+        return {
+            subdomain: String(r.subdomain || ""),
+            name: String(r.name || ""),
+            logoUrl: r.logo_url ? String(r.logo_url) : undefined,
+            themePrimary: r.theme_primary ? String(r.theme_primary) : undefined,
+            themeSecondary: r.theme_secondary ? String(r.theme_secondary) : undefined,
+            isMultiCampus: Boolean(r.is_multi_campus),
+            campuses: safeJsonParse(r.campuses_json, undefined),
+            campusId: r.campus_id ? String(r.campus_id) : undefined,
+        };
+    }
+
+    // One-time fallback migrate from plugin-store if SQLite schools table empty
+    try {
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+        const legacy = await store.get<SchoolConfig>("schoolConfig");
+        if (legacy) {
+            await dbSaveSchoolConfig(legacy);
+            return legacy;
+        }
+    } catch {
+        // Ignore
+    }
+    return null;
+}
+
+export async function dbClearSchoolConfig(): Promise<void> {
+    const db = await getSqliteDb();
+    if (db) {
+        await db.execute(`DELETE FROM schools`);
+    }
+    try {
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+        await store.delete("schoolConfig");
+        await store.save();
+    } catch {
+        localStorage.removeItem("omr_school_config");
+    }
+}
+
+// ============================================================================
+// EXAMINER SESSION & OFFLINE PIN VERIFIER
+// ============================================================================
+
+export async function dbSaveSession(examiner: Examiner, token: string): Promise<void> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set("examiner", examiner);
+            await store.set("token", token);
+            await store.save();
+        } catch {
+            localStorage.setItem("omr_examiner_auth", JSON.stringify({ examiner, token }));
+        }
+        return;
+    }
+
+    const existing = await db.select<{ offline_pin_hash: string | null; offline_pin_salt: string | null }>(
+        `SELECT offline_pin_hash, offline_pin_salt FROM examiner_sessions WHERE user_id = ? LIMIT 1`,
+        [examiner.userId]
+    );
+
+    await db.execute(`DELETE FROM examiner_sessions WHERE user_id != ?`, [examiner.userId]);
+    await db.execute(
+        `INSERT OR REPLACE INTO examiner_sessions
+        (user_id, school_id, examiner_code, name, email, role, school_name, campus_name, token, offline_pin_hash, offline_pin_salt, last_login_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+            examiner.userId,
+            examiner.schoolId,
+            examiner.examinerCode,
+            examiner.name,
+            examiner.email,
+            examiner.role,
+            examiner.schoolName,
+            examiner.campusName || null,
+            token,
+            existing[0]?.offline_pin_hash || null,
+            existing[0]?.offline_pin_salt || null,
+            new Date().toISOString(),
+        ]
+    );
+}
+
+export async function dbGetSession(): Promise<{
+    examiner: Examiner;
+    token: string;
+    hasOfflinePin: boolean;
+} | null> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            const examiner = await store.get<Examiner>("examiner");
+            const token = await store.get<string>("token");
+            if (examiner && token) return { examiner, token, hasOfflinePin: false };
+            return null;
+        } catch {
+            const raw = localStorage.getItem("omr_examiner_auth");
+            if (!raw) return null;
+            const parsed = JSON.parse(raw) as { examiner: Examiner; token: string };
+            return parsed?.examiner && parsed?.token
+                ? { ...parsed, hasOfflinePin: false }
+                : null;
+        }
+    }
+
+    const rows = await db.select<Record<string, unknown>>(
+        `SELECT * FROM examiner_sessions ORDER BY last_login_at DESC LIMIT 1`
+    );
+    if (rows.length > 0) {
+        const r = rows[0]!;
+        return {
+            examiner: {
+                id: String(r.user_id),
+                userId: String(r.user_id),
+                schoolId: String(r.school_id),
+                examinerCode: String(r.examiner_code || ""),
+                name: String(r.name || ""),
+                email: String(r.email || ""),
+                role: String(r.role || "EXAMINER"),
+                schoolName: String(r.school_name || ""),
+                campusName: r.campus_name ? String(r.campus_name) : null,
+            },
+            token: String(r.token),
+            hasOfflinePin: Boolean(r.offline_pin_hash),
+        };
+    }
+
+    // Migrate legacy auth once if present
+    try {
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+        const examiner = await store.get<Examiner>("examiner");
+        const token = await store.get<string>("token");
+        if (examiner && token) {
+            await dbSaveSession(examiner, token);
+            return { examiner, token, hasOfflinePin: false };
+        }
+    } catch {
+        // Ignore
+    }
+    return null;
+}
+
+export async function dbClearSession(): Promise<void> {
+    const db = await getSqliteDb();
+    if (db) {
+        await db.execute(`DELETE FROM examiner_sessions`);
+    }
+    try {
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+        await store.delete("examiner");
+        await store.delete("token");
+        await store.save();
+    } catch {
+        localStorage.removeItem("omr_examiner_auth");
+    }
+}
+
+export async function dbSetOfflinePin(userId: string, pin: string): Promise<void> {
+    const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const hash = await sha256Hex(`${salt}:${pin.trim()}`);
+    const db = await getSqliteDb();
+    if (db) {
+        await db.execute(
+            `UPDATE examiner_sessions SET offline_pin_hash = ?, offline_pin_salt = ? WHERE user_id = ?`,
+            [hash, salt, userId]
+        );
+    } else {
+        localStorage.setItem(`omr_offline_pin_${userId}`, JSON.stringify({ hash, salt }));
+    }
+}
+
+export async function dbVerifyOfflinePin(userId: string, pin: string): Promise<boolean> {
+    const db = await getSqliteDb();
+    if (db) {
+        const rows = await db.select<{ offline_pin_hash: string | null; offline_pin_salt: string | null }>(
+            `SELECT offline_pin_hash, offline_pin_salt FROM examiner_sessions WHERE user_id = ? LIMIT 1`,
+            [userId]
+        );
+        const rec = rows[0];
+        if (!rec?.offline_pin_hash || !rec.offline_pin_salt) return false;
+        const candidateHash = await sha256Hex(`${rec.offline_pin_salt}:${pin.trim()}`);
+        return candidateHash === rec.offline_pin_hash;
+    }
+    const raw = localStorage.getItem(`omr_offline_pin_${userId}`);
+    if (!raw) return false;
+    const { hash, salt } = JSON.parse(raw) as { hash: string; salt: string };
+    return (await sha256Hex(`${salt}:${pin.trim()}`)) === hash;
+}
+
+// ============================================================================
+// EXAM PACKAGES & CANDIDATES
+// ============================================================================
+
+export async function upsertExamPackages(
+    schoolId: string,
+    packages: OmrExamPackage[]
+): Promise<void> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set(`local_exams_${schoolId}`, packages);
+            await store.save();
+        } catch {
+            localStorage.setItem(`omr_local_exams_${schoolId}`, JSON.stringify(packages));
+        }
+        return;
+    }
+
+    const now = new Date().toISOString();
+    const keepIds = packages.map((p) => p.id);
+
+    for (const pkg of packages) {
+        await db.execute(
+            `INSERT OR REPLACE INTO exams
+            (id, school_id, exam_code, title, status, marking_mode, assignment_scope, is_assigned_to_me, assigned_examiner_id, assigned_examiner_name, session_name, term_name, duration_minutes, subject_name, subject_code, class_name, class_arm_name, total_questions, options_count, total_marks, passing_score, scoring_type, negative_mark_value, multiple_bubble_rule, unanswered_rule, answer_key_json, layout_config_json, grade_rules_json, graded_sheets_count, package_version, package_hash, signature, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                pkg.id,
+                schoolId,
+                pkg.examCode,
+                pkg.title,
+                pkg.status,
+                pkg.markingMode || "MANUAL",
+                pkg.assignmentScope || "OPEN_CAMPUS",
+                pkg.isAssignedToMe ? 1 : 0,
+                pkg.assignedExaminerId || null,
+                pkg.assignedExaminerName || null,
+                pkg.sessionName || null,
+                pkg.termName || null,
+                pkg.durationMinutes ?? 60,
+                pkg.subjectName,
+                pkg.subjectCode,
+                pkg.className,
+                pkg.classArmName || null,
+                pkg.totalQuestions,
+                pkg.optionsCount,
+                pkg.totalMarks,
+                pkg.passingScore,
+                pkg.scoringType,
+                pkg.negativeMarkValue || 0,
+                pkg.multipleBubbleRule,
+                pkg.unansweredRule,
+                JSON.stringify(pkg.answerKey || {}),
+                JSON.stringify(pkg.layoutConfig || {}),
+                JSON.stringify(pkg.gradeRules || []),
+                pkg.gradedSheetsCount || 0,
+                pkg.packageVersion || 1,
+                pkg.packageHash || "",
+                pkg.signature || "",
+                now,
+            ]
+        );
+
+        await db.execute(`DELETE FROM exam_candidates WHERE exam_id = ?`, [pkg.id]);
+        for (const st of pkg.students || []) {
+            await db.execute(
+                `INSERT OR REPLACE INTO exam_candidates
+                (id, exam_id, school_id, full_name, admission_number, sheet_barcode)
+                VALUES (?, ?, ?, ?, ?, ?)`,
+                [
+                    `${pkg.id}_${st.id}`,
+                    pkg.id,
+                    schoolId,
+                    st.fullName,
+                    st.admissionNumber,
+                    st.sheetBarcode || null,
+                ]
+            );
+        }
+    }
+
+    // Remove exams no longer published/available on server for this school
+    if (keepIds.length > 0) {
+        const placeholders = keepIds.map(() => "?").join(",");
+        await db.execute(
+            `DELETE FROM exams WHERE school_id = ? AND id NOT IN (${placeholders})`,
+            [schoolId, ...keepIds]
+        );
+        await db.execute(
+            `DELETE FROM exam_candidates WHERE school_id = ? AND exam_id NOT IN (${placeholders})`,
+            [schoolId, ...keepIds]
+        );
+    } else {
+        await db.execute(`DELETE FROM exams WHERE school_id = ?`, [schoolId]);
+        await db.execute(`DELETE FROM exam_candidates WHERE school_id = ?`, [schoolId]);
+    }
+}
+
+export async function loadExamPackages(schoolId: string): Promise<OmrExamPackage[]> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            const exams = await store.get<OmrExamPackage[]>(`local_exams_${schoolId}`);
+            return Array.isArray(exams) ? exams : [];
+        } catch {
+            const raw = localStorage.getItem(`omr_local_exams_${schoolId}`);
+            return raw ? (JSON.parse(raw) as OmrExamPackage[]) : [];
+        }
+    }
+
+    await ensureLegacyMigrationForSchool(db, schoolId);
+
+    const examRows = await db.select<Record<string, unknown>>(
+        `SELECT * FROM exams WHERE school_id = ? ORDER BY updated_at DESC`,
+        [schoolId]
+    );
+    const candRows = await db.select<Record<string, unknown>>(
+        `SELECT * FROM exam_candidates WHERE school_id = ?`,
+        [schoolId]
+    );
+
+    const candsByExam = new Map<string, OmrExamPackage["students"]>();
+    for (const c of candRows) {
+        const examId = String(c.exam_id);
+        const list = candsByExam.get(examId) || [];
+        const compositeId = String(c.id);
+        const rawStudentId = compositeId.startsWith(`${examId}_`)
+            ? compositeId.slice(examId.length + 1)
+            : compositeId;
+        list.push({
+            id: rawStudentId,
+            fullName: String(c.full_name || ""),
+            admissionNumber: String(c.admission_number || ""),
+            sheetBarcode: c.sheet_barcode ? String(c.sheet_barcode) : undefined,
+        });
+        candsByExam.set(examId, list);
+    }
+
+    return examRows.map((r) => ({
+        id: String(r.id),
+        examCode: String(r.exam_code),
+        title: String(r.title),
+        status: String(r.status || "PUBLISHED"),
+        markingMode: String(r.marking_mode || "MANUAL"),
+        assignmentScope: (r.assignment_scope as OmrExamPackage["assignmentScope"]) || "OPEN_CAMPUS",
+        isAssignedToMe: Boolean(r.is_assigned_to_me),
+        assignedExaminerId: r.assigned_examiner_id ? String(r.assigned_examiner_id) : null,
+        assignedExaminerName: r.assigned_examiner_name ? String(r.assigned_examiner_name) : null,
+        sessionName: r.session_name ? String(r.session_name) : null,
+        termName: r.term_name ? String(r.term_name) : null,
+        durationMinutes: Number(r.duration_minutes || 60),
+        subjectName: String(r.subject_name || "General"),
+        subjectCode: String(r.subject_code || "GEN"),
+        className: String(r.class_name || ""),
+        classArmName: r.class_arm_name ? String(r.class_arm_name) : null,
+        totalQuestions: Number(r.total_questions || 50),
+        optionsCount: Number(r.options_count || 4),
+        totalMarks: Number(r.total_marks || 100),
+        passingScore: Number(r.passing_score || 50),
+        scoringType: String(r.scoring_type || "EXACT_MATCH"),
+        negativeMarkValue: Number(r.negative_mark_value || 0),
+        multipleBubbleRule: String(r.multiple_bubble_rule || "INVALIDATE"),
+        unansweredRule: String(r.unanswered_rule || "ZERO"),
+        answerKey: safeJsonParse(r.answer_key_json, {}),
+        layoutConfig: safeJsonParse(r.layout_config_json, {}),
+        gradeRules: safeJsonParse(r.grade_rules_json, []),
+        gradedSheetsCount: Number(r.graded_sheets_count || 0),
+        packageVersion: Number(r.package_version || 1),
+        packageHash: String(r.package_hash || ""),
+        signature: String(r.signature || ""),
+        students: candsByExam.get(String(r.id)) || [],
+    }));
+}
+
+// ============================================================================
+// GRADED SHEETS VAULT (OFFLINE QUEUE & HISTORY)
+// ============================================================================
+
+async function upsertGradedSheetRow(
+    db: SqlDbHandle,
+    schoolId: string,
+    sheet: LocalGradedSheetRecord
+) {
+    await db.execute(
+        `INSERT OR REPLACE INTO graded_sheets
+        (id, exam_id, exam_code, exam_title, school_id, student_id, student_identifier, student_name, sheet_barcode, answers_json, extracted_answers_json, raw_score, total_marks, max_score, percentage, grade, correct_count, wrong_count, blank_count, invalid_count, confidence, flagged_for_review, flag_reasons_json, scan_metadata_json, average_confidence, flagged_questions_json, is_manual_override, synced, conflict_flagged, sync_error, scanned_at, synced_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+            sheet.id,
+            sheet.examId,
+            sheet.examCode,
+            sheet.examTitle,
+            schoolId,
+            sheet.studentId || null,
+            sheet.studentIdentifier,
+            sheet.studentName,
+            sheet.sheetBarcode || null,
+            JSON.stringify(sheet.answers || {}),
+            sheet.extractedAnswers ? JSON.stringify(sheet.extractedAnswers) : null,
+            sheet.rawScore,
+            sheet.totalMarks,
+            sheet.maxScore ?? sheet.totalMarks,
+            sheet.percentage,
+            sheet.grade || null,
+            sheet.correctCount,
+            sheet.wrongCount,
+            sheet.blankCount,
+            sheet.invalidCount,
+            sheet.confidence ?? sheet.averageConfidence ?? 1,
+            sheet.flaggedForReview ? 1 : 0,
+            sheet.flagReasons ? JSON.stringify(sheet.flagReasons) : null,
+            sheet.scanMetadata ? JSON.stringify(sheet.scanMetadata) : null,
+            sheet.averageConfidence ?? sheet.confidence ?? 1,
+            sheet.flaggedQuestions ? JSON.stringify(sheet.flaggedQuestions) : null,
+            sheet.isManualOverride ? 1 : 0,
+            sheet.synced ? 1 : 0,
+            sheet.conflictFlagged ? 1 : 0,
+            sheet.syncError || null,
+            sheet.scannedAt,
+            sheet.syncedAt || null,
+        ]
+    );
+}
+
+export async function saveGradedSheetRecord(
+    schoolId: string,
+    sheet: LocalGradedSheetRecord
+): Promise<LocalGradedSheetRecord[]> {
+    const db = await getSqliteDb();
+    if (!db) {
+        const list = await loadGradedSheets(schoolId);
+        const filtered = list.filter((s) => s.id !== sheet.id);
+        const updated = [sheet, ...filtered];
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set(`graded_sheets_${schoolId}`, updated);
+            await store.save();
+        } catch {
+            localStorage.setItem(`omr_graded_sheets_${schoolId}`, JSON.stringify(updated));
+        }
+        return updated;
+    }
+
+    await upsertGradedSheetRow(db, schoolId, sheet);
+    return loadGradedSheets(schoolId);
+}
+
+export async function loadGradedSheets(
+    schoolId: string
+): Promise<LocalGradedSheetRecord[]> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            const list = await store.get<LocalGradedSheetRecord[]>(
+                `graded_sheets_${schoolId}`
+            );
+            return Array.isArray(list) ? list : [];
+        } catch {
+            const raw = localStorage.getItem(`omr_graded_sheets_${schoolId}`);
+            return raw ? (JSON.parse(raw) as LocalGradedSheetRecord[]) : [];
+        }
+    }
+
+    await ensureLegacyMigrationForSchool(db, schoolId);
+
+    const rows = await db.select<Record<string, unknown>>(
+        `SELECT * FROM graded_sheets WHERE school_id = ? ORDER BY scanned_at DESC`,
+        [schoolId]
+    );
+
+    return rows.map((r) => ({
+        id: String(r.id),
+        examId: String(r.exam_id),
+        examCode: String(r.exam_code),
+        examTitle: String(r.exam_title),
+        studentId: r.student_id ? String(r.student_id) : undefined,
+        studentIdentifier: String(r.student_identifier),
+        studentName: String(r.student_name),
+        sheetBarcode: r.sheet_barcode ? String(r.sheet_barcode) : undefined,
+        answers: safeJsonParse(r.answers_json, {}),
+        extractedAnswers: safeJsonParse(r.extracted_answers_json, undefined),
+        rawScore: Number(r.raw_score || 0),
+        totalMarks: Number(r.total_marks || 100),
+        maxScore: r.max_score != null ? Number(r.max_score) : undefined,
+        percentage: Number(r.percentage || 0),
+        grade: r.grade ? String(r.grade) : undefined,
+        correctCount: Number(r.correct_count || 0),
+        wrongCount: Number(r.wrong_count || 0),
+        blankCount: Number(r.blank_count || 0),
+        invalidCount: Number(r.invalid_count || 0),
+        confidence: Number(r.confidence ?? 1),
+        flaggedForReview: Boolean(r.flagged_for_review),
+        flagReasons: safeJsonParse(r.flag_reasons_json, undefined),
+        scanMetadata: safeJsonParse(r.scan_metadata_json, undefined),
+        averageConfidence: r.average_confidence != null ? Number(r.average_confidence) : undefined,
+        flaggedQuestions: safeJsonParse(r.flagged_questions_json, undefined),
+        isManualOverride: Boolean(r.is_manual_override),
+        synced: Boolean(r.synced),
+        conflictFlagged: Boolean(r.conflict_flagged),
+        syncError: r.sync_error ? String(r.sync_error) : null,
+        scannedAt: String(r.scanned_at),
+        syncedAt: r.synced_at ? String(r.synced_at) : null,
+    }));
+}
+
+export async function markSheetsSyncOutcome(
+    schoolId: string,
+    syncedIds: string[],
+    conflictIds: string[] = [],
+    errorMsg?: string | null,
+    failedIds: string[] = []
+): Promise<void> {
+    const db = await getSqliteDb();
+    const now = new Date().toISOString();
+    const conflictSet = new Set(conflictIds);
+
+    if (!db) {
+        const list = await loadGradedSheets(schoolId);
+        const syncedSet = new Set(syncedIds);
+        const failedSet = new Set(failedIds);
+        const updated = list.map((s) => {
+            if (syncedSet.has(s.id)) {
+                return {
+                    ...s,
+                    synced: true,
+                    syncedAt: now,
+                    syncError: null,
+                    conflictFlagged: conflictSet.has(s.id) || s.conflictFlagged,
+                };
+            }
+            if (failedSet.has(s.id)) {
+                return { ...s, syncError: errorMsg || "Sync failed" };
+            }
+            return s;
+        });
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set(`graded_sheets_${schoolId}`, updated);
+            await store.save();
+        } catch {
+            localStorage.setItem(`omr_graded_sheets_${schoolId}`, JSON.stringify(updated));
+        }
+        return;
+    }
+
+    for (const id of syncedIds) {
+        await db.execute(
+            `UPDATE graded_sheets SET synced = 1, conflict_flagged = ?, sync_error = NULL, synced_at = ? WHERE id = ? AND school_id = ?`,
+            [conflictSet.has(id) ? 1 : 0, now, id, schoolId]
+        );
+    }
+    if (errorMsg && failedIds.length > 0) {
+        for (const id of failedIds) {
+            await db.execute(
+                `UPDATE graded_sheets SET sync_error = ? WHERE id = ? AND school_id = ?`,
+                [errorMsg, id, schoolId]
+            );
+        }
+    }
+}
+
+export async function deleteGradedSheetRecord(
+    schoolId: string,
+    sheetId: string
+): Promise<LocalGradedSheetRecord[]> {
+    const db = await getSqliteDb();
+    if (!db) {
+        const list = (await loadGradedSheets(schoolId)).filter((s) => s.id !== sheetId);
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set(`graded_sheets_${schoolId}`, list);
+            await store.save();
+        } catch {
+            localStorage.setItem(`omr_graded_sheets_${schoolId}`, JSON.stringify(list));
+        }
+        return list;
+    }
+
+    await db.execute(`DELETE FROM graded_sheets WHERE id = ? AND school_id = ?`, [
+        sheetId,
+        schoolId,
+    ]);
+    return loadGradedSheets(schoolId);
+}
+
+export async function appendLocalAuditLog(
+    schoolId: string | null,
+    userId: string | null,
+    action: string,
+    details: Record<string, unknown> = {}
+): Promise<void> {
+    const db = await getSqliteDb();
+    if (!db) return;
+    try {
+        await db.execute(
+            `INSERT INTO audit_logs (school_id, user_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)`,
+            [schoolId, userId, action, JSON.stringify(details), new Date().toISOString()]
+        );
+    } catch {
+        // Ignore audit log failure
+    }
+}
+

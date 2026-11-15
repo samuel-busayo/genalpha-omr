@@ -1,0 +1,27 @@
+{
+  "name": "@repo/db",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "generate": "prisma generate",
+    "postinstall": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:backup": "tsx scripts/db-export.ts",
+    "db:restore-tenants": "tsx scripts/restore-tenants.ts"
+  },
+  "devDependencies": {
+    "@prisma/client": "6.19.3",
+    "@types/bcryptjs": "^2.4.6",
+    "prisma": "6.19.3",
+    "tsx": "^4.21.0"
+  },
+  "dependencies": {
+    "@prisma/extension-accelerate": "^3.0.1",
+    "bcryptjs": "^3.0.3"
+  }
+}

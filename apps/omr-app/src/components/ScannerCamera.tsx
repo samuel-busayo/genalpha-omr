@@ -1,0 +1,682 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    Camera,
+    Flashlight,
+    FlashlightOff,
+    ImagePlus,
+    RefreshCw,
+    ScanLine,
+    X,
+    ZoomIn,
+    AlertCircle,
+    CheckCircle2,
+    Sparkles,
+} from "lucide-react";
+import type {
+    ExpectedExamHint,
+    LiveFrameProbeResult,
+    ProcessedOmrSheetResult,
+} from "../lib/omr/OmrVisionPipeline";
+import type {
+    VisionWorkerRequest,
+    VisionWorkerResponse,
+} from "../workers/omrVisionWorker";
+
+interface ScannerCameraProps {
+    expectedExam: ExpectedExamHint;
+    autoCaptureEnabled?: boolean;
+    onScanComplete: (result: ProcessedOmrSheetResult) => void;
+    onClose: () => void;
+}
+
+type WorkerCallPayload =
+    | {
+          type: "PROBE_FRAME";
+          buffer: ArrayBuffer;
+          width: number;
+          height: number;
+      }
+    | {
+          type: "PROCESS_SHEET";
+          buffer: ArrayBuffer;
+          width: number;
+          height: number;
+          expectedExam?: ExpectedExamHint;
+          forceProcess?: boolean;
+      };
+
+export function ScannerCamera({
+    expectedExam,
+    autoCaptureEnabled = true,
+    onScanComplete,
+    onClose,
+}: ScannerCameraProps) {
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const workerRef = useRef<Worker | null>(null);
+    const streamRef = useRef<MediaStream | null>(null);
+    const pendingCallbacksRef = useRef<
+        Map<
+            number,
+            {
+                resolve: (res: VisionWorkerResponse) => void;
+                reject: (err: Error) => void;
+            }
+        >
+    >(new Map());
+    const nextMsgIdRef = useRef(1);
+
+    const [cameraReady, setCameraReady] = useState(false);
+    const [cameraError, setCameraError] = useState<string | null>(null);
+    const [isProcessing, setIsProcessing] = useState(false);
+    const [statusBanner, setStatusBanner] = useState<string>(
+        "Align all 4 black corner squares inside the guide frame"
+    );
+    const [probeState, setProbeState] = useState<LiveFrameProbeResult | null>(null);
+    const [torchSupported, setTorchSupported] = useState(false);
+    const [torchOn, setTorchOn] = useState(false);
+    const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
+    const [zoomValue, setZoomValue] = useState(1);
+    const [autoMode, setAutoMode] = useState(autoCaptureEnabled);
+    const [batchQueueCount, setBatchQueueCount] = useState(0);
+
+    const stableFramesRef = useRef(0);
+    const processingLockRef = useRef(false);
+    const probeTimerRef = useRef<number | null>(null);
+
+    const callWorker = useCallback(
+        (req: WorkerCallPayload, transferables: Transferable[] = []) => {
+            return new Promise<VisionWorkerResponse>((resolve, reject) => {
+                const worker = workerRef.current;
+                if (!worker) {
+                    reject(new Error("Vision engine not initialized."));
+                    return;
+                }
+                const id = nextMsgIdRef.current++;
+                pendingCallbacksRef.current.set(id, { resolve, reject });
+                worker.postMessage({ ...req, id } as VisionWorkerRequest, transferables);
+            });
+        },
+        []
+    );
+
+    const playShutterChime = useCallback(() => {
+        try {
+            const Ctx =
+                window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.08);
+            gain.gain.setValueAtTime(0.08, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.15);
+            setTimeout(() => ctx.close().catch(() => undefined), 220);
+        } catch {
+            // Audio chime is purely optional
+        }
+    }, []);
+
+    const drawOverlayCorners = useCallback((probe: LiveFrameProbeResult | null) => {
+        const canvas = overlayCanvasRef.current;
+        const video = videoRef.current;
+        if (!canvas || !video) return;
+
+        const w = video.videoWidth || 1080;
+        const h = video.videoHeight || 1920;
+        if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+        }
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.clearRect(0, 0, w, h);
+
+        if (!probe?.corners) return;
+        const { topLeft, topRight, bottomRight, bottomLeft } = probe.corners;
+        const color = probe.readyForAutoCapture ? "#10b981" : "#f59e0b";
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(4, Math.round(w * 0.005));
+        ctx.fillStyle = probe.readyForAutoCapture
+            ? "rgba(16, 185, 129, 0.12)"
+            : "rgba(245, 158, 11, 0.08)";
+
+        ctx.beginPath();
+        ctx.moveTo(topLeft.x, topLeft.y);
+        ctx.lineTo(topRight.x, topRight.y);
+        ctx.lineTo(bottomRight.x, bottomRight.y);
+        ctx.lineTo(bottomLeft.x, bottomLeft.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        for (const pt of [topLeft, topRight, bottomRight, bottomLeft]) {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, Math.max(8, Math.round(w * 0.012)), 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+        }
+        ctx.restore();
+    }, []);
+
+    const captureAndProcessFrame = useCallback(
+        async (forceProcess = false) => {
+            const video = videoRef.current;
+            if (!video || video.readyState < 2 || processingLockRef.current) return;
+
+            processingLockRef.current = true;
+            setIsProcessing(true);
+            setStatusBanner("Rectifying sheet perspective & decoding bubbles...");
+
+            try {
+                const vw = video.videoWidth;
+                const vh = video.videoHeight;
+                const canvas = document.createElement("canvas");
+                canvas.width = vw;
+                canvas.height = vh;
+                const ctx = canvas.getContext("2d", { willReadFrequently: true });
+                if (!ctx) throw new Error("Unable to read camera canvas.");
+
+                ctx.drawImage(video, 0, 0, vw, vh);
+                const imageData = ctx.getImageData(0, 0, vw, vh);
+                const copy = new Uint8ClampedArray(imageData.data);
+
+                const res = await callWorker(
+                    {
+                        type: "PROCESS_SHEET",
+                        buffer: copy.buffer,
+                        width: vw,
+                        height: vh,
+                        expectedExam,
+                        forceProcess,
+                    },
+                    [copy.buffer]
+                );
+
+                if (res.type === "ERROR") {
+                    setStatusBanner(res.error);
+                    return;
+                }
+                if (res.type !== "PROCESS_RESULT") return;
+
+                if (!res.payload.ok) {
+                    stableFramesRef.current = 0;
+                    setStatusBanner(res.payload.reason);
+                    return;
+                }
+
+                playShutterChime();
+                onScanComplete(res.payload);
+            } catch (err: any) {
+                setStatusBanner(err?.message || "Failed to analyze OMR frame.");
+            } finally {
+                processingLockRef.current = false;
+                setIsProcessing(false);
+            }
+        },
+        [callWorker, expectedExam, onScanComplete, playShutterChime]
+    );
+
+    useEffect(() => {
+        const worker = new Worker(
+            new URL("../workers/omrVisionWorker.ts", import.meta.url),
+            { type: "module" }
+        );
+        workerRef.current = worker;
+
+        worker.onmessage = (event: MessageEvent<VisionWorkerResponse>) => {
+            const msg = event.data;
+            const pending = pendingCallbacksRef.current.get(msg.id);
+            if (pending) {
+                pendingCallbacksRef.current.delete(msg.id);
+                pending.resolve(msg);
+            }
+        };
+
+        worker.onerror = (err) => {
+            for (const pending of pendingCallbacksRef.current.values()) {
+                pending.reject(new Error(err.message || "Vision worker crashed"));
+            }
+            pendingCallbacksRef.current.clear();
+        };
+
+        let cancelled = false;
+
+        async function startCamera() {
+            if (!navigator.mediaDevices?.getUserMedia) {
+                setCameraError(
+                    "Live camera API unavailable on this device. Use 'Upload / Take Photo' below to scan sheets."
+                );
+                return;
+            }
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: { ideal: "environment" },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 },
+                    },
+                    audio: false,
+                });
+
+                if (cancelled) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    return;
+                }
+
+                streamRef.current = stream;
+                const track = stream.getVideoTracks()[0];
+                if (track && typeof track.getCapabilities === "function") {
+                    const caps = track.getCapabilities() as any;
+                    if (caps?.torch) setTorchSupported(true);
+                    if (caps?.zoom && typeof caps.zoom.min === "number") {
+                        setZoomRange({
+                            min: caps.zoom.min,
+                            max: Math.min(3.5, caps.zoom.max || 3.5),
+                        });
+                        setZoomValue(caps.zoom.min || 1);
+                    }
+                }
+
+                if (videoRef.current) {
+                    videoRef.current.srcObject = stream;
+                    await videoRef.current.play();
+                    setCameraReady(true);
+                }
+            } catch (err: any) {
+                setCameraError(
+                    err?.message ||
+                        "Camera permission denied or unavailable. Grant Camera access or use 'Upload / Take Photo'."
+                );
+            }
+        }
+
+        startCamera();
+
+        return () => {
+            cancelled = true;
+            if (probeTimerRef.current) {
+                window.clearInterval(probeTimerRef.current);
+            }
+            streamRef.current?.getTracks().forEach((t) => t.stop());
+            streamRef.current = null;
+            worker.terminate();
+            workerRef.current = null;
+        };
+    }, []);
+
+    // Live frame corner probe loop (runs every 260ms when camera is active)
+    useEffect(() => {
+        if (!cameraReady || cameraError) return;
+
+        const probeCanvas = document.createElement("canvas");
+        let isProbing = false;
+
+        probeTimerRef.current = window.setInterval(async () => {
+            const video = videoRef.current;
+            if (!video || video.readyState < 2 || processingLockRef.current || isProbing) {
+                return;
+            }
+
+            isProbing = true;
+            try {
+                const vw = video.videoWidth;
+                const vh = video.videoHeight;
+                if (!vw || !vh) return;
+
+                // Probe on ~720px max dim for fast feedback, then map coords back to video size
+                const scale = Math.min(1, 720 / Math.max(vw, vh));
+                const pw = Math.round(vw * scale);
+                const ph = Math.round(vh * scale);
+                probeCanvas.width = pw;
+                probeCanvas.height = ph;
+                const ctx = probeCanvas.getContext("2d", { willReadFrequently: true });
+                if (!ctx) return;
+
+                ctx.drawImage(video, 0, 0, pw, ph);
+                const img = ctx.getImageData(0, 0, pw, ph);
+                const copy = new Uint8ClampedArray(img.data);
+
+                const res = await callWorker(
+                    {
+                        type: "PROBE_FRAME",
+                        buffer: copy.buffer,
+                        width: pw,
+                        height: ph,
+                    },
+                    [copy.buffer]
+                );
+
+                if (res.type !== "PROBE_RESULT") return;
+                const payload = res.payload;
+                const invScale = 1 / scale;
+
+                const mappedProbe: LiveFrameProbeResult = payload.corners
+                    ? {
+                          ...payload,
+                          corners: {
+                              topLeft: {
+                                  x: payload.corners.topLeft.x * invScale,
+                                  y: payload.corners.topLeft.y * invScale,
+                              },
+                              topRight: {
+                                  x: payload.corners.topRight.x * invScale,
+                                  y: payload.corners.topRight.y * invScale,
+                              },
+                              bottomRight: {
+                                  x: payload.corners.bottomRight.x * invScale,
+                                  y: payload.corners.bottomRight.y * invScale,
+                              },
+                              bottomLeft: {
+                                  x: payload.corners.bottomLeft.x * invScale,
+                                  y: payload.corners.bottomLeft.y * invScale,
+                              },
+                          },
+                      }
+                    : payload;
+
+                setProbeState(mappedProbe);
+                drawOverlayCorners(mappedProbe);
+
+                if (!mappedProbe.lighting.isAcceptable) {
+                    setStatusBanner(
+                        mappedProbe.lighting.recommendation === "turn_on_torch"
+                            ? "Too dark — tap the flashlight button"
+                            : "Glare detected — tilt sheet slightly"
+                    );
+                    stableFramesRef.current = 0;
+                } else if (!mappedProbe.corners) {
+                    setStatusBanner("Align all 4 black corner squares inside the frame");
+                    stableFramesRef.current = 0;
+                } else if (!mappedProbe.blur.isSharp) {
+                    setStatusBanner("4 corners found — hold steady to sharpen");
+                    stableFramesRef.current = 0;
+                } else if (mappedProbe.readyForAutoCapture) {
+                    stableFramesRef.current += 1;
+                    setStatusBanner(
+                        autoMode
+                            ? `Sheet locked (${stableFramesRef.current}/2) — auto-capturing...`
+                            : "Sheet locked — tap Capture to grade"
+                    );
+                    if (autoMode && stableFramesRef.current >= 2) {
+                        stableFramesRef.current = 0;
+                        await captureAndProcessFrame(false);
+                    }
+                } else {
+                    setStatusBanner("Move square over sheet to reduce perspective angle");
+                    stableFramesRef.current = 0;
+                }
+            } catch {
+                // Ignore transient probe error
+            } finally {
+                isProbing = false;
+            }
+        }, 280);
+
+        return () => {
+            if (probeTimerRef.current) {
+                window.clearInterval(probeTimerRef.current);
+                probeTimerRef.current = null;
+            }
+        };
+    }, [
+        autoMode,
+        callWorker,
+        cameraError,
+        cameraReady,
+        captureAndProcessFrame,
+        drawOverlayCorners,
+    ]);
+
+    const toggleTorch = async () => {
+        const track = streamRef.current?.getVideoTracks()[0];
+        if (!track) return;
+        const next = !torchOn;
+        try {
+            await track.applyConstraints({
+                advanced: [{ torch: next } as any],
+            });
+            setTorchOn(next);
+        } catch {
+            setStatusBanner("Flashlight control is not supported on this lens.");
+        }
+    };
+
+    const handleZoomChange = async (value: number) => {
+        setZoomValue(value);
+        const track = streamRef.current?.getVideoTracks()[0];
+        if (!track) return;
+        try {
+            await track.applyConstraints({
+                advanced: [{ zoom: value } as any],
+            });
+        } catch {
+            // Ignore unsupported zoom updates
+        }
+    };
+
+    const handlePhotoUpload = async (files: FileList | null) => {
+        if (!files || files.length === 0 || processingLockRef.current) return;
+        processingLockRef.current = true;
+        setIsProcessing(true);
+        setBatchQueueCount(files.length);
+
+        try {
+            // Process selected image cleanly (first sheet opens immediately for review)
+            const file = files[0]!;
+            setStatusBanner(`Reading ${file.name}...`);
+            const bitmap = await createImageBitmap(file);
+            const maxDim = 2000;
+            const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+            const w = Math.max(100, Math.round(bitmap.width * scale));
+            const h = Math.max(100, Math.round(bitmap.height * scale));
+
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (!ctx) throw new Error("Unable to decode image bitmap.");
+            ctx.drawImage(bitmap, 0, 0, w, h);
+            bitmap.close();
+
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const copy = new Uint8ClampedArray(imgData.data);
+            const res = await callWorker(
+                {
+                    type: "PROCESS_SHEET",
+                    buffer: copy.buffer,
+                    width: w,
+                    height: h,
+                    expectedExam,
+                    forceProcess: true,
+                },
+                [copy.buffer]
+            );
+
+            if (res.type === "ERROR") {
+                setStatusBanner(res.error);
+                return;
+            }
+            if (res.type === "PROCESS_RESULT") {
+                if (!res.payload.ok) {
+                    setStatusBanner(res.payload.reason);
+                    return;
+                }
+                playShutterChime();
+                onScanComplete(res.payload);
+            }
+        } catch (err: any) {
+            setStatusBanner(err?.message || "Failed to decode selected photo.");
+        } finally {
+            setBatchQueueCount(0);
+            processingLockRef.current = false;
+            setIsProcessing(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
+            {/* Top HUD Bar */}
+            <div className="px-4 py-3 bg-slate-950/90 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                        Scanning {expectedExam.examCode}
+                    </div>
+                    <div className="text-xs font-bold truncate">
+                        {expectedExam.totalQuestions} Questions ({expectedExam.optionsCount} Options)
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => setAutoMode((v) => !v)}
+                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${
+                            autoMode
+                                ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
+                                : "bg-white/10 text-slate-300 border-white/15"
+                        }`}
+                    >
+                        <Sparkles className="h-3 w-3" />
+                        Auto {autoMode ? "ON" : "OFF"}
+                    </button>
+
+                    {torchSupported && (
+                        <button
+                            type="button"
+                            onClick={toggleTorch}
+                            aria-label="Toggle Flashlight"
+                            className={`h-8 w-8 rounded-lg flex items-center justify-center border ${
+                                torchOn
+                                    ? "bg-amber-500 text-slate-950 border-amber-400"
+                                    : "bg-white/10 text-white border-white/15"
+                            }`}
+                        >
+                            {torchOn ? (
+                                <Flashlight className="h-4 w-4" />
+                            ) : (
+                                <FlashlightOff className="h-4 w-4" />
+                            )}
+                        </button>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Close Camera"
+                        className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                    >
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+            </div>
+
+            {/* Live Camera Stage */}
+            <div className="relative flex-1 bg-black overflow-hidden flex items-center justify-center">
+                {cameraError ? (
+                    <div className="p-6 max-w-sm text-center space-y-4">
+                        <div className="mx-auto h-14 w-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+                            <AlertCircle className="h-7 w-7 text-amber-400" />
+                        </div>
+                        <p className="text-sm font-bold text-slate-100">{cameraError}</p>
+                        <p className="text-xs text-slate-400">
+                            You can still take a sheet photo directly using your device camera or upload an OMR image below.
+                        </p>
+                    </div>
+                ) : (
+                    <>
+                        <video
+                            ref={videoRef}
+                            playsInline
+                            muted
+                            className="h-full w-full object-cover"
+                        />
+                        <canvas
+                            ref={overlayCanvasRef}
+                            className="absolute inset-0 h-full w-full object-cover pointer-events-none"
+                        />
+
+                        {/* A4 Portrait Target Guide Reticle */}
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5">
+                            <div className="relative h-[86%] max-h-[640px] aspect-[210/297] border-2 border-dashed border-white/45 rounded-xl">
+                                <span className="absolute -top-1 -left-1 h-5 w-5 border-t-4 border-l-4 border-primary rounded-tl-md" />
+                                <span className="absolute -top-1 -right-1 h-5 w-5 border-t-4 border-r-4 border-primary rounded-tr-md" />
+                                <span className="absolute -bottom-1 -left-1 h-5 w-5 border-b-4 border-l-4 border-primary rounded-bl-md" />
+                                <span className="absolute -bottom-1 -right-1 h-5 w-5 border-b-4 border-r-4 border-primary rounded-br-md" />
+                            </div>
+                        </div>
+                    </>
+                )}
+
+                {/* Status HUD Pill */}
+                <div className="absolute top-4 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-full bg-slate-950/85 border border-white/15 backdrop-blur-xs flex items-center gap-2 max-w-[92%]">
+                    {isProcessing ? (
+                        <RefreshCw className="h-3.5 w-3.5 text-primary animate-spin shrink-0" />
+                    ) : probeState?.readyForAutoCapture ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    ) : (
+                        <ScanLine className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    )}
+                    <span className="text-[11px] font-bold text-white truncate">
+                        {statusBanner}
+                    </span>
+                </div>
+
+                {/* Optional Optical Zoom Control */}
+                {zoomRange && zoomRange.max > zoomRange.min && (
+                    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-slate-950/80 border border-white/15 flex items-center gap-2">
+                        <ZoomIn className="h-3.5 w-3.5 text-slate-300" />
+                        <input
+                            type="range"
+                            min={zoomRange.min}
+                            max={zoomRange.max}
+                            step={0.1}
+                            value={zoomValue}
+                            onChange={(e) => handleZoomChange(Number(e.target.value))}
+                            className="w-28 accent-emerald-400"
+                        />
+                        <span className="text-[10px] font-mono font-bold text-slate-200 w-8">
+                            {zoomValue.toFixed(1)}x
+                        </span>
+                    </div>
+                )}
+            </div>
+
+            {/* Bottom Shutter & Native Photo Bar */}
+            <div className="px-4 py-4 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <label className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0">
+                    <ImagePlus className="h-4 w-4 text-slate-200" />
+                    <span>{batchQueueCount > 0 ? "Reading..." : "Photo / Gallery"}</span>
+                    <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => {
+                            handlePhotoUpload(e.target.files);
+                            e.target.value = "";
+                        }}
+                        className="hidden"
+                    />
+                </label>
+
+                <button
+                    type="button"
+                    disabled={isProcessing || !cameraReady}
+                    onClick={() => captureAndProcessFrame(true)}
+                    className="flex-1 max-w-[220px] h-12 rounded-2xl bg-primary text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-transform"
+                >
+                    <Camera className="h-4 w-4" />
+                    {isProcessing ? "Processing..." : "Capture Sheet"}
+                </button>
+            </div>
+        </div>
+    );
+}

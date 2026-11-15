@@ -14,7 +14,7 @@ export type ISODateString = string;
 
 // ── Enums ─────────────────────────────────────────────────────────────────────
 
-export type UserRole = "super_admin" | "admin" | "examiner" | "viewer";
+export type UserRole = "super_admin" | "director" | "admin" | "examiner";
 
 export type ExamStatus = "draft" | "published" | "archived";
 

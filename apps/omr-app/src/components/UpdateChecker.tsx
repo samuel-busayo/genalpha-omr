@@ -1,0 +1,470 @@
+import { useState, useEffect, useCallback } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ENDPOINTS, PORTAL_BASE_URL } from "../lib/config";
+
+export const OMR_CHECK_UPDATES_EVENT = "omr:check-for-updates";
+
+export function triggerAppUpdateCheck() {
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(OMR_CHECK_UPDATES_EVENT));
+    }
+}
+
+interface VersionInfo {
+    version: string;
+    releaseNotes?: string;
+    pubDate?: string;
+    downloads: {
+        android?: string;
+        ios?: string;
+    };
+}
+
+interface UpdateCheckerProps {
+    isOnline: boolean;
+}
+
+type CheckStatus = "idle" | "checking" | "available" | "up-to-date" | "error";
+
+export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
+    const [isOpen, setIsOpen] = useState(false);
+    const [status, setStatus] = useState<CheckStatus>("idle");
+    const [errorMessage, setErrorMessage] = useState<string>("");
+    const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.1");
+    const [isDownloading, setIsDownloading] = useState(false);
+
+    const isIOS =
+        typeof navigator !== "undefined" &&
+        /iPad|iPhone|iPod/i.test(navigator.userAgent);
+    const [mobilePlatform, setMobilePlatform] = useState<"android" | "ios">(
+        isIOS ? "ios" : "android"
+    );
+
+    // Read installed app version once on mount
+    useEffect(() => {
+        let isMounted = true;
+        getVersion()
+            .then((v) => {
+                if (isMounted && v) setCurrentVersion(v);
+            })
+            .catch(() => {
+                // Keep 0.0.1 fallback
+            });
+        return () => {
+            isMounted = false;
+        };
+    }, []);
+
+    const performUpdateCheck = useCallback(async () => {
+        setIsOpen(true);
+
+        if (!navigator.onLine && !isOnline) {
+            setStatus("error");
+            setErrorMessage(
+                "You are currently offline. Please connect to the internet to check for GenAlpha OMR updates."
+            );
+            return;
+        }
+
+        setStatus("checking");
+        setErrorMessage("");
+
+        try {
+            let current = currentVersion || "0.0.1";
+            try {
+                current = await getVersion();
+                setCurrentVersion(current);
+            } catch {
+                // Fallback to state version
+            }
+
+            const endpointsToTry = [
+                ENDPOINTS.version,
+                `${PORTAL_BASE_URL}/api/omr/version`,
+                `https://genalphaomr.com/api/omr/version`,
+            ];
+
+            const fetchWithTimeout = async (url: string): Promise<VersionInfo> => {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 4500);
+                try {
+                    const res = await fetch(url, {
+                        signal: controller.signal,
+                        cache: "no-store",
+                    });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const data = await res.json();
+                    if (!data?.version) throw new Error("Invalid version data");
+                    return data;
+                } finally {
+                    clearTimeout(timeoutId);
+                }
+            };
+
+            const info = await Promise.any(
+                endpointsToTry.map((url) => fetchWithTimeout(url))
+            ).catch(() => null);
+
+            if (!info || !info.version) {
+                setStatus("error");
+                setErrorMessage(
+                    "Unable to reach the release server. Please check your network connection and try again."
+                );
+                return;
+            }
+
+            setVersionInfo(info);
+
+            if (isNewerVersion(info.version, current)) {
+                setStatus("available");
+                console.log(`[OMR] Update available: ${current} -> ${info.version}`);
+            } else {
+                setStatus("up-to-date");
+            }
+        } catch (e: any) {
+            console.warn("[OMR] Update check failed:", e);
+            setStatus("error");
+            setErrorMessage(e?.message || "Failed to check for updates.");
+        }
+    }, [currentVersion, isOnline]);
+
+    // Listen for explicit user-triggered "Check Updates" clicks
+    useEffect(() => {
+        const handleTrigger = () => {
+            performUpdateCheck();
+        };
+        window.addEventListener(OMR_CHECK_UPDATES_EVENT, handleTrigger);
+        return () => {
+            window.removeEventListener(OMR_CHECK_UPDATES_EVENT, handleTrigger);
+        };
+    }, [performUpdateCheck]);
+
+    if (!isOpen) return null;
+
+    const downloadUrl =
+        versionInfo &&
+        (mobilePlatform === "ios"
+            ? versionInfo.downloads?.ios ||
+              `${PORTAL_BASE_URL}/api/omr/download/ios`
+            : versionInfo.downloads?.android ||
+              `${PORTAL_BASE_URL}/api/omr/download/android`);
+
+    const handleDownload = async () => {
+        if (!downloadUrl) return;
+        setIsDownloading(true);
+
+        try {
+            await openUrl(downloadUrl);
+        } catch (openErr) {
+            console.warn("[OMR] plugin-opener openUrl failed:", openErr);
+            window.open(downloadUrl, "_blank");
+        } finally {
+            setTimeout(() => setIsDownloading(false), 1800);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden ring-1 ring-black/5">
+                {/* Header Banner */}
+                <div className="bg-primary px-6 py-4 flex items-center justify-between text-white">
+                    <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 bg-white/15 rounded-2xl flex items-center justify-center backdrop-blur-sm border border-white/20 shrink-0">
+                            <svg
+                                className="h-5 w-5 text-emerald-300"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                            >
+                                <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth={2.5}
+                                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                />
+                            </svg>
+                        </div>
+                        <div>
+                            <p className="font-black text-xs uppercase tracking-wider text-slate-200">
+                                GenAlpha OMR Mobile Updater
+                            </p>
+                            <p className="text-white font-black text-sm tracking-tight">
+                                Installed Version: v{currentVersion}
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => !isDownloading && setIsOpen(false)}
+                        disabled={isDownloading}
+                        className="h-8 w-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors disabled:opacity-50"
+                        title="Close"
+                    >
+                        <svg
+                            className="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                        >
+                            <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2.5}
+                                d="M6 18L18 6M6 6l12 12"
+                            />
+                        </svg>
+                    </button>
+                </div>
+
+                {/* Body Content */}
+                <div className="p-6 space-y-5">
+                    {status === "checking" && (
+                        <div className="py-8 text-center space-y-3">
+                            <div className="h-12 w-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center mx-auto">
+                                <svg
+                                    className="h-6 w-6 animate-spin text-indigo-600"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                >
+                                    <circle
+                                        className="opacity-25"
+                                        cx="12"
+                                        cy="12"
+                                        r="10"
+                                        stroke="currentColor"
+                                        strokeWidth="4"
+                                    />
+                                    <path
+                                        className="opacity-75"
+                                        fill="currentColor"
+                                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                                    />
+                                </svg>
+                            </div>
+                            <div className="space-y-1">
+                                <p className="text-sm font-black text-slate-900 uppercase tracking-wider">
+                                    Checking for New Updates...
+                                </p>
+                                <p className="text-xs font-medium text-slate-600">
+                                    Querying release service for the latest GenAlpha OMR mobile build.
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                    {status === "up-to-date" && (
+                        <div className="space-y-5">
+                            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-start gap-3.5">
+                                <div className="h-10 w-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                                    <svg
+                                        className="h-5 w-5"
+                                        fill="none"
+                                        viewBox="0 0 24 24"
+                                        stroke="currentColor"
+                                    >
+                                        <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            strokeWidth={2.5}
+                                            d="M5 13l4 4L19 7"
+                                        />
+                                    </svg>
+                                </div>
+                                <div className="space-y-1">
+                                    <p className="text-sm font-black text-emerald-950">
+                                        You&apos;re Running the Latest Version!
+                                    </p>
+                                    <p className="text-xs font-medium text-emerald-800 leading-relaxed">
+                                        GenAlpha OMR Engine <strong>v{currentVersion}</strong> is up to date. No new update is required right now.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={performUpdateCheck}
+                                    className="h-10 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs uppercase tracking-wider transition-colors"
+                                >
+                                    Check Again
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsOpen(false)}
+                                    className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs uppercase tracking-wider transition-colors"
+                                >
+                                    Done
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {status === "error" && (
+                        <div className="space-y-5">
+                            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
+                                <p className="text-sm font-black">Update Check Failed</p>
+                                <p className="text-xs font-medium text-rose-800 leading-relaxed">
+                                    {errorMessage}
+                                </p>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsOpen(false)}
+                                    className="h-10 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs uppercase tracking-wider transition-colors"
+                                >
+                                    Close
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={performUpdateCheck}
+                                    className="h-10 px-5 rounded-xl bg-primary hover:bg-primary/90 text-white font-black text-xs uppercase tracking-wider transition-colors"
+                                >
+                                    Retry Check
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {status === "available" && versionInfo && (
+                        <div className="space-y-4">
+                            <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+                                <div>
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
+                                        New Version Ready
+                                    </span>
+                                    <span className="text-base font-black text-slate-900">
+                                        v{currentVersion} →{" "}
+                                        <span className="text-indigo-700">v{versionInfo.version}</span>
+                                    </span>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-black text-[10px] uppercase tracking-wider">
+                                    Recommended
+                                </span>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                                    Select Mobile Platform
+                                </span>
+                                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl">
+                                    {(["android", "ios"] as const).map((p) => (
+                                        <button
+                                            key={p}
+                                            type="button"
+                                            onClick={() => setMobilePlatform(p)}
+                                            className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${
+                                                mobilePlatform === p
+                                                    ? "bg-white text-slate-900 shadow-sm"
+                                                    : "text-slate-600 hover:text-slate-900"
+                                            }`}
+                                        >
+                                            {p === "android" ? "Android (.APK)" : "iOS (iPhone / iPad)"}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {versionInfo.releaseNotes && (
+                                <div className="space-y-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                                        What&apos;s New
+                                    </span>
+                                    <p className="text-xs text-slate-700 font-medium leading-relaxed bg-slate-50 p-3 rounded-2xl border border-slate-200 max-h-28 overflow-y-auto">
+                                        {versionInfo.releaseNotes}
+                                    </p>
+                                </div>
+                            )}
+
+                            <div className="flex items-center gap-2.5 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsOpen(false)}
+                                    disabled={isDownloading}
+                                    className="h-11 px-4 rounded-2xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs uppercase tracking-wider transition-colors"
+                                >
+                                    Later
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleDownload}
+                                    disabled={isDownloading}
+                                    className="flex-1 h-11 bg-primary hover:bg-primary/90 text-white rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-primary/25 transition-all disabled:opacity-60 cursor-pointer"
+                                >
+                                    {isDownloading ? (
+                                        <>
+                                            <svg
+                                                className="h-4 w-4 animate-spin text-white"
+                                                fill="none"
+                                                viewBox="0 0 24 24"
+                                            >
+                                                <circle
+                                                    className="opacity-25"
+                                                    cx="12"
+                                                    cy="12"
+                                                    r="10"
+                                                    stroke="currentColor"
+                                                    strokeWidth="4"
+                                                />
+                                                <path
+                                                    className="opacity-75"
+                                                    fill="currentColor"
+                                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                                                />
+                                            </svg>
+                                            <span>Downloading &amp; Installing...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <svg
+                                                className="h-4 w-4"
+                                                fill="none"
+                                                viewBox="0 0 24 24"
+                                                stroke="currentColor"
+                                            >
+                                                <path
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                    strokeWidth={2.5}
+                                                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                                />
+                                            </svg>
+                                            <span>
+                                                {mobilePlatform === "ios"
+                                                    ? "Download iOS Update"
+                                                    : "Download Android APK"}
+                                            </span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+/**
+ * Returns true if `latest` is a strictly newer semantic version than `current`.
+ * Strips leading 'v' and compares major.minor.patch numeric components.
+ */
+function isNewerVersion(latest: string, current: string): boolean {
+    if (!latest || !current) return false;
+    const parse = (v: string) =>
+        v
+            .replace(/^v/i, "")
+            .split(".")
+            .map((n) => parseInt(n, 10) || 0);
+
+    const [la = 0, lb = 0, lc = 0] = parse(latest);
+    const [ca = 0, cb = 0, cc = 0] = parse(current);
+
+    if (la !== ca) return la > ca;
+    if (lb !== cb) return lb > cb;
+    return lc > cc;
+}

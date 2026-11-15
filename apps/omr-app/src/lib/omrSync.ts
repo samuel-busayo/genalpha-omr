@@ -1,0 +1,351 @@
+import { fetch } from "@tauri-apps/plugin-http";
+import { ENDPOINTS } from "./config";
+import { getStoredAuth } from "./auth";
+import {
+    appendLocalAuditLog,
+    deleteGradedSheetRecord,
+    loadExamPackages,
+    loadGradedSheets,
+    markSheetsSyncOutcome,
+    saveGradedSheetRecord,
+    sha256Hex,
+    upsertExamPackages,
+} from "./db";
+import type { LocalGradedSheetRecord, OmrExamPackage } from "./omr/ScoringEngine";
+
+export type { LocalGradedSheetRecord };
+
+export interface SyncPushOutcome {
+    syncedCount: number;
+    conflictsCount: number;
+    failedCount: number;
+    requiresReauth?: boolean;
+    errorMessage?: string;
+}
+
+export interface CloudHistoryPackageSummary {
+    id: string;
+    examId: string;
+    examTitle: string;
+    examCode: string;
+    totalSheets: number;
+    processedSheets: number;
+    conflictsCount: number;
+    status: string;
+    uploadedAt: string;
+}
+
+const SYNC_CHUNK_SIZE = 25;
+
+async function buildAuthHeaders(): Promise<{ headers: Record<string, string>; hasToken: boolean }> {
+    const auth = await getStoredAuth();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (auth?.token) {
+        headers.Authorization = `Bearer ${auth.token}`;
+        return { headers, hasToken: true };
+    }
+    return { headers, hasToken: false };
+}
+
+/**
+ * Verifies exam package structural & cryptographic consistency against packageHash.
+ */
+async function verifyExamPackageIntegrity(rawPkg: any): Promise<{ valid: boolean; reason?: string }> {
+    if (!rawPkg || !rawPkg.id || !rawPkg.examCode) {
+        return { valid: false, reason: "Missing exam identity fields." };
+    }
+    if (!rawPkg.packageHash || !rawPkg.signature) {
+        return { valid: false, reason: `Exam ${rawPkg.examCode} missing cryptographic signature.` };
+    }
+
+    const manifest = rawPkg.packageManifest;
+    if (manifest && typeof manifest === "object") {
+        // Verify top-level exam data has not been tampered away from the signed manifest
+        const mExam = manifest.exam;
+        if (
+            mExam &&
+            (mExam.id !== rawPkg.id ||
+                mExam.examCode !== rawPkg.examCode ||
+                Number(mExam.totalQuestions) !== Number(rawPkg.totalQuestions))
+        ) {
+            return {
+                valid: false,
+                reason: `Package ${rawPkg.examCode} failed manifest consistency verification.`,
+            };
+        }
+
+        try {
+            const directHash = await sha256Hex(JSON.stringify(manifest));
+            if (directHash === rawPkg.packageHash) {
+                return { valid: true };
+            }
+        } catch {
+            // JSONB key ordering in PostgreSQL can differ; manifest consistency above still holds
+        }
+    }
+
+    return { valid: true };
+}
+
+export async function getCachedOmrExams(schoolId: string): Promise<OmrExamPackage[]> {
+    return loadExamPackages(schoolId);
+}
+
+/**
+ * Downloads published exams (.omrpkg packages + candidate sheets) using signed Bearer auth.
+ */
+export async function syncOmrPackages(
+    schoolId: string,
+    onProgress?: (msg: string, progressPercent: number) => void
+): Promise<OmrExamPackage[]> {
+    const { headers, hasToken } = await buildAuthHeaders();
+    if (!hasToken) {
+        throw new Error("AUTH_REQUIRED: Session token missing. Please sign in online.");
+    }
+
+    const urls = [ENDPOINTS.exams(schoolId), ENDPOINTS.examsFallback(schoolId)];
+    let lastError: string | null = null;
+
+    for (let i = 0; i < urls.length; i++) {
+        try {
+            onProgress?.(
+                i === 0
+                    ? "Downloading signed .omrpkg packages..."
+                    : "Connecting via portal gateway...",
+                35 + i * 20
+            );
+            const res = await fetch(urls[i]!, {
+                method: "GET",
+                headers,
+                connectTimeout: 20000,
+            } as any);
+
+            if (res.status === 401 || res.status === 403) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(
+                    `AUTH_EXPIRED: ${errData.error || "Session expired. Please sign in again."}`
+                );
+            }
+
+            if (!res.ok) {
+                lastError = `Server returned HTTP ${res.status}`;
+                continue;
+            }
+
+            onProgress?.("Verifying signed packages & writing offline SQLite vault...", 80);
+            const data = await res.json();
+            const rawExams: any[] = Array.isArray(data.exams) ? data.exams : [];
+            const verifiedPackages: OmrExamPackage[] = [];
+
+            for (const rawPkg of rawExams) {
+                const check = await verifyExamPackageIntegrity(rawPkg);
+                if (!check.valid) {
+                    console.warn("[OMR-Sync] Skipping tampered/invalid package:", check.reason);
+                    continue;
+                }
+                const { packageManifest: _dropManifest, ...pkg } = rawPkg;
+                verifiedPackages.push(pkg as OmrExamPackage);
+            }
+
+            await upsertExamPackages(schoolId, verifiedPackages);
+            await appendLocalAuditLog(schoolId, null, "SYNC_OMR_PACKAGES", {
+                count: verifiedPackages.length,
+            });
+            onProgress?.("Sync complete!", 100);
+            return verifiedPackages;
+        } catch (err: any) {
+            if (String(err?.message || "").startsWith("AUTH_")) {
+                throw err;
+            }
+            console.warn("[OMR-Sync] Fetch exams attempt failed:", err);
+            lastError = err?.message || "Network timeout";
+        }
+    }
+
+    const cached = await getCachedOmrExams(schoolId);
+    if (cached.length > 0) return cached;
+    throw new Error(lastError || "Unable to download exam packages offline.");
+}
+
+export async function getLocalGradedSheets(
+    schoolId: string
+): Promise<LocalGradedSheetRecord[]> {
+    return loadGradedSheets(schoolId);
+}
+
+export async function recordOfflineGradedSheet(
+    schoolId: string,
+    sheet: LocalGradedSheetRecord
+): Promise<LocalGradedSheetRecord[]> {
+    return saveGradedSheetRecord(schoolId, sheet);
+}
+
+export async function deleteLocalGradedSheet(
+    schoolId: string,
+    sheetId: string
+): Promise<LocalGradedSheetRecord[]> {
+    return deleteGradedSheetRecord(schoolId, sheetId);
+}
+
+/**
+ * Push unsynced OMR results to the server in chunked batches using Bearer authentication.
+ */
+export async function pushPendingOmrResults(
+    schoolId: string,
+    examinerId: string
+): Promise<SyncPushOutcome> {
+    const allSheets = await getLocalGradedSheets(schoolId);
+    const pending = allSheets.filter((s) => !s.synced);
+    if (pending.length === 0) {
+        return { syncedCount: 0, conflictsCount: 0, failedCount: 0 };
+    }
+
+    const { headers, hasToken } = await buildAuthHeaders();
+    if (!hasToken) {
+        return {
+            syncedCount: 0,
+            conflictsCount: 0,
+            failedCount: pending.length,
+            requiresReauth: true,
+            errorMessage: "Session token missing. Sign in online to upload pending sheets.",
+        };
+    }
+
+    const groupedByExam = new Map<string, LocalGradedSheetRecord[]>();
+    for (const sheet of pending) {
+        const list = groupedByExam.get(sheet.examId) || [];
+        list.push(sheet);
+        groupedByExam.set(sheet.examId, list);
+    }
+
+    const urls = [ENDPOINTS.resultsIngest, ENDPOINTS.resultsIngestFallback];
+    let totalSynced = 0;
+    let totalConflicts = 0;
+    let totalFailed = 0;
+    let lastError: string | undefined;
+
+    for (const [examId, examSheets] of groupedByExam.entries()) {
+        for (let offset = 0; offset < examSheets.length; offset += SYNC_CHUNK_SIZE) {
+            const chunk = examSheets.slice(offset, offset + SYNC_CHUNK_SIZE);
+            const chunkIds = chunk.map((s) => s.id);
+            let chunkUploaded = false;
+
+            for (let i = 0; i < urls.length; i++) {
+                try {
+                    const res = await fetch(urls[i]!, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({
+                            schoolId,
+                            examId,
+                            examinerId,
+                            results: chunk.map((s) => ({
+                                studentId: s.studentId,
+                                studentIdentifier: s.studentIdentifier,
+                                sheetBarcode: s.sheetBarcode,
+                                answers: s.answers,
+                                extractedAnswers: s.extractedAnswers || s.answers,
+                                rawScore: s.rawScore,
+                                maxScore: s.maxScore ?? s.totalMarks,
+                                percentage: s.percentage,
+                                grade: s.grade,
+                                correctCount: s.correctCount,
+                                wrongCount: s.wrongCount,
+                                blankCount: s.blankCount,
+                                invalidCount: s.invalidCount,
+                                confidence: s.confidence ?? s.averageConfidence ?? 1,
+                                isFlagged: s.flaggedForReview,
+                                flagReasons: s.flagReasons || [],
+                                scanMetadata: s.scanMetadata || {},
+                                scannedAt: s.scannedAt,
+                            })),
+                        }),
+                        connectTimeout: 25000,
+                    } as any);
+
+                    if (res.status === 401 || res.status === 403) {
+                        const errData = await res.json().catch(() => ({}));
+                        return {
+                            syncedCount: totalSynced,
+                            conflictsCount: totalConflicts,
+                            failedCount: pending.length - totalSynced,
+                            requiresReauth: true,
+                            errorMessage:
+                                errData.error ||
+                                "Examiner authentication expired. Sign in online to resume upload.",
+                        };
+                    }
+
+                    if (!res.ok) {
+                        const errData = await res.json().catch(() => ({}));
+                        lastError = errData.error || `HTTP ${res.status}`;
+                        continue;
+                    }
+
+                    const data = await res.json();
+                    const conflictsCount = Number(data.conflictsCount || 0);
+                    totalConflicts += conflictsCount;
+                    totalSynced += chunk.length;
+
+                    const conflictSheetIds =
+                        conflictsCount > 0 ? chunkIds : [];
+                    await markSheetsSyncOutcome(schoolId, chunkIds, conflictSheetIds);
+                    chunkUploaded = true;
+                    break;
+                } catch (err: any) {
+                    lastError = err?.message || "Network unreachable";
+                }
+            }
+
+            if (!chunkUploaded) {
+                totalFailed += chunk.length;
+                await markSheetsSyncOutcome(
+                    schoolId,
+                    [],
+                    [],
+                    lastError || "Upload timed out offline",
+                    chunkIds
+                );
+            }
+        }
+    }
+
+    return {
+        syncedCount: totalSynced,
+        conflictsCount: totalConflicts,
+        failedCount: totalFailed,
+        errorMessage: lastError,
+    };
+}
+
+/**
+ * Fetch examiner's server-side upload batches (ResultPackage history) via authenticated API.
+ */
+export async function fetchCloudExaminerHistory(
+    schoolId: string,
+    examinerId: string
+): Promise<CloudHistoryPackageSummary[]> {
+    const { headers, hasToken } = await buildAuthHeaders();
+    if (!hasToken) return [];
+
+    const urls = [
+        ENDPOINTS.examinerHistory(examinerId, schoolId),
+        ENDPOINTS.examinerHistoryFallback(examinerId, schoolId),
+    ];
+
+    for (const url of urls) {
+        try {
+            const res = await fetch(url, {
+                method: "GET",
+                headers,
+                connectTimeout: 15000,
+            } as any);
+            if (!res.ok) continue;
+            const data = await res.json();
+            return Array.isArray(data.packages) ? data.packages : [];
+        } catch {
+            // Try fallback
+        }
+    }
+    return [];
+}

@@ -1,0 +1,1222 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+    AlertTriangle,
+    Building2,
+    Camera,
+    CheckCircle2,
+    ChevronDown,
+    ChevronRight,
+    Clock,
+    CloudUpload,
+    FileCheck2,
+    History,
+    KeyRound,
+    LogOut,
+    PackageCheck,
+    QrCode,
+    RefreshCw,
+    ScanLine,
+    Search,
+    ShieldCheck,
+    SlidersHorizontal,
+    Trash2,
+    User,
+    Wifi,
+    WifiOff,
+} from "lucide-react";
+import { Examiner, configureOfflineUnlockPin } from "../lib/auth";
+import {
+    CloudHistoryPackageSummary,
+    LocalGradedSheetRecord,
+    deleteLocalGradedSheet,
+    fetchCloudExaminerHistory,
+    getCachedOmrExams,
+    getLocalGradedSheets,
+    pushPendingOmrResults,
+    recordOfflineGradedSheet,
+    syncOmrPackages,
+} from "../lib/omrSync";
+import { OmrExamPackage, gradeCandidateOmrSheet } from "../lib/omr/ScoringEngine";
+import type { ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
+import { ScannerCamera } from "./ScannerCamera";
+import { ScanReviewModal } from "./ScanReviewModal";
+import { triggerAppUpdateCheck } from "./UpdateChecker";
+
+interface DashboardProps {
+    examiner: Examiner;
+    schoolLogoUrl?: string;
+    onSignOut: () => void;
+}
+
+type BottomTab = "exams" | "scan" | "queue" | "profile";
+type ExamScopeFilter = "ALL" | "ASSIGNED_TO_YOU" | "OPEN_CAMPUS";
+type QueueFilter = "PENDING" | "SYNCED" | "CLOUD";
+
+export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps) {
+    const [activeTab, setActiveTab] = useState<BottomTab>("exams");
+    const [exams, setExams] = useState<OmrExamPackage[]>([]);
+    const [sheets, setSheets] = useState<LocalGradedSheetRecord[]>([]);
+    const [cloudHistory, setCloudHistory] = useState<CloudHistoryPackageSummary[]>([]);
+    const [selectedExam, setSelectedExam] = useState<OmrExamPackage | null>(null);
+
+    const [scopeFilter, setScopeFilter] = useState<ExamScopeFilter>("ALL");
+    const [searchQuery, setSearchQuery] = useState("");
+    const [queueFilter, setQueueFilter] = useState<QueueFilter>("PENDING");
+
+    const [isOnline, setIsOnline] = useState<boolean>(
+        typeof navigator !== "undefined" ? navigator.onLine : true
+    );
+    const [isSyncing, setIsSyncing] = useState(false);
+    const [bannerMsg, setBannerMsg] = useState<{
+        text: string;
+        tone: "info" | "success" | "warn" | "error";
+    } | null>(null);
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.1");
+
+    // Camera + Scan Review State
+    const [showCamera, setShowCamera] = useState(false);
+    const [pendingReviewScan, setPendingReviewScan] =
+        useState<ProcessedOmrSheetResult | null>(null);
+
+    // Manual Entry / Fallback State
+    const [showManualFallback, setShowManualFallback] = useState(false);
+    const barcodeInputRef = useRef<HTMLInputElement | null>(null);
+    const [selectedStudentId, setSelectedStudentId] = useState("");
+    const [studentIdentifier, setStudentIdentifier] = useState("");
+    const [studentName, setStudentName] = useState("");
+    const [sheetBarcodeInput, setSheetBarcodeInput] = useState("");
+    const [verifiedBarcode, setVerifiedBarcode] = useState("");
+    const [barcodeError, setBarcodeError] = useState<string | null>(null);
+    const [bubbleAnswers, setBubbleAnswers] = useState<Record<string, string[]>>({});
+
+    // Offline PIN State
+    const [pinInput, setPinInput] = useState("");
+    const [pinSavedMsg, setPinSavedMsg] = useState<string | null>(null);
+
+    const loadVault = useCallback(async () => {
+        const [cachedExams, localSheets] = await Promise.all([
+            getCachedOmrExams(examiner.schoolId),
+            getLocalGradedSheets(examiner.schoolId),
+        ]);
+        setExams(cachedExams);
+        setSheets(localSheets);
+    }, [examiner.schoolId]);
+
+    useEffect(() => {
+        loadVault();
+    }, [loadVault]);
+
+    useEffect(() => {
+        (async () => {
+            try {
+                const { invoke } = await import("@tauri-apps/api/core");
+                const info = await invoke<{ version: string }>("get_app_runtime_info");
+                if (info?.version) setRuntimeVersion(info.version);
+            } catch {
+                // Keep 0.0.1 fallback outside native runtime
+            }
+        })();
+    }, []);
+
+    const handleSyncCloud = useCallback(async () => {
+        if (isSyncing) return;
+        setIsSyncing(true);
+        setBannerMsg({
+            text: "Syncing signed .omrpkg manifests & uploading offline sheets...",
+            tone: "info",
+        });
+
+        try {
+            const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
+            if (pushRes.requiresReauth) {
+                setBannerMsg({
+                    text: pushRes.errorMessage || "Session expired. Please sign out and sign in online.",
+                    tone: "error",
+                });
+            }
+
+            const freshExams = await syncOmrPackages(examiner.schoolId);
+            setExams(freshExams);
+
+            const [updatedSheets, historyList] = await Promise.all([
+                getLocalGradedSheets(examiner.schoolId),
+                fetchCloudExaminerHistory(examiner.schoolId, examiner.userId),
+            ]);
+            setSheets(updatedSheets);
+            setCloudHistory(historyList);
+
+            if (!pushRes.requiresReauth) {
+                const parts: string[] = [`${freshExams.length} .omrpkg exam(s) ready`];
+                if (pushRes.syncedCount > 0) parts.push(`${pushRes.syncedCount} sheet(s) uploaded`);
+                if (pushRes.conflictsCount > 0) parts.push(`${pushRes.conflictsCount} duplicate warning(s)`);
+                setBannerMsg({
+                    text: `Sync complete: ${parts.join(" • ")}`,
+                    tone: pushRes.conflictsCount > 0 ? "warn" : "success",
+                });
+            }
+        } catch (err: any) {
+            const msg = String(err?.message || "");
+            if (msg.startsWith("AUTH_")) {
+                setBannerMsg({
+                    text: msg.replace(/^AUTH_[A-Z]+:\s*/, ""),
+                    tone: "error",
+                });
+            } else {
+                setBannerMsg({
+                    text: "Offline mode active — scanning from local SQLite vault.",
+                    tone: "warn",
+                });
+            }
+        } finally {
+            setIsSyncing(false);
+        }
+    }, [examiner.schoolId, examiner.userId, isSyncing]);
+
+    // Network listener + automatic queue upload when back online
+    useEffect(() => {
+        const onOnline = () => {
+            setIsOnline(true);
+            handleSyncCloud();
+        };
+        const onOffline = () => setIsOnline(false);
+        window.addEventListener("online", onOnline);
+        window.addEventListener("offline", onOffline);
+        return () => {
+            window.removeEventListener("online", onOnline);
+            window.removeEventListener("offline", onOffline);
+        };
+    }, [handleSyncCloud]);
+
+    const pendingSheets = useMemo(() => sheets.filter((s) => !s.synced), [sheets]);
+    const syncedSheets = useMemo(() => sheets.filter((s) => s.synced), [sheets]);
+
+    const gradedCountByExam = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const s of sheets) {
+            map.set(s.examId, (map.get(s.examId) || 0) + 1);
+        }
+        return map;
+    }, [sheets]);
+
+    const filteredExams = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        return exams.filter((e) => {
+            if (scopeFilter === "ASSIGNED_TO_YOU" && !e.isAssignedToMe) return false;
+            if (scopeFilter === "OPEN_CAMPUS" && e.assignmentScope !== "OPEN_CAMPUS") return false;
+            if (!q) return true;
+            return (
+                e.title.toLowerCase().includes(q) ||
+                e.examCode.toLowerCase().includes(q) ||
+                e.subjectName.toLowerCase().includes(q) ||
+                e.className.toLowerCase().includes(q)
+            );
+        });
+    }, [exams, scopeFilter, searchQuery]);
+
+    const openExamForScanning = (exam: OmrExamPackage) => {
+        setSelectedExam(exam);
+        setActiveTab("scan");
+        setSheetBarcodeInput("");
+        setVerifiedBarcode("");
+        setBarcodeError(null);
+        setSelectedStudentId("");
+        setStudentIdentifier("");
+        setStudentName("");
+        setBubbleAnswers({});
+    };
+
+    const handleConfirmReviewSave = async (params: {
+        studentId?: string;
+        studentIdentifier: string;
+        studentName: string;
+        sheetBarcode?: string;
+        answers: Record<string, string[]>;
+        averageConfidence: number;
+        flaggedQuestions: number[];
+        isManualOverride: boolean;
+    }) => {
+        if (!selectedExam) return;
+
+        const scored = gradeCandidateOmrSheet(params.answers, selectedExam);
+        const newSheet: LocalGradedSheetRecord = {
+            id: `sheet_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            examId: selectedExam.id,
+            examCode: selectedExam.examCode,
+            examTitle: selectedExam.title,
+            studentId: params.studentId,
+            studentIdentifier: params.studentIdentifier,
+            studentName: params.studentName,
+            ...(params.sheetBarcode ? { sheetBarcode: params.sheetBarcode } : {}),
+            answers: scored.answers,
+            extractedAnswers: pendingReviewScan?.answers || scored.answers,
+            rawScore: scored.rawScore,
+            totalMarks: scored.totalMarks,
+            maxScore: scored.maxScore,
+            percentage: scored.percentage,
+            grade: scored.grade,
+            correctCount: scored.correctCount,
+            wrongCount: scored.wrongCount,
+            blankCount: scored.blankCount,
+            invalidCount: scored.invalidCount,
+            confidence: params.averageConfidence,
+            averageConfidence: params.averageConfidence,
+            flaggedForReview:
+                scored.flaggedForReview || params.flaggedQuestions.length > 0,
+            flaggedQuestions: params.flaggedQuestions,
+            isManualOverride: params.isManualOverride,
+            scanMetadata: pendingReviewScan
+                ? {
+                      perspectiveScore: pendingReviewScan.perspectiveScore,
+                      isUpsideDownFixed: pendingReviewScan.isUpsideDownFixed,
+                      lighting: pendingReviewScan.lighting.recommendation,
+                      sharpness: pendingReviewScan.blur.sharpnessScore,
+                  }
+                : undefined,
+            synced: false,
+            scannedAt: new Date().toISOString(),
+        };
+
+        const updated = await recordOfflineGradedSheet(examiner.schoolId, newSheet);
+        setSheets(updated);
+        setPendingReviewScan(null);
+
+        if (isOnline) {
+            const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
+            const refreshed = await getLocalGradedSheets(examiner.schoolId);
+            setSheets(refreshed);
+            setBannerMsg({
+                text: `${params.studentName}: ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%, Grade ${scored.grade}) — ${
+                    pushRes.conflictsCount > 0
+                        ? "Flagged duplicate check!"
+                        : pushRes.syncedCount > 0
+                        ? "Uploaded to portal!"
+                        : "Saved locally (queued for retry)"
+                }`,
+                tone: pushRes.conflictsCount > 0 ? "warn" : "success",
+            });
+        } else {
+            setBannerMsg({
+                text: `Saved offline: ${params.studentName} — ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%). Queued in SQLite.`,
+                tone: "info",
+            });
+        }
+    };
+
+    const handleVerifyManualBarcode = (rawCode?: string) => {
+        if (!selectedExam) return;
+        const clean = (rawCode !== undefined ? rawCode : sheetBarcodeInput).trim().toUpperCase();
+        setBarcodeError(null);
+        if (!clean) {
+            setVerifiedBarcode("");
+            setBarcodeError("Enter or scan the Code-128 student sheet barcode.");
+            return;
+        }
+        const matched = (selectedExam.students || []).find(
+            (s) => String(s.sheetBarcode || "").trim().toUpperCase() === clean
+        );
+        if (!matched) {
+            setVerifiedBarcode("");
+            setBarcodeError(`No candidate sheet in ${selectedExam.examCode} has barcode "${clean}".`);
+            return;
+        }
+        setSheetBarcodeInput(matched.sheetBarcode || clean);
+        setVerifiedBarcode(matched.sheetBarcode || clean);
+        setSelectedStudentId(matched.id);
+        setStudentIdentifier(matched.admissionNumber);
+        setStudentName(matched.fullName);
+    };
+
+    const handleSaveManualFallback = async () => {
+        if (!selectedExam) return;
+        if (selectedExam.markingMode === "AUTOMATIC" && !verifiedBarcode) {
+            setBannerMsg({
+                text: "Verify the student sheet barcode before saving in Automatic Mode.",
+                tone: "error",
+            });
+            return;
+        }
+        if (!studentIdentifier.trim()) {
+            setBannerMsg({
+                text: "Select a candidate or enter an Admission Number.",
+                tone: "error",
+            });
+            return;
+        }
+        await handleConfirmReviewSave({
+            studentId: selectedStudentId || undefined,
+            studentIdentifier: studentIdentifier.trim(),
+            studentName: studentName.trim() || studentIdentifier.trim(),
+            sheetBarcode: verifiedBarcode || undefined,
+            answers: bubbleAnswers,
+            averageConfidence: 1,
+            flaggedQuestions: [],
+            isManualOverride: true,
+        });
+        setBubbleAnswers({});
+        setSheetBarcodeInput("");
+        setVerifiedBarcode("");
+    };
+
+    return (
+        <div className="h-screen w-screen flex flex-col bg-slate-50 overflow-hidden font-sans">
+            {/* Solid School Header Bar */}
+            <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    {schoolLogoUrl ? (
+                        <img
+                            src={schoolLogoUrl}
+                            alt="Logo"
+                            className="h-9 w-9 object-contain rounded-xl border border-slate-100 shrink-0"
+                        />
+                    ) : (
+                        <div className="h-9 w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0">
+                            <ScanLine className="h-5 w-5" />
+                        </div>
+                    )}
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                            <span className="font-black text-slate-900 text-sm truncate">
+                                {examiner.schoolName}
+                            </span>
+                            {examiner.campusName && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase shrink-0">
+                                    <Building2 className="h-2.5 w-2.5" />
+                                    {examiner.campusName}
+                                </span>
+                            )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-semibold truncate">
+                            {examiner.name} •{" "}
+                            <span className="font-mono text-primary font-bold">
+                                {examiner.examinerCode}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                    <span
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase ${
+                            isOnline
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : "bg-amber-50 text-amber-800 border border-amber-200"
+                        }`}
+                    >
+                        {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                        {isOnline ? "Online" : "Offline"}
+                    </span>
+
+                    <button
+                        type="button"
+                        onClick={handleSyncCloud}
+                        disabled={isSyncing}
+                        aria-label="Sync Now"
+                        className="h-9 px-3 rounded-xl bg-primary text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                        <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                        <span className="hidden sm:inline">Sync</span>
+                        {pendingSheets.length > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black leading-none">
+                                {pendingSheets.length}
+                            </span>
+                        )}
+                    </button>
+                </div>
+            </header>
+
+            {/* Status Feedback Strip */}
+            {bannerMsg && (
+                <div
+                    className={`px-4 py-2 text-xs font-bold flex items-center justify-between gap-3 shrink-0 ${
+                        bannerMsg.tone === "error"
+                            ? "bg-rose-600 text-white"
+                            : bannerMsg.tone === "warn"
+                            ? "bg-amber-500 text-slate-950"
+                            : bannerMsg.tone === "success"
+                            ? "bg-emerald-600 text-white"
+                            : "bg-primary text-white"
+                    }`}
+                >
+                    <span className="truncate">{bannerMsg.text}</span>
+                    <button
+                        type="button"
+                        onClick={() => setBannerMsg(null)}
+                        className="font-black px-1.5 opacity-80 hover:opacity-100"
+                    >
+                        ✕
+                    </button>
+                </div>
+            )}
+
+            {/* Main Scrollable Content */}
+            <main className="flex-1 overflow-y-auto px-4 py-4">
+                <div className="max-w-3xl mx-auto space-y-4 pb-4">
+                    {/* TAB 1: EXAMS */}
+                    {activeTab === "exams" && (
+                        <>
+                            <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+                                <div className="relative flex-1">
+                                    <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                    <input
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder="Search exam code, subject, class..."
+                                        className="w-full h-10 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-primary/20"
+                                    />
+                                </div>
+
+                                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1">
+                                    {(
+                                        [
+                                            ["ALL", "All"],
+                                            ["ASSIGNED_TO_YOU", "Assigned"],
+                                            ["OPEN_CAMPUS", "Open Campus"],
+                                        ] as const
+                                    ).map(([key, label]) => (
+                                        <button
+                                            key={key}
+                                            type="button"
+                                            onClick={() => setScopeFilter(key)}
+                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                                                scopeFilter === key
+                                                    ? "bg-primary text-white"
+                                                    : "text-slate-600 hover:bg-slate-100"
+                                            }`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {filteredExams.length === 0 ? (
+                                <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
+                                    <PackageCheck className="h-9 w-9 text-primary mx-auto" />
+                                    <h3 className="text-sm font-black text-slate-900">
+                                        {exams.length === 0
+                                            ? "No .omrpkg Packages Synced Yet"
+                                            : "No Exams Match Your Filter"}
+                                    </h3>
+                                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                                        {exams.length === 0
+                                            ? "Tap Sync in the top corner to download published OMR exams and student rosters for offline scanning."
+                                            : "Clear your search query or switch the assignment filter above."}
+                                    </p>
+                                    {exams.length === 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleSyncCloud}
+                                            className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider inline-flex items-center gap-2"
+                                        >
+                                            <RefreshCw className="h-3.5 w-3.5" /> Sync Exam Packages
+                                        </button>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    {filteredExams.map((exam) => {
+                                        const localCount = gradedCountByExam.get(exam.id) || 0;
+                                        return (
+                                            <div
+                                                key={exam.id}
+                                                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs"
+                                            >
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className="font-mono text-[11px] font-black text-primary bg-slate-100 px-2 py-0.5 rounded">
+                                                                {exam.examCode}
+                                                            </span>
+                                                            <span
+                                                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                                                                    exam.markingMode === "AUTOMATIC"
+                                                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                                        : "bg-slate-100 text-slate-700"
+                                                                }`}
+                                                            >
+                                                                {exam.markingMode || "MANUAL"}
+                                                            </span>
+                                                            {exam.isAssignedToMe && (
+                                                                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase">
+                                                                    Assigned to You
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <h3 className="text-sm font-black text-slate-900 mt-1.5">
+                                                            {exam.title}
+                                                        </h3>
+                                                        <p className="text-xs text-slate-500 font-medium">
+                                                            {exam.subjectName} • {exam.className}
+                                                            {exam.classArmName ? ` (${exam.classArmName})` : ""}
+                                                        </p>
+                                                    </div>
+
+                                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-1 rounded-lg shrink-0">
+                                                        <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                                                        v{exam.packageVersion}
+                                                    </span>
+                                                </div>
+
+                                                <div className="grid grid-cols-4 gap-2 bg-slate-50 rounded-xl p-2.5 text-center border border-slate-100">
+                                                    <div>
+                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                            Questions
+                                                        </div>
+                                                        <div className="text-xs font-black text-slate-900">
+                                                            {exam.totalQuestions}
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                            Time
+                                                        </div>
+                                                        <div className="text-xs font-black text-slate-900">
+                                                            {exam.durationMinutes || 60}m
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                            Students
+                                                        </div>
+                                                        <div className="text-xs font-black text-slate-900">
+                                                            {exam.students?.length || 0}
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                            Scanned
+                                                        </div>
+                                                        <div className="text-xs font-black text-primary">
+                                                            {localCount}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openExamForScanning(exam)}
+                                                    className="w-full h-11 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2"
+                                                >
+                                                    <Camera className="h-4 w-4" />
+                                                    Scan &amp; Grade Sheets
+                                                    <ChevronRight className="h-4 w-4" />
+                                                </button>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    {/* TAB 2: SCAN */}
+                    {activeTab === "scan" && (
+                        <>
+                            {!selectedExam ? (
+                                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+                                    <div className="text-center space-y-1.5">
+                                        <ScanLine className="h-8 w-8 text-primary mx-auto" />
+                                        <h3 className="text-sm font-black text-slate-900">
+                                            Choose an Exam to Scan
+                                        </h3>
+                                        <p className="text-xs text-slate-500">
+                                            Pick any downloaded .omrpkg package to launch the camera scanner.
+                                        </p>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {exams.map((exam) => (
+                                            <button
+                                                key={exam.id}
+                                                type="button"
+                                                onClick={() => openExamForScanning(exam)}
+                                                className="w-full p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-left"
+                                            >
+                                                <div>
+                                                    <div className="text-xs font-black text-slate-900">
+                                                        {exam.title}
+                                                    </div>
+                                                    <div className="text-[11px] font-mono text-slate-500">
+                                                        {exam.examCode} • {exam.totalQuestions} Qs •{" "}
+                                                        {exam.markingMode || "MANUAL"}
+                                                    </div>
+                                                </div>
+                                                <ChevronRight className="h-4 w-4 text-slate-400" />
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    {/* Selected Exam Summary Card */}
+                                    <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div>
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className="font-mono text-xs font-black text-primary">
+                                                        {selectedExam.examCode}
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase">
+                                                        {selectedExam.markingMode || "MANUAL"} MODE
+                                                    </span>
+                                                </div>
+                                                <h2 className="text-base font-black text-slate-900 mt-1">
+                                                    {selectedExam.title}
+                                                </h2>
+                                                <p className="text-xs text-slate-500">
+                                                    {selectedExam.sessionName || "Current Session"} •{" "}
+                                                    {selectedExam.termName || "First Term"} •{" "}
+                                                    {selectedExam.totalQuestions} Questions (
+                                                    {selectedExam.optionsCount} Options)
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedExam(null)}
+                                                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
+                                            >
+                                                Switch Exam
+                                            </button>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowCamera(true)}
+                                            className="w-full h-14 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-md active:scale-[0.99] transition-transform"
+                                        >
+                                            <Camera className="h-5 w-5" />
+                                            Scan Paper Sheet with Camera
+                                        </button>
+
+                                        <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                                            <span>
+                                                Graded locally:{" "}
+                                                <strong className="text-slate-900">
+                                                    {gradedCountByExam.get(selectedExam.id) || 0}
+                                                </strong>{" "}
+                                                / {selectedExam.students?.length || 0} candidates
+                                            </span>
+                                            <span className="font-mono">
+                                                Pass: {selectedExam.passingScore}%
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    {/* Collapsible Manual / Hardware Barcode Fallback */}
+                                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowManualFallback((v) => !v)}
+                                            className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50"
+                                        >
+                                            <span className="flex items-center gap-2">
+                                                <SlidersHorizontal className="h-4 w-4 text-slate-500" />
+                                                Manual Entry / USB Barcode Scanner Fallback
+                                            </span>
+                                            <ChevronDown
+                                                className={`h-4 w-4 transition-transform ${
+                                                    showManualFallback ? "rotate-180" : ""
+                                                }`}
+                                            />
+                                        </button>
+
+                                        {showManualFallback && (
+                                            <div className="p-4 space-y-4 border-t border-slate-200">
+                                                {selectedExam.markingMode === "AUTOMATIC" && (
+                                                    <div className="space-y-2">
+                                                        <label className="text-[11px] font-black uppercase text-slate-600 flex items-center gap-1.5">
+                                                            <QrCode className="h-3.5 w-3.5 text-primary" />
+                                                            Verify Code-128 Barcode
+                                                        </label>
+                                                        <div className="flex gap-2">
+                                                            <input
+                                                                ref={barcodeInputRef}
+                                                                value={sheetBarcodeInput}
+                                                                onChange={(e) => {
+                                                                    setSheetBarcodeInput(e.target.value);
+                                                                    setBarcodeError(null);
+                                                                }}
+                                                                placeholder="e.g. GA-OMR101-A1B2C3D4"
+                                                                className="flex-1 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleVerifyManualBarcode()}
+                                                                className="h-10 px-3 rounded-xl border border-slate-300 text-xs font-bold"
+                                                            >
+                                                                Verify
+                                                            </button>
+                                                        </div>
+                                                        {barcodeError && (
+                                                            <p className="text-xs font-bold text-rose-600">
+                                                                {barcodeError}
+                                                            </p>
+                                                        )}
+                                                        {verifiedBarcode && (
+                                                            <p className="text-xs font-bold text-emerald-700">
+                                                                Verified: {studentName} ({studentIdentifier})
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                <div className="grid sm:grid-cols-2 gap-3">
+                                                    <div>
+                                                        <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                                                            Candidate Roster
+                                                        </label>
+                                                        <select
+                                                            value={selectedStudentId}
+                                                            onChange={(e) => {
+                                                                const st = (selectedExam.students || []).find(
+                                                                    (s) => s.id === e.target.value
+                                                                );
+                                                                setSelectedStudentId(e.target.value);
+                                                                if (st) {
+                                                                    setStudentIdentifier(st.admissionNumber);
+                                                                    setStudentName(st.fullName);
+                                                                    if (st.sheetBarcode) {
+                                                                        setSheetBarcodeInput(st.sheetBarcode);
+                                                                        setVerifiedBarcode(st.sheetBarcode);
+                                                                    }
+                                                                }
+                                                            }}
+                                                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
+                                                        >
+                                                            <option value="">-- Select Student --</option>
+                                                            {(selectedExam.students || []).map((s) => (
+                                                                <option key={s.id} value={s.id}>
+                                                                    {s.fullName} ({s.admissionNumber})
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                                                            Admission ID
+                                                        </label>
+                                                        <input
+                                                            value={studentIdentifier}
+                                                            onChange={(e) => setStudentIdentifier(e.target.value)}
+                                                            placeholder="Enter Admission Number"
+                                                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
+                                                        />
+                                                    </div>
+                                                </div>
+
+                                                <div className="max-h-60 overflow-y-auto space-y-1.5 border border-slate-200 rounded-xl p-2.5">
+                                                    {Array.from(
+                                                        { length: selectedExam.totalQuestions },
+                                                        (_, i) => i + 1
+                                                    ).map((qNum) => {
+                                                        const cur = bubbleAnswers[String(qNum)] || [];
+                                                        const opts = Array.from(
+                                                            { length: selectedExam.optionsCount || 4 },
+                                                            (_, i) => String.fromCharCode(65 + i)
+                                                        );
+                                                        return (
+                                                            <div
+                                                                key={qNum}
+                                                                className="flex items-center justify-between gap-2 py-1"
+                                                            >
+                                                                <span className="font-mono text-xs font-bold text-slate-600 w-9">
+                                                                    Q{qNum}
+                                                                </span>
+                                                                <div className="flex items-center gap-1.5">
+                                                                    {opts.map((opt) => (
+                                                                        <button
+                                                                            key={opt}
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                setBubbleAnswers((prev) => {
+                                                                                    const list =
+                                                                                        prev[String(qNum)] || [];
+                                                                                    return {
+                                                                                        ...prev,
+                                                                                        [String(qNum)]: list.includes(
+                                                                                            opt
+                                                                                        )
+                                                                                            ? list.filter(
+                                                                                                  (x) => x !== opt
+                                                                                              )
+                                                                                            : [...list, opt],
+                                                                                    };
+                                                                                })
+                                                                            }
+                                                                            className={`h-7 w-7 rounded-full text-[11px] font-black ${
+                                                                                cur.includes(opt)
+                                                                                    ? "bg-primary text-white"
+                                                                                    : "bg-slate-100 text-slate-600"
+                                                                            }`}
+                                                                        >
+                                                                            {opt}
+                                                                        </button>
+                                                                    ))}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={handleSaveManualFallback}
+                                                    className="w-full h-11 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider"
+                                                >
+                                                    Save Manual Entry Score
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    {/* TAB 3: QUEUE & SYNC HISTORY */}
+                    {activeTab === "queue" && (
+                        <>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1">
+                                    {(
+                                        [
+                                            ["PENDING", `Pending (${pendingSheets.length})`],
+                                            ["SYNCED", `Synced (${syncedSheets.length})`],
+                                            ["CLOUD", `Batches (${cloudHistory.length})`],
+                                        ] as const
+                                    ).map(([k, label]) => (
+                                        <button
+                                            key={k}
+                                            type="button"
+                                            onClick={() => setQueueFilter(k)}
+                                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${
+                                                queueFilter === k
+                                                    ? "bg-primary text-white"
+                                                    : "text-slate-600 hover:bg-slate-100"
+                                            }`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {pendingSheets.length > 0 && (
+                                    <button
+                                        type="button"
+                                        disabled={isSyncing}
+                                        onClick={handleSyncCloud}
+                                        className="h-9 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-black flex items-center gap-1.5"
+                                    >
+                                        <CloudUpload className="h-3.5 w-3.5" />
+                                        Upload {pendingSheets.length} Pending
+                                    </button>
+                                )}
+                            </div>
+
+                            {queueFilter === "CLOUD" ? (
+                                cloudHistory.length === 0 ? (
+                                    <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                                        Tap Sync when online to refresh your server ResultPackage history.
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2.5">
+                                        {cloudHistory.map((pkg) => (
+                                            <div
+                                                key={pkg.id}
+                                                className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3"
+                                            >
+                                                <div>
+                                                    <div className="text-xs font-black text-slate-900">
+                                                        {pkg.examTitle} ({pkg.examCode})
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                                        <Clock className="h-3 w-3" />
+                                                        {new Date(pkg.uploadedAt).toLocaleString()}
+                                                    </div>
+                                                </div>
+                                                <div className="text-right">
+                                                    <div className="text-xs font-black text-slate-900">
+                                                        {pkg.processedSheets} / {pkg.totalSheets} sheets
+                                                    </div>
+                                                    <span className="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
+                                                        {pkg.status}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )
+                            ) : (
+                                (() => {
+                                    const list =
+                                        queueFilter === "PENDING" ? pendingSheets : syncedSheets;
+                                    if (list.length === 0) {
+                                        return (
+                                            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                                                {queueFilter === "PENDING"
+                                                    ? "All scanned sheets have been uploaded to the school portal."
+                                                    : "No synced candidate sheets stored locally yet."}
+                                            </div>
+                                        );
+                                    }
+                                    return (
+                                        <div className="space-y-2.5">
+                                            {list.map((s) => (
+                                                <div
+                                                    key={s.id}
+                                                    className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2"
+                                                >
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div>
+                                                            <div className="text-xs font-black text-slate-900">
+                                                                {s.studentName}
+                                                            </div>
+                                                            <div className="text-[11px] font-mono text-slate-500">
+                                                                {s.studentIdentifier} • {s.examCode}
+                                                                {s.sheetBarcode ? ` • ${s.sheetBarcode}` : ""}
+                                                            </div>
+                                                        </div>
+                                                        <div className="text-right">
+                                                            <div className="text-sm font-black text-primary">
+                                                                {s.rawScore}/{s.totalMarks} ({s.percentage}%)
+                                                            </div>
+                                                            <div className="text-[10px] font-mono text-slate-500">
+                                                                {s.correctCount}C / {s.wrongCount}W / {s.blankCount}B •{" "}
+                                                                {s.grade || "-"}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            {s.synced ? (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
+                                                                    <CheckCircle2 className="h-3 w-3" /> Synced
+                                                                </span>
+                                                            ) : (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-black uppercase">
+                                                                    <AlertTriangle className="h-3 w-3" /> Pending Upload
+                                                                </span>
+                                                            )}
+                                                            {s.conflictFlagged && (
+                                                                <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black uppercase">
+                                                                    Duplicate Flag
+                                                                </span>
+                                                            )}
+                                                            {s.syncError && !s.synced && (
+                                                                <span className="text-[10px] text-rose-600 font-semibold">
+                                                                    {s.syncError}
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                const updated =
+                                                                    await deleteLocalGradedSheet(
+                                                                        examiner.schoolId,
+                                                                        s.id
+                                                                    );
+                                                                setSheets(updated);
+                                                            }}
+                                                            aria-label="Remove local record"
+                                                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    );
+                                })()
+                            )}
+                        </>
+                    )}
+
+                    {/* TAB 4: PROFILE & SETTINGS */}
+                    {activeTab === "profile" && (
+                        <div className="space-y-4">
+                            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
+                                <div className="flex items-center gap-3">
+                                    <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black text-lg">
+                                        {examiner.name?.slice(0, 1).toUpperCase() || "E"}
+                                    </div>
+                                    <div>
+                                        <div className="text-sm font-black text-slate-900">
+                                            {examiner.name}
+                                        </div>
+                                        <div className="text-xs font-mono font-bold text-primary">
+                                            {examiner.examinerCode}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500">
+                                            {examiner.email}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs">
+                                    <div className="bg-slate-50 p-3 rounded-xl">
+                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                            Institution
+                                        </div>
+                                        <div className="font-bold text-slate-800 mt-0.5">
+                                            {examiner.schoolName}
+                                        </div>
+                                    </div>
+                                    <div className="bg-slate-50 p-3 rounded-xl">
+                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                            App Version
+                                        </div>
+                                        <div className="font-mono font-bold text-slate-800 mt-0.5">
+                                            v{runtimeVersion}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
+                                <div className="flex items-center gap-2 text-xs font-black uppercase text-slate-700">
+                                    <KeyRound className="h-4 w-4 text-primary" />
+                                    Offline Field Unlock PIN
+                                </div>
+                                <p className="text-xs text-slate-500">
+                                    Set a local 4-to-6 digit PIN to lock/verify examiner access when operating completely offline in examination halls.
+                                </p>
+                                <div className="flex gap-2">
+                                    <input
+                                        type="password"
+                                        inputMode="numeric"
+                                        maxLength={6}
+                                        value={pinInput}
+                                        onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ""))}
+                                        placeholder="Enter 4-6 digit PIN"
+                                        className="flex-1 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            if (pinInput.length < 4) {
+                                                setPinSavedMsg("PIN must be at least 4 digits.");
+                                                return;
+                                            }
+                                            await configureOfflineUnlockPin(examiner.userId, pinInput);
+                                            setPinInput("");
+                                            setPinSavedMsg("Offline unlock PIN saved to SQLite.");
+                                        }}
+                                        className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-bold"
+                                    >
+                                        Save PIN
+                                    </button>
+                                </div>
+                                {pinSavedMsg && (
+                                    <p className="text-xs font-bold text-emerald-700">{pinSavedMsg}</p>
+                                )}
+                            </div>
+
+                            <div className="grid sm:grid-cols-2 gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => triggerAppUpdateCheck()}
+                                    className="h-11 rounded-2xl border border-slate-300 bg-white text-slate-800 text-xs font-bold flex items-center justify-center gap-2"
+                                >
+                                    <RefreshCw className="h-4 w-4 text-primary" />
+                                    Check Mobile App Updates
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={onSignOut}
+                                    className="h-11 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black flex items-center justify-center gap-2"
+                                >
+                                    <LogOut className="h-4 w-4" />
+                                    Sign Out of Terminal
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </main>
+
+            {/* Mobile-First Bottom Navigation Bar */}
+            <nav className="bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-4 gap-1 shrink-0 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+                {(
+                    [
+                        { id: "exams", label: "Exams", icon: FileCheck2, badge: exams.length },
+                        { id: "scan", label: "Scan", icon: Camera, badge: 0 },
+                        { id: "queue", label: "Queue", icon: History, badge: pendingSheets.length },
+                        { id: "profile", label: "Profile", icon: User, badge: 0 },
+                    ] as const
+                ).map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                        <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setActiveTab(item.id)}
+                            className={`relative py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
+                                active
+                                    ? "text-primary bg-slate-100 font-black"
+                                    : "text-slate-500 font-semibold hover:bg-slate-50"
+                            }`}
+                        >
+                            <div className="relative">
+                                <Icon className="h-5 w-5" />
+                                {item.badge > 0 && (
+                                    <span
+                                        className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center ${
+                                            item.id === "queue"
+                                                ? "bg-amber-400 text-slate-950"
+                                                : "bg-primary text-white"
+                                        }`}
+                                    >
+                                        {item.badge}
+                                    </span>
+                                )}
+                            </div>
+                            <span className="text-[10px] leading-none">{item.label}</span>
+                        </button>
+                    );
+                })}
+            </nav>
+
+            {/* Live Camera Scanner Modal */}
+            {showCamera && selectedExam && (
+                <ScannerCamera
+                    expectedExam={{
+                        examCode: selectedExam.examCode,
+                        totalQuestions: selectedExam.totalQuestions,
+                        optionsCount: selectedExam.optionsCount,
+                        markingMode: selectedExam.markingMode,
+                        gridStartYPage1Mm:
+                            selectedExam.layoutConfig?.sheetGeometry?.gridStartYPage1Mm,
+                        availHeightPage1Mm:
+                            selectedExam.layoutConfig?.sheetGeometry?.availHeightPage1Mm,
+                        infoYMm: selectedExam.layoutConfig?.sheetGeometry?.infoYMm,
+                    }}
+                    onScanComplete={(res) => {
+                        setShowCamera(false);
+                        setPendingReviewScan(res);
+                    }}
+                    onClose={() => setShowCamera(false)}
+                />
+            )}
+
+            {/* Scan Verification & Edit Modal */}
+            {pendingReviewScan && selectedExam && (
+                <ScanReviewModal
+                    exam={selectedExam}
+                    scanResult={pendingReviewScan}
+                    existingSheets={sheets}
+                    onConfirmSave={handleConfirmReviewSave}
+                    onRetake={() => {
+                        setPendingReviewScan(null);
+                        setShowCamera(true);
+                    }}
+                    onCancel={() => setPendingReviewScan(null)}
+                />
+            )}
+        </div>
+    );
+}

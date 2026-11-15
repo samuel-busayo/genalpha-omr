@@ -1,0 +1,490 @@
+import { describe, expect, it } from "vitest";
+import QRCode from "qrcode";
+import {
+    OMR_FIDUCIAL_CENTERS_MM,
+    OMR_FIDUCIAL_SIZE_MM,
+    buildStandardSheetGeometry,
+    computeOmrBubbleCoordinatesMm,
+    encodeCode128B,
+    encodeOmrSheetQrPayload,
+    gradeOmrAnswers,
+} from "@repo/omr-core";
+import {
+    OMR_CANONICAL_HEIGHT_PX,
+    OMR_CANONICAL_PX_PER_MM,
+    OMR_CANONICAL_WIDTH_PX,
+} from "../VisionGeometryEngine";
+import { processOmrSheetFrame } from "../OmrVisionPipeline";
+import { OmrExamPackage, gradeCandidateOmrSheet } from "../ScoringEngine";
+
+function fillRectRgba(
+    buf: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+    g: number,
+    b: number
+) {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(bufW, Math.ceil(x + w));
+    const y1 = Math.min(bufH, Math.ceil(y + h));
+    for (let py = y0; py < y1; py++) {
+        for (let px = x0; px < x1; px++) {
+            const p = (py * bufW + px) * 4;
+            buf[p] = r;
+            buf[p + 1] = g;
+            buf[p + 2] = b;
+            buf[p + 3] = 255;
+        }
+    }
+}
+
+function drawCircleRgba(
+    buf: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    cx: number,
+    cy: number,
+    radius: number,
+    filled: boolean
+) {
+    const r2 = radius * radius;
+    const innerRing2 = Math.max(0, radius - 1.8) ** 2;
+    const x0 = Math.max(0, Math.floor(cx - radius - 1));
+    const x1 = Math.min(bufW - 1, Math.ceil(cx + radius + 1));
+    const y0 = Math.max(0, Math.floor(cy - radius - 1));
+    const y1 = Math.min(bufH - 1, Math.ceil(cy + radius + 1));
+
+    for (let py = y0; py <= y1; py++) {
+        for (let px = x0; px <= x1; px++) {
+            const d2 = (px - cx) ** 2 + (py - cy) ** 2;
+            const p = (py * bufW + px) * 4;
+            if (filled && d2 <= r2 * 0.78) {
+                // Realistic heavy HB pencil / ink fill
+                buf[p] = 36;
+                buf[p + 1] = 36;
+                buf[p + 2] = 40;
+            } else if (!filled && d2 <= r2 && d2 >= innerRing2) {
+                // Thin printed circle border
+                buf[p] = 85;
+                buf[p + 1] = 95;
+                buf[p + 2] = 110;
+            } else if (!filled && d2 <= (radius * 0.35) ** 2) {
+                // Simulated faint printed option glyph inside empty bubble
+                buf[p] = 175;
+                buf[p + 1] = 182;
+                buf[p + 2] = 194;
+            }
+        }
+    }
+}
+
+function renderSyntheticCanonicalA4(params: {
+    examCode: string;
+    totalQuestions: number;
+    optionsCount: number;
+    markingMode: "MANUAL" | "AUTOMATIC";
+    studentBarcode?: string;
+    shadedAnswers: Record<string, string[]>;
+}): Uint8ClampedArray {
+    const W = OMR_CANONICAL_WIDTH_PX;
+    const H = OMR_CANONICAL_HEIGHT_PX;
+    const pxMm = OMR_CANONICAL_PX_PER_MM;
+    const buf = new Uint8ClampedArray(W * H * 4);
+
+    // Off-white paper stock
+    for (let i = 0; i < buf.length; i += 4) {
+        buf[i] = 248;
+        buf[i + 1] = 249;
+        buf[i + 2] = 251;
+        buf[i + 3] = 255;
+    }
+
+    // 4 Black Fiducial Registration Squares
+    const fHalf = (OMR_FIDUCIAL_SIZE_MM / 2) * pxMm;
+    for (const pt of Object.values(OMR_FIDUCIAL_CENTERS_MM)) {
+        fillRectRgba(
+            buf,
+            W,
+            H,
+            pt.x * pxMm - fHalf,
+            pt.y * pxMm - fHalf,
+            OMR_FIDUCIAL_SIZE_MM * pxMm,
+            OMR_FIDUCIAL_SIZE_MM * pxMm,
+            10,
+            10,
+            12
+        );
+    }
+
+    const geo = buildStandardSheetGeometry({
+        headerHeightMm: 34,
+        totalQuestions: params.totalQuestions,
+        optionsCount: params.optionsCount,
+    });
+
+    // Vector QR inside top-right manifest box (exact omr-sheet-pdf coordinates)
+    const qrPayload = encodeOmrSheetQrPayload({
+        examCode: params.examCode,
+        markingMode: params.markingMode,
+        totalQuestions: params.totalQuestions,
+        optionsCount: params.optionsCount,
+        gridStartYPage1Mm: geo.gridStartYPage1Mm,
+        availHeightPage1Mm: geo.availHeightPage1Mm,
+        infoYMm: geo.infoYMm,
+        studentBarcode: params.studentBarcode,
+    });
+
+    const qr = QRCode.create(qrPayload, { errorCorrectionLevel: "M" });
+    const modules = qr.modules.size;
+    const qrX = geo.qrBoxMm.x * pxMm;
+    const qrY = geo.qrBoxMm.y * pxMm;
+    const modPx = (geo.qrBoxMm.w * pxMm) / modules;
+    for (let r = 0; r < modules; r++) {
+        for (let c = 0; c < modules; c++) {
+            if (qr.modules.get(r, c)) {
+                const px0 = Math.round(qrX + c * modPx);
+                const py0 = Math.round(qrY + r * modPx);
+                const px1 = Math.round(qrX + (c + 1) * modPx);
+                const py1 = Math.round(qrY + (r + 1) * modPx);
+                fillRectRgba(buf, W, H, px0, py0, Math.max(1, px1 - px0), Math.max(1, py1 - py0), 8, 8, 12);
+            }
+        }
+    }
+
+    // Vector Code-128 Barcode in Candidate Box
+    if (params.studentBarcode) {
+        const bars = encodeCode128B(params.studentBarcode);
+        const bcX = geo.barcodeBoxMm.x * pxMm;
+        const bcY = geo.barcodeBoxMm.y * pxMm;
+        const unitPx = (geo.barcodeBoxMm.w * pxMm) / bars.totalModules;
+        const barH = geo.barcodeBoxMm.h * pxMm;
+        for (const bar of bars.bars) {
+            fillRectRgba(
+                buf,
+                W,
+                H,
+                bcX + bar.x * unitPx,
+                bcY,
+                bar.w * unitPx,
+                barH,
+                8,
+                8,
+                12
+            );
+        }
+    }
+
+    // Answer Grid Bubbles matching @repo/omr-core exact millimeter layout
+    const { rows } = computeOmrBubbleCoordinatesMm({
+        totalQuestions: params.totalQuestions,
+        optionsCount: params.optionsCount,
+        gridStartYPage1Mm: geo.gridStartYPage1Mm,
+        availHeightPage1Mm: geo.availHeightPage1Mm,
+        minRowPitchMm: geo.minRowPitchMm,
+    });
+
+    for (const row of rows) {
+        const expected = params.shadedAnswers[String(row.questionNumber)] || [];
+        for (const b of row.bubbles) {
+            drawCircleRgba(
+                buf,
+                W,
+                H,
+                b.cxMm * pxMm,
+                b.cyMm * pxMm,
+                b.radiusMm * pxMm,
+                expected.includes(b.option)
+            );
+        }
+    }
+
+    return buf;
+}
+
+function solveHomography3x3(
+    src: Array<{ x: number; y: number }>,
+    dst: Array<{ x: number; y: number }>
+): number[] {
+    const A: number[][] = [];
+    for (let i = 0; i < 4; i++) {
+        const x = src[i]!.x;
+        const y = src[i]!.y;
+        const u = dst[i]!.x;
+        const v = dst[i]!.y;
+        A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+        A.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+    }
+    for (let col = 0; col < 8; col++) {
+        let pivot = col;
+        for (let r = col + 1; r < 8; r++) {
+            if (Math.abs(A[r]![col]!) > Math.abs(A[pivot]![col]!)) pivot = r;
+        }
+        [A[col], A[pivot]] = [A[pivot]!, A[col]!];
+        const div = A[col]![col]!;
+        for (let k = col; k <= 8; k++) A[col]![k]! /= div;
+        for (let r = 0; r < 8; r++) {
+            if (r === col) continue;
+            const f = A[r]![col]!;
+            for (let k = col; k <= 8; k++) A[r]![k]! -= f * A[col]![k]!;
+        }
+    }
+    return [A[0]![8]!, A[1]![8]!, A[2]![8]!, A[3]![8]!, A[4]![8]!, A[5]![8]!, A[6]![8]!, A[7]![8]!, 1];
+}
+
+/**
+ * Simulate handheld 3D smartphone perspective photograph (pitch + yaw + roll + lighting falloff).
+ */
+function simulatePhoneCameraPhoto(
+    sheetRgba: Uint8ClampedArray,
+    options: { rotate180?: boolean } = {}
+): { data: Uint8ClampedArray; width: number; height: number } {
+    const dstW = 1480;
+    const dstH = 2040;
+    const out = new Uint8ClampedArray(dstW * dstH * 4);
+
+    // Desk wood-tone backdrop around the A4 paper margins
+    for (let y = 0; y < dstH; y++) {
+        const shade = 1 - (y / dstH) * 0.14;
+        for (let x = 0; x < dstW; x++) {
+            const p = (y * dstW + x) * 4;
+            out[p] = Math.round(170 * shade);
+            out[p + 1] = Math.round(150 * shade);
+            out[p + 2] = Math.round(130 * shade);
+            out[p + 3] = 255;
+        }
+    }
+
+    // 4 destination sheet boundary corners on the camera sensor (true 3D pitch + yaw skew)
+    const dstPaperCorners = [
+        { x: 165, y: 120 }, // topLeft
+        { x: 1285, y: 155 }, // topRight (slight roll + pitch tilt)
+        { x: 1345, y: 1870 }, // bottomRight
+        { x: 125, y: 1845 }, // bottomLeft
+    ];
+
+    const srcCorners = options.rotate180
+        ? [
+              { x: OMR_CANONICAL_WIDTH_PX - 1, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+              { x: 0, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+              { x: 0, y: 0 },
+              { x: OMR_CANONICAL_WIDTH_PX - 1, y: 0 },
+          ]
+        : [
+              { x: 0, y: 0 },
+              { x: OMR_CANONICAL_WIDTH_PX - 1, y: 0 },
+              { x: OMR_CANONICAL_WIDTH_PX - 1, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+              { x: 0, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+          ];
+
+    // Map camera photo (dx, dy) -> source sheet (sx, sy) cleanly
+    const Hinv = solveHomography3x3(dstPaperCorners, srcCorners);
+
+    for (let y = 90; y < 1920; y++) {
+        for (let x = 100; x < 1380; x++) {
+            const w = Hinv[6]! * x + Hinv[7]! * y + Hinv[8]!;
+            const sx = (Hinv[0]! * x + Hinv[1]! * y + Hinv[2]!) / w;
+            const sy = (Hinv[3]! * x + Hinv[4]! * y + Hinv[5]!) / w;
+
+            if (sx >= 0 && sx < OMR_CANONICAL_WIDTH_PX - 1 && sy >= 0 && sy < OMR_CANONICAL_HEIGHT_PX - 1) {
+                const ix = Math.floor(sx);
+                const iy = Math.floor(sy);
+                const fx = sx - ix;
+                const fy = sy - iy;
+                const w00 = (1 - fx) * (1 - fy);
+                const w10 = fx * (1 - fy);
+                const w01 = (1 - fx) * fy;
+                const w11 = fx * fy;
+                const p00 = (iy * OMR_CANONICAL_WIDTH_PX + ix) * 4;
+                const p10 = p00 + 4;
+                const p01 = p00 + OMR_CANONICAL_WIDTH_PX * 4;
+                const p11 = p01 + 4;
+                const d = (y * dstW + x) * 4;
+                const lightScale = 0.92 + 0.08 * (1 - x / (2 * dstW) - y / (2 * dstH));
+
+                out[d] = Math.round(
+                    (sheetRgba[p00]! * w00 + sheetRgba[p10]! * w10 + sheetRgba[p01]! * w01 + sheetRgba[p11]! * w11) *
+                        lightScale
+                );
+                out[d + 1] = Math.round(
+                    (sheetRgba[p00 + 1]! * w00 + sheetRgba[p10 + 1]! * w10 + sheetRgba[p01 + 1]! * w01 + sheetRgba[p11 + 1]! * w11) *
+                        lightScale
+                );
+                out[d + 2] = Math.round(
+                    (sheetRgba[p00 + 2]! * w00 + sheetRgba[p10 + 2]! * w10 + sheetRgba[p01 + 2]! * w01 + sheetRgba[p11 + 2]! * w11) *
+                        lightScale
+                );
+                out[d + 3] = 255;
+            }
+        }
+    }
+
+    return { data: out, width: dstW, height: dstH };
+}
+
+describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
+    it("locks fiducials, warps perspective, decodes QR + Code-128, and extracts bubbles accurately", async () => {
+        const totalQuestions = 40;
+        const shaded: Record<string, string[]> = {};
+        const choiceCycle = ["A", "B", "C", "D"];
+        for (let q = 1; q <= totalQuestions; q++) {
+            shaded[String(q)] = [choiceCycle[(q - 1) % 4]!];
+        }
+        // Inject intentional double-fill & blank cases for edge verification
+        shaded["3"] = ["A", "C"];
+        shaded["4"] = [];
+
+        const sheet = renderSyntheticCanonicalA4({
+            examCode: "MTH101",
+            totalQuestions,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            studentBarcode: "GA-MTH101-A9F201B4",
+            shadedAnswers: shaded,
+        });
+
+        const photo = simulatePhoneCameraPhoto(sheet);
+        const result = await processOmrSheetFrame({
+            rgba: photo.data,
+            width: photo.width,
+            height: photo.height,
+            expectedExam: {
+                examCode: "MTH101",
+                totalQuestions,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+            },
+            forceProcess: true,
+        });
+
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+
+        expect(result.isUpsideDownFixed).toBe(false);
+        expect(result.qrExamMismatch).toBeNull();
+        expect(result.qrPayload?.examCode).toBe("MTH101");
+        expect(result.qrPayload?.totalQuestions).toBe(totalQuestions);
+        expect(result.detectedBarcode).toBe("GA-MTH101-A9F201B4");
+
+        expect(result.answers["1"]).toEqual(["A"]);
+        expect(result.answers["2"]).toEqual(["B"]);
+        expect(result.answers["3"]?.sort()).toEqual(["A", "C"]);
+        expect(result.answers["4"]).toEqual([]);
+        expect(result.flaggedQuestions).toContain(3);
+
+        let exactMatches = 0;
+        for (let q = 1; q <= totalQuestions; q++) {
+            const exp = [...(shaded[String(q)] || [])].sort();
+            const got = [...(result.answers[String(q)] || [])].sort();
+            if (exp.length === got.length && exp.every((v, idx) => v === got[idx])) {
+                exactMatches++;
+            }
+        }
+        expect(exactMatches).toBe(totalQuestions);
+    });
+
+    it("auto-recovers 180-degree upside-down sheets via header QR orientation detection", async () => {
+        const shaded: Record<string, string[]> = {};
+        for (let q = 1; q <= 20; q++) {
+            shaded[String(q)] = [q === 1 ? "D" : q === 20 ? "A" : "B"];
+        }
+
+        const sheet = renderSyntheticCanonicalA4({
+            examCode: "ENG202",
+            totalQuestions: 20,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            studentBarcode: "GA-ENG202-11223344",
+            shadedAnswers: shaded,
+        });
+
+        const upsideDownPhoto = simulatePhoneCameraPhoto(sheet, { rotate180: true });
+        const result = await processOmrSheetFrame({
+            rgba: upsideDownPhoto.data,
+            width: upsideDownPhoto.width,
+            height: upsideDownPhoto.height,
+            forceProcess: true,
+        });
+
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+
+        expect(result.isUpsideDownFixed).toBe(true);
+        expect(result.qrPayload?.examCode).toBe("ENG202");
+        expect(result.detectedBarcode).toBe("GA-ENG202-11223344");
+        expect(result.answers["1"]).toEqual(["D"]);
+        expect(result.answers["20"]).toEqual(["A"]);
+    });
+
+    it("produces 100% identical scores & grade boundaries between ScoringEngine and @repo/omr-core", () => {
+        const answerKey: Record<string, string[]> = {
+            "1": ["A"],
+            "2": ["B"],
+            "3": ["C"],
+            "4": ["D"],
+            "5": ["A"],
+        };
+        const candidateAnswers: Record<string, string[]> = {
+            "1": ["A"], // +20
+            "2": ["C"], // wrong -> -2
+            "3": ["A", "B"], // double -> invalid
+            "4": [], // blank -> 0
+            "5": ["A"], // +20 -> net 38/100
+        };
+
+        const mockExam: OmrExamPackage = {
+            id: "ex1",
+            examCode: "PHY101",
+            title: "Physics 101",
+            status: "PUBLISHED",
+            markingMode: "MANUAL",
+            subjectName: "Physics",
+            subjectCode: "PHY",
+            className: "SS1",
+            classArmName: null,
+            totalQuestions: 5,
+            optionsCount: 4,
+            totalMarks: 100,
+            passingScore: 45,
+            scoringType: "EXACT_MATCH",
+            negativeMarkValue: 2,
+            multipleBubbleRule: "INVALIDATE",
+            unansweredRule: "ZERO",
+            answerKey,
+            layoutConfig: {},
+            gradeRules: [
+                { minScore: 70, maxScore: 100, grade: "A1" },
+                { minScore: 40, maxScore: 69.99, grade: "C6" },
+                { minScore: 0, maxScore: 39.99, grade: "F9" },
+            ],
+            gradedSheetsCount: 0,
+            packageVersion: 1,
+            packageHash: "hash",
+            signature: "sig",
+            students: [],
+        };
+
+        const mobileScore = gradeCandidateOmrSheet(candidateAnswers, mockExam);
+        const coreScore = gradeOmrAnswers(candidateAnswers, answerKey, {
+            totalQuestions: 5,
+            totalMarks: 100,
+            passingScore: 45,
+            scoringType: "EXACT_MATCH",
+            negativeMarkValue: 2,
+            multipleBubbleRule: "INVALIDATE",
+            unansweredRule: "ZERO",
+            gradeRules: mockExam.gradeRules,
+        });
+
+        expect(mobileScore.rawScore).toBe(coreScore.rawScore);
+        expect(mobileScore.percentage).toBe(coreScore.percentage);
+        expect(mobileScore.grade).toBe(coreScore.grade);
+        expect(mobileScore.grade).toBe("F9");
+        expect(mobileScore.flaggedForReview).toBe(true);
+    });
+});

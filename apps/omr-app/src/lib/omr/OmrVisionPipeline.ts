@@ -1,0 +1,397 @@
+import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
+import wasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
+import {
+    OmrSheetQrMetadata,
+    decodeCode128Scanline,
+    decodeOmrSheetQrPayload,
+    isValidStudentSheetBarcode,
+    normalizeMarkingMode,
+} from "@repo/omr-core";
+import {
+    BlurReport,
+    ImageCropBuffer,
+    LightingReport,
+    OMR_CANONICAL_HEIGHT_PX,
+    OMR_CANONICAL_WIDTH_PX,
+    ScannedQuestionReading,
+    SheetCorners,
+    computeBarcodeMidbandLuma,
+    detectSheetFiducials,
+    extractQrCropsFromCanonical,
+    extractSheetBubblesFromWarpedLuma,
+    extractStudentBarcodeCrop,
+    lightingAnalyzer,
+    measureLaplacianSharpness,
+    resolveLayoutSpec,
+    rgbaToLuma,
+    rotateRgba180InPlace,
+    warpSheetToCanonicalA4,
+} from "./VisionGeometryEngine";
+
+let zxingPrepared = false;
+
+async function ensureZxingReady() {
+    if (zxingPrepared) return;
+    zxingPrepared = true;
+
+    const isNode =
+        typeof process !== "undefined" && Boolean((process as any).versions?.node);
+    if (!isNode && typeof wasmUrl === "string" && wasmUrl.length > 0) {
+        try {
+            prepareZXingModule({
+                overrides: {
+                    locateFile: (path: string, prefix: string) =>
+                        path.endsWith(".wasm") ? wasmUrl : prefix + path,
+                },
+            });
+        } catch {
+            // Ignore override init failure; readBarcodes still attempts load
+        }
+    }
+}
+
+function cropToImageData(crop: ImageCropBuffer): ImageData {
+    const bufferCopy = new Uint8ClampedArray(crop.data);
+    if (typeof ImageData !== "undefined") {
+        return new ImageData(bufferCopy, crop.width, crop.height);
+    }
+    return {
+        data: bufferCopy,
+        width: crop.width,
+        height: crop.height,
+        colorSpace: "srgb",
+    } as ImageData;
+}
+
+async function decodeQrFromCrop(crop: ImageCropBuffer): Promise<OmrSheetQrMetadata | null> {
+    try {
+        await ensureZxingReady();
+        const img = cropToImageData(crop);
+        const results = await readBarcodes(img, {
+            formats: ["QRCode"],
+            tryHarder: true,
+            tryRotate: true,
+            tryInvert: true,
+            maxNumberOfSymbols: 1,
+        });
+        for (const r of results) {
+            const parsed = decodeOmrSheetQrPayload(r.text || "");
+            if (parsed) return parsed;
+        }
+    } catch (err) {
+        console.warn("[OMR-Vision] QR decode exception:", err);
+    }
+    return null;
+}
+
+async function decodeCode128FromCrop(crop: ImageCropBuffer): Promise<string | null> {
+    // Pass 1: ZXing WASM (handles skewed/multi-row Code-128)
+    try {
+        await ensureZxingReady();
+        const img = cropToImageData(crop);
+        const results = await readBarcodes(img, {
+            formats: ["Code128"],
+            tryHarder: true,
+            tryRotate: false,
+            tryInvert: true,
+            maxNumberOfSymbols: 2,
+        });
+        for (const r of results) {
+            const text = (r.text || "").trim().toUpperCase();
+            if (isValidStudentSheetBarcode(text) || /^GA-[A-Z0-9-]+$/i.test(text)) {
+                return text;
+            }
+        }
+    } catch (err) {
+        console.warn("[OMR-Vision] Code128 decode exception:", err);
+    }
+
+    // Pass 2: Pure TS 1D Code-128 scanline decoder sampled across multiple vertical bands
+    const bandFractions = [0.42, 0.5, 0.35, 0.6];
+    for (const frac of bandFractions) {
+        const y0 = Math.max(0, Math.floor(crop.height * (frac - 0.08)));
+        const y1 = Math.min(crop.height, Math.ceil(crop.height * (frac + 0.08)));
+        const bandHeight = Math.max(1, y1 - y0);
+        const row = new Uint8Array(crop.width);
+        for (let x = 0; x < crop.width; x++) {
+            let sum = 0;
+            for (let y = y0; y < y1; y++) {
+                const p = (y * crop.width + x) * 4;
+                sum += (crop.data[p]! * 77 + crop.data[p + 1]! * 150 + crop.data[p + 2]! * 29) >> 8;
+            }
+            row[x] = Math.round(sum / bandHeight);
+        }
+        const decoded = decodeCode128Scanline(row);
+        if (decoded && (isValidStudentSheetBarcode(decoded) || /^GA-/i.test(decoded))) {
+            return decoded.toUpperCase();
+        }
+    }
+
+    // Pass 3: Mid-band fallback
+    const mid = computeBarcodeMidbandLuma(crop);
+    const decodedMid = decodeCode128Scanline(mid);
+    return decodedMid ? decodedMid.toUpperCase() : null;
+}
+
+/**
+ * Downsample warped 1260x1782 RGBA canonical buffer by 3x -> 420x594 preview image for UI review.
+ */
+function buildReviewPreviewRgba(warpedRgba: Uint8ClampedArray): {
+    data: Uint8ClampedArray;
+    width: number;
+    height: number;
+    scale: number;
+} {
+    const scale = 3;
+    const width = Math.floor(OMR_CANONICAL_WIDTH_PX / scale); // 420
+    const height = Math.floor(OMR_CANONICAL_HEIGHT_PX / scale); // 594
+    const data = new Uint8ClampedArray(width * height * 4);
+
+    for (let y = 0; y < height; y++) {
+        const sy = y * scale;
+        for (let x = 0; x < width; x++) {
+            const sx = x * scale;
+            const s = (sy * OMR_CANONICAL_WIDTH_PX + sx) * 4;
+            const d = (y * width + x) * 4;
+            data[d] = warpedRgba[s]!;
+            data[d + 1] = warpedRgba[s + 1]!;
+            data[d + 2] = warpedRgba[s + 2]!;
+            data[d + 3] = 255;
+        }
+    }
+    return { data, width, height, scale };
+}
+
+export interface ExpectedExamHint {
+    examCode: string;
+    totalQuestions: number;
+    optionsCount: number;
+    markingMode?: string;
+    gridStartYPage1Mm?: number;
+    availHeightPage1Mm?: number;
+    infoYMm?: number;
+}
+
+export interface ProcessOmrFrameInput {
+    rgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+    expectedExam?: ExpectedExamHint;
+    /** Skip soft-blur / lighting early abort when user triggers explicit capture */
+    forceProcess?: boolean;
+    /** Only run fast corner & quality detection without warping/bubble extraction (for live preview overlay) */
+    previewProbeOnly?: boolean;
+}
+
+export interface LiveFrameProbeResult {
+    ok: true;
+    corners: SheetCorners | null;
+    perspectiveScore: number;
+    fiducialConfidence: number;
+    lighting: LightingReport;
+    blur: BlurReport;
+    readyForAutoCapture: boolean;
+}
+
+export interface ProcessedOmrSheetResult {
+    ok: true;
+    corners: SheetCorners;
+    perspectiveScore: number;
+    lighting: LightingReport;
+    blur: BlurReport;
+    isUpsideDownFixed: boolean;
+    qrPayload: OmrSheetQrMetadata | null;
+    qrExamMismatch: string | null;
+    detectedBarcode: string | null;
+    markingMode: "MANUAL" | "AUTOMATIC";
+    readings: ScannedQuestionReading[];
+    answers: Record<string, string[]>;
+    averageConfidence: number;
+    flaggedQuestions: number[];
+    problemCount: number;
+    reviewPreview: {
+        data: Uint8ClampedArray;
+        width: number;
+        height: number;
+        scale: number;
+    };
+}
+
+export interface ProcessOmrFailureResult {
+    ok: false;
+    stage: "lighting" | "blur" | "fiducials";
+    reason: string;
+    lighting: LightingReport;
+    blur: BlurReport;
+    corners: SheetCorners | null;
+    perspectiveScore: number;
+}
+
+export type OmrVisionProcessOutput = ProcessedOmrSheetResult | ProcessOmrFailureResult;
+
+/**
+ * Fast live camera frame probe: checks lighting, sharpness, and 4-corner fiducial lock.
+ */
+export function probeLiveCameraFrame(
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number
+): LiveFrameProbeResult {
+    const luma = rgbaToLuma(rgba, width, height);
+    const lighting = lightingAnalyzer.analyzeFromLuma(luma, width, height);
+    const blur = measureLaplacianSharpness(luma, width, height);
+    const fiducials = detectSheetFiducials(luma, width, height);
+
+    const readyForAutoCapture = Boolean(
+        fiducials.corners &&
+            fiducials.perspectiveScore >= 0.72 &&
+            fiducials.confidence >= 0.52 &&
+            lighting.isAcceptable &&
+            blur.isSharp
+    );
+
+    return {
+        ok: true,
+        corners: fiducials.corners,
+        perspectiveScore: fiducials.perspectiveScore,
+        fiducialConfidence: fiducials.confidence,
+        lighting,
+        blur,
+        readyForAutoCapture,
+    };
+}
+
+/**
+ * Full offline OMR sheet pipeline:
+ * 1. Lighting + sharpness QA
+ * 2. 4-fiducial contour lock + planar homography warp -> 1260x1782 canonical A4
+ * 3. Header QR decode (with 180-deg flip auto-recovery)
+ * 4. Student Code-128 barcode decode (ZXing + TS scanline fallback + QR barcode backup)
+ * 5. Adaptive bubble core dark extraction via @repo/omr-core exact millimeter grid
+ */
+export async function processOmrSheetFrame(
+    input: ProcessOmrFrameInput
+): Promise<OmrVisionProcessOutput> {
+    const { rgba, width, height, expectedExam, forceProcess = false } = input;
+    const srcLuma = rgbaToLuma(rgba, width, height);
+    const lighting = lightingAnalyzer.analyzeFromLuma(srcLuma, width, height);
+    const blur = measureLaplacianSharpness(srcLuma, width, height);
+
+    if (!forceProcess && !lighting.isAcceptable) {
+        return {
+            ok: false,
+            stage: "lighting",
+            reason:
+                lighting.recommendation === "turn_on_torch"
+                    ? "Frame is too dark. Enable the flashlight or move into brighter light."
+                    : "Strong glare detected across the sheet. Tilt slightly away from direct reflections.",
+            lighting,
+            blur,
+            corners: null,
+            perspectiveScore: 0,
+        };
+    }
+
+    if (!forceProcess && !blur.isSharp) {
+        return {
+            ok: false,
+            stage: "blur",
+            reason: "Hold steady so the OMR sheet comes into crisp focus.",
+            lighting,
+            blur,
+            corners: null,
+            perspectiveScore: 0,
+        };
+    }
+
+    const fiducials = detectSheetFiducials(srcLuma, width, height);
+    if (!fiducials.corners) {
+        return {
+            ok: false,
+            stage: "fiducials",
+            reason:
+                "Could not lock all 4 corner alignment squares. Ensure all 4 black squares at the A4 corners are clearly visible.",
+            lighting,
+            blur,
+            corners: null,
+            perspectiveScore: 0,
+        };
+    }
+
+    const warpedRgba = warpSheetToCanonicalA4(rgba, width, height, fiducials.corners);
+    const qrCrops = extractQrCropsFromCanonical(warpedRgba);
+
+    let isUpsideDownFixed = false;
+    let qrPayload = await decodeQrFromCrop(qrCrops.normal);
+
+    if (!qrPayload) {
+        const upsideDownQr = await decodeQrFromCrop(qrCrops.rotated180);
+        if (upsideDownQr) {
+            rotateRgba180InPlace(
+                warpedRgba,
+                OMR_CANONICAL_WIDTH_PX,
+                OMR_CANONICAL_HEIGHT_PX
+            );
+            qrPayload = upsideDownQr;
+            isUpsideDownFixed = true;
+        }
+    }
+
+    const qrExamMismatch =
+        qrPayload &&
+        expectedExam &&
+        qrPayload.examCode.toUpperCase() !== expectedExam.examCode.toUpperCase()
+            ? `Scanned sheet belongs to exam "${qrPayload.examCode}", not "${expectedExam.examCode}".`
+            : null;
+
+    const totalQuestions = qrPayload?.totalQuestions || expectedExam?.totalQuestions || 50;
+    const optionsCount = qrPayload?.optionsCount || expectedExam?.optionsCount || 4;
+    const markingMode = normalizeMarkingMode(
+        qrPayload?.markingMode || expectedExam?.markingMode
+    );
+
+    const resolvedSpec = resolveLayoutSpec({
+        totalQuestions,
+        optionsCount,
+        qrGridStartYPage1Mm:
+            qrPayload?.gridStartYPage1Mm ?? expectedExam?.gridStartYPage1Mm,
+        qrAvailHeightPage1Mm:
+            qrPayload?.availHeightPage1Mm ?? expectedExam?.availHeightPage1Mm,
+        qrInfoYMm: qrPayload?.infoYMm ?? expectedExam?.infoYMm,
+        markingMode,
+    });
+
+    let detectedBarcode: string | null = null;
+    if (markingMode === "AUTOMATIC" || qrPayload?.studentBarcode) {
+        const bcCrop = extractStudentBarcodeCrop(warpedRgba, resolvedSpec.infoYMm);
+        detectedBarcode =
+            (await decodeCode128FromCrop(bcCrop)) || qrPayload?.studentBarcode || null;
+    }
+
+    const warpedLuma = rgbaToLuma(
+        warpedRgba,
+        OMR_CANONICAL_WIDTH_PX,
+        OMR_CANONICAL_HEIGHT_PX
+    );
+    const bubbles = extractSheetBubblesFromWarpedLuma(warpedLuma, resolvedSpec);
+    const reviewPreview = buildReviewPreviewRgba(warpedRgba);
+
+    return {
+        ok: true,
+        corners: fiducials.corners,
+        perspectiveScore: fiducials.perspectiveScore,
+        lighting,
+        blur,
+        isUpsideDownFixed,
+        qrPayload,
+        qrExamMismatch,
+        detectedBarcode,
+        markingMode,
+        readings: bubbles.readings,
+        answers: bubbles.answers,
+        averageConfidence: bubbles.averageConfidence,
+        flaggedQuestions: bubbles.flaggedQuestions,
+        problemCount: bubbles.problemCount,
+        reviewPreview,
+    };
+}

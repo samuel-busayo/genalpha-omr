@@ -1,0 +1,31 @@
+{
+  "identifier": "default",
+  "description": "Capability for GenAlpha OMR mobile examiner app",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "sql:default",
+    "sql:allow-execute",
+    "sql:allow-select",
+    "sql:allow-load",
+    "sql:allow-close",
+    "store:default",
+    "http:default",
+    "process:allow-exit",
+    {
+      "identifier": "http:allow-fetch",
+      "allow": [
+        { "url": "http://localhost:3001/*" },
+        { "url": "http://localhost:3000/*" },
+        { "url": "http://10.0.2.2:3001/*" },
+        { "url": "http://10.0.2.2:3000/*" },
+        { "url": "https://genalpha-omr-api.onrender.com/*" },
+        { "url": "https://genalphaomr.com/*" },
+        { "url": "https://*.genalphaomr.com/*" },
+        { "url": "https://*/*" },
+        { "url": "http://*/*" }
+      ]
+    }
+  ]
+}

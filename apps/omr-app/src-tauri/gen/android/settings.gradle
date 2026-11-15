@@ -1,0 +1,4 @@
+rootProject.name = 'genalpha-omr-android'
+include ':app'
+
+apply from: 'tauri.settings.gradle'

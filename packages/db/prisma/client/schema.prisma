@@ -1,0 +1,1022 @@
+generator client {
+  provider      = "prisma-client-js"
+  output        = "./client"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model SchoolGroup {
+  id                    String                 @id @default(cuid())
+  name                  String
+  subdomain             String                 @unique
+  email                 String?
+  logoUrl               String?
+  themePrimary          String?                @default("#002147")
+  themeSecondary        String?                @default("#FFD700")
+  maxCampuses           Int                    @default(3)
+  status                SchoolStatus           @default(ACTIVE)
+  suspensionReason      String?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  campuses              School[]
+  directors             DirectorProfile[]
+  directorAnnouncements DirectorAnnouncement[]
+}
+
+model DirectorProfile {
+  id        String      @id @default(cuid())
+  userId    String      @unique
+  groupId   String
+  roleTitle String      @default("School Director")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group     SchoolGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+}
+
+model School {
+  id                      String                   @id @default(cuid())
+  groupId                 String?
+  campusName              String?
+  name                    String
+  subdomain               String                   @unique
+  logoUrl                 String?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  themePrimary            String?                  @default("#002147")
+  themeSecondary          String?                  @default("#FFD700")
+  deletedAt               DateTime?
+  status                  SchoolStatus             @default(ACTIVE)
+  suspensionReason        String?
+  email                   String?
+  phone                   String?
+  address                 String?
+  slogan                  String?
+  academicStructure       String                   @default("Three Terms")
+  onboardingCompleted     Boolean                  @default(false)
+  onboardingStep          Int                      @default(1)
+  suspensionCount         Int                      @default(0)
+  sessions                AcademicSession[]
+  terms                   AcademicTerm[]
+  classes                 Class[]
+  classPositionTitles     ClassPositionTitle[]
+  commentCategories       CommentCategory[]
+  eNotes                  ENote[]
+  exams                   Exam[]
+  examSubmissions         ExamSubmission[]
+  gradingSystems          GradingSystem[]
+  mockExams               MockExam[]
+  prefectPositions        PrefectPosition[]
+  reportSettings          ReportSettings?
+  reportSheetSessions     ReportSheetSession[]
+  schoolClubs             SchoolClub[]
+  students                StudentProfile[]
+  studentReportData       StudentReportData[]
+  termlyReportSubmissions TermlyReportSubmission[]
+  users                   User[]
+  adminProfiles           AdminProfile[]
+  examinerProfiles        ExaminerProfile[]
+  promotionRecords        PromotionRecord[]
+  wizardProgress          WizardProgress?
+  omrExams                OmrExam[]
+  omrRenderJobs           OmrRenderJob[]
+  examPackages            ExamPackage[]
+  resultPackages          ResultPackage[]
+  resultItems             ResultItem[]
+  resultConflicts         ResultConflict[]
+  omrStudentSheets        OmrStudentSheet[]
+  group                   SchoolGroup?             @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@index([groupId])
+}
+
+model User {
+  id                        String                 @id @default(cuid())
+  name                      String
+  email                     String                 @unique
+  hashedPassword            String
+  encryptedPassword         String?
+  role                      Role                   @default(EXAMINER)
+  schoolId                  String?
+  isActive                  Boolean                @default(true)
+  mustChangePassword        Boolean                @default(false)
+  lastLoginAt               DateTime?
+  createdAt                 DateTime               @default(now())
+  updatedAt                 DateTime               @updatedAt
+  uploadedNotes             ENote[]
+  createdExams              Exam[]
+  adminProfile              AdminProfile?
+  directorProfile           DirectorProfile?
+  examinerProfile           ExaminerProfile?
+  sentDirectorAnnouncements DirectorAnnouncement[]
+  omrResultPackages         ResultPackage[]
+  school                    School?                @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId])
+  @@index([schoolId, role])
+}
+
+model ExaminerProfile {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  schoolId        String
+  examinerCode    String?
+  firstName       String    @default("")
+  lastName        String    @default("")
+  middleName      String?
+  phone           String?   @default("")
+  gender          String?
+  address         String?
+  assignedExamIds String[]  @default([])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  school          School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  assignedExams   OmrExam[]
+
+  @@index([schoolId])
+}
+
+model StudentProfile {
+  id                String                    @id @default(cuid())
+  admissionNumber   String
+  status            String                    @default("ACTIVE")
+  classId           String
+  fullName          String
+  sex               String
+  classArmId        String?
+  enrollmentDate    DateTime                  @default(now())
+  schoolId          String
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+  examSubmissions   ExamSubmission[]
+  mockScores        MockScore[]
+  scores            Score[]
+  omrResultItems    ResultItem[]
+  omrConflicts      ResultConflict[]
+  classArm          ClassArm?                 @relation(fields: [classArmId], references: [id])
+  class             Class                     @relation(fields: [classId], references: [id])
+  school            School                    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  studentReportData StudentReportData[]
+  reportStatuses    StudentReportStatus[]
+  subjectExclusions StudentSubjectExclusion[]
+  promotionRecords  PromotionRecord[]
+  omrStudentSheets  OmrStudentSheet[]
+
+  @@unique([admissionNumber, classId])
+  @@unique([schoolId, admissionNumber])
+  @@index([schoolId])
+  @@index([schoolId, classId])
+  @@index([schoolId, status])
+  @@index([schoolId, classArmId])
+  @@index([schoolId, fullName])
+  @@index([schoolId, admissionNumber])
+  @@index([classId, status])
+  @@index([schoolId, createdAt(sort: Desc)])
+}
+
+model AcademicSession {
+  id                      String                   @id @default(cuid())
+  name                    String
+  startDate               DateTime
+  endDate                 DateTime
+  isActive                Boolean                  @default(false)
+  schoolId                String
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  school                  School                   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  terms                   AcademicTerm[]
+  mockExams               MockExam[]
+  reportSheetSessions     ReportSheetSession[]
+  scores                  Score[]
+  studentReportData       StudentReportData[]
+  studentReportStatuses   StudentReportStatus[]
+  termlyReportSubmissions TermlyReportSubmission[]
+  omrExams                OmrExam[]
+
+  @@unique([name, schoolId])
+}
+
+model AcademicTerm {
+  id                      String                   @id @default(cuid())
+  name                    String
+  startDate               DateTime
+  endDate                 DateTime
+  isActive                Boolean                  @default(false)
+  hasMidTerm              Boolean                  @default(false)
+  midTermStartDate        DateTime?
+  midTermEndDate          DateTime?
+  schoolId                String
+  sessionId               String
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  school                  School                   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  session                 AcademicSession          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  mockExams               MockExam[]
+  reportSheetSessions     ReportSheetSession[]
+  scores                  Score[]
+  studentReportData       StudentReportData[]
+  studentReportStatuses   StudentReportStatus[]
+  termlyReportSubmissions TermlyReportSubmission[]
+
+  @@unique([name, sessionId])
+}
+
+model Class {
+  id                      String                   @id @default(cuid())
+  name                    String
+  schoolId                String
+  status                  String                   @default("ACTIVE")
+  school                  School                   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  arms                    ClassArm[]
+  exams                   Exam[]
+  omrExams                OmrExam[]
+  reportSheetSessions     ReportSheetSession[]
+  students                StudentProfile[]
+  subjects                Subject[]
+  termlyReportSubmissions TermlyReportSubmission[]
+
+  @@unique([name, schoolId])
+  @@index([schoolId])
+}
+
+model ClassArm {
+  id                      String                   @id @default(cuid())
+  name                    String
+  classId                 String
+  class                   Class                    @relation(fields: [classId], references: [id], onDelete: Cascade)
+  exams                   Exam[]
+  omrExams                OmrExam[]
+  reportSheetSessions     ReportSheetSession[]
+  students                StudentProfile[]
+  subjects                Subject[]
+  termlyReportSubmissions TermlyReportSubmission[]
+
+  @@unique([name, classId])
+  @@index([classId])
+}
+
+model Subject {
+  id                String                    @id @default(cuid())
+  name              String
+  code              String?
+  category          String                    @default("Core")
+  classId           String
+  classArmId        String?
+  status            String                    @default("ACTIVE")
+  eNotes            ENote[]
+  exams             Exam[]
+  omrExams          OmrExam[]
+  mockScores        MockScore[]
+  scores            Score[]
+  studentExclusions StudentSubjectExclusion[]
+  classArm          ClassArm?                 @relation(fields: [classArmId], references: [id], onDelete: Cascade)
+  class             Class                     @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@index([classId])
+  @@index([classArmId])
+}
+
+// ── OMR EXAMINATION, PACKAGE & RESULTS ENGINE ──────────────────────────────
+
+model OmrExam {
+  id                 String            @id @default(cuid())
+  schoolId           String
+  examCode           String
+  title              String
+  sessionId          String?
+  termId             String?
+  termName           String            @default("First Term")
+  classId            String
+  classArmId         String?
+  subjectId          String
+  examinerId         String?
+  totalQuestions     Int               @default(50)
+  optionCount        Int               @default(4)
+  optionsCount       Int               @default(4)
+  templateType       String            @default("standard_a4")
+  markingMode        String            @default("MANUAL") // MANUAL | AUTOMATIC
+  answerKey          Json              @default("{}")
+  layoutConfig       Json?             @default("{}")
+  scoringType        String            @default("EQUAL")
+  marksPerQuestion   Float             @default(1.0)
+  negativeMarking    Float             @default(0.0)
+  negativeMarkValue  Float             @default(0.0)
+  multipleBubbleRule String            @default("INVALIDATE")
+  unansweredRule     String            @default("ZERO")
+  passingPercentage  Float             @default(50.0)
+  passingScore       Float             @default(50.0)
+  totalMarks         Float             @default(100.0)
+  examDate           DateTime?
+  startTime          String?
+  durationMinutes    Int               @default(60)
+  examVenue          String?
+  instructions       String?
+  status             String            @default("DRAFT") // DRAFT | CONFIGURED | PUBLISHED | ARCHIVED
+  createdBy          String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  school             School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  session            AcademicSession?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  class              Class             @relation(fields: [classId], references: [id], onDelete: Cascade)
+  classArm           ClassArm?         @relation(fields: [classArmId], references: [id])
+  subject            Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  examiner           ExaminerProfile?  @relation(fields: [examinerId], references: [id], onDelete: SetNull)
+  renderJobs         OmrRenderJob[]
+  packages           ExamPackage[]
+  resultPackages     ResultPackage[]
+  resultItems        ResultItem[]
+  resultConflicts    ResultConflict[]
+  studentSheets      OmrStudentSheet[]
+
+  @@unique([schoolId, examCode])
+  @@index([schoolId, status])
+  @@index([classId])
+  @@index([subjectId])
+}
+
+model OmrStudentSheet {
+  id                String         @id @default(cuid())
+  schoolId          String
+  examId            String
+  studentId         String
+  studentIdentifier String
+  studentName       String
+  barcode           String
+  status            String         @default("ISSUED") // ISSUED | GRADED
+  gradedAt          DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  school            School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exam              OmrExam        @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student           StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, studentId])
+  @@unique([examId, barcode])
+  @@unique([schoolId, barcode])
+  @@index([examId, status])
+}
+
+model OmrRenderJob {
+  id              String    @id @default(cuid())
+  schoolId        String
+  examId          String
+  status          String    @default("completed") // queued | processing | completed | failed
+  totalSheets     Int       @default(0)
+  processedSheets Int       @default(0)
+  fileUrl         String?
+  errorMessage    String?
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  school          School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exam            OmrExam   @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, examId])
+}
+
+model ExamPackage {
+  id           String   @id @default(cuid())
+  schoolId     String
+  examId       String
+  version      Int      @default(1)
+  packageHash  String
+  signature    String
+  publicKey    String   @default("")
+  manifestJson Json
+  fileUrl      String?
+  fileSize     Int      @default(0)
+  status       String   @default("ready") // ready | superseded | revoked
+  createdAt    DateTime @default(now())
+  school       School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exam         OmrExam  @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, version])
+  @@index([schoolId, status])
+}
+
+model ResultPackage {
+  id              String           @id @default(cuid())
+  schoolId        String
+  examId          String
+  examinerId      String?
+  batchId         String?          @unique
+  deviceId        String           @default("WEB")
+  idempotencyKey  String?          @unique
+  packageHash     String           @default("")
+  payloadHash     String?
+  signature       String?
+  status          String           @default("completed") // processing | completed | completed_with_conflicts | failed
+  totalSheets     Int              @default(0)
+  processedSheets Int              @default(0)
+  flaggedSheets   Int              @default(0)
+  syncedAt        DateTime         @default(now())
+  createdAt       DateTime         @default(now())
+  school          School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exam            OmrExam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  examiner        User?            @relation(fields: [examinerId], references: [id], onDelete: SetNull)
+  items           ResultItem[]
+  conflicts       ResultConflict[]
+
+  @@index([schoolId, examId])
+  @@index([examinerId])
+}
+
+model ResultItem {
+  id                 String           @id @default(cuid())
+  schoolId           String
+  resultPackageId    String
+  examId             String
+  studentId          String?
+  studentIdentifier  String           @default("")
+  registrationNumber String           @default("")
+  answers            Json             @default("{}")
+  extractedAnswers   Json             @default("{}")
+  correctCount       Int              @default(0)
+  wrongCount         Int              @default(0)
+  blankCount         Int              @default(0)
+  invalidCount       Int              @default(0)
+  rawScore           Float            @default(0)
+  maxScore           Float            @default(100)
+  totalMarks         Float            @default(100)
+  percentage         Float            @default(0)
+  grade              String           @default("F")
+  confidence         Float            @default(1.0)
+  confidenceScore    Float            @default(1.0)
+  isFlagged          Boolean          @default(false)
+  flaggedForReview   Boolean          @default(false)
+  flagReasons        Json             @default("[]")
+  scanImageUrl       String?
+  scanMetadata       Json             @default("{}")
+  status             String           @default("REVIEWED") // DRAFT | REVIEWED | VERIFIED | PUBLISHED
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  school             School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  resultPackage      ResultPackage    @relation(fields: [resultPackageId], references: [id], onDelete: Cascade)
+  exam               OmrExam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student            StudentProfile?  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  conflicts          ResultConflict[]
+
+  @@unique([examId, studentIdentifier])
+  @@index([schoolId, examId])
+  @@index([studentId])
+}
+
+model ResultConflict {
+  id                    String          @id @default(cuid())
+  schoolId              String
+  examId                String
+  studentId             String?
+  studentIdentifier     String          @default("")
+  conflictType          String          @default("DUPLICATE_SCAN_MISMATCH")
+  existingResultItemId  String?
+  conflictingPackageId  String?
+  conflictingAnswers    Json?
+  conflictingScore      Float?
+  existingPayload       Json?
+  incomingPayload       Json?
+  conflictingExaminerId String?
+  conflictingDeviceId   String?
+  status                String          @default("OPEN") // OPEN | RESOLVED | RESOLVED_KEEP_EXISTING | RESOLVED_ACCEPT_INCOMING | RESOLVED_MANUAL
+  resolution            String?
+  resolvedBy            String?
+  resolvedById          String?
+  resolvedAt            DateTime?
+  createdAt             DateTime        @default(now())
+  school                School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exam                  OmrExam         @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student               StudentProfile? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  existingResultItem    ResultItem?     @relation(fields: [existingResultItemId], references: [id], onDelete: Cascade)
+  conflictingPackage    ResultPackage?  @relation(fields: [conflictingPackageId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, status])
+}
+
+// ── SHARED ACADEMIC & PORTAL MODELS ────────────────────────────────────────
+
+model Score {
+  id         String          @id @default(cuid())
+  studentId  String
+  subjectId  String
+  caScore    Float?
+  examScore  Float?
+  totalScore Float?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  sessionId  String
+  termId     String
+  session    AcademicSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student    StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject    Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  term       AcademicTerm    @relation(fields: [termId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectId, termId, sessionId])
+  @@index([sessionId, termId])
+  @@index([studentId])
+  @@index([subjectId])
+}
+
+model StudentSubjectExclusion {
+  id        String         @id @default(cuid())
+  studentId String
+  subjectId String
+  createdAt DateTime       @default(now())
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject   Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectId])
+}
+
+model GradingSystem {
+  id             String           @id @default(cuid())
+  name           String
+  schoolId       String
+  isDefault      Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  rules          GradeRule[]
+  school         School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  mockExams      MockExam[]
+  reportSettings ReportSettings[]
+
+  @@unique([name, schoolId])
+}
+
+model GradeRule {
+  id              String        @id @default(cuid())
+  gradingSystemId String
+  minScore        Float
+  maxScore        Float
+  grade           String
+  remark          String
+  gradingSystem   GradingSystem @relation(fields: [gradingSystemId], references: [id], onDelete: Cascade)
+}
+
+model ReportSettings {
+  id                 String         @id @default(cuid())
+  schoolId           String         @unique
+  showRanking        Boolean        @default(true)
+  autoPublish        Boolean        @default(false)
+  principalComments  Boolean        @default(true)
+  gradingSystemId    String?
+  address            String?
+  email              String?
+  nextTermDate       String?
+  reportSchoolName   String?
+  slogan             String?
+  telephone          String?
+  promotionThreshold Float          @default(40)
+  gradingSystem      GradingSystem? @relation(fields: [gradingSystemId], references: [id])
+  school             School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+}
+
+model TermlyReportSubmission {
+  id         String          @id @default(cuid())
+  classId    String
+  classArmId String?
+  termId     String
+  sessionId  String
+  status     ReportStatus    @default(DRAFT)
+  schoolId   String
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  classArm   ClassArm?       @relation(fields: [classArmId], references: [id])
+  class      Class           @relation(fields: [classId], references: [id])
+  school     School          @relation(fields: [schoolId], references: [id])
+  session    AcademicSession @relation(fields: [sessionId], references: [id])
+  term       AcademicTerm    @relation(fields: [termId], references: [id])
+
+  @@unique([classId, classArmId, termId, sessionId, schoolId])
+}
+
+model StudentReportStatus {
+  id               String          @id @default(cuid())
+  studentId        String
+  termId           String
+  sessionId        String
+  isPublished      Boolean         @default(false)
+  principalComment String?
+  session          AcademicSession @relation(fields: [sessionId], references: [id])
+  student          StudentProfile  @relation(fields: [studentId], references: [id])
+  term             AcademicTerm    @relation(fields: [termId], references: [id])
+
+  @@unique([studentId, termId, sessionId])
+}
+
+model MockExam {
+  id              String          @id @default(cuid())
+  name            String
+  termId          String
+  sessionId       String
+  schoolId        String
+  isActive        Boolean         @default(false)
+  gradingSystemId String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  gradingSystem   GradingSystem?  @relation(fields: [gradingSystemId], references: [id])
+  school          School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  session         AcademicSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  term            AcademicTerm    @relation(fields: [termId], references: [id], onDelete: Cascade)
+  scores          MockScore[]
+
+  @@unique([name, termId, schoolId])
+}
+
+model MockScore {
+  id         String         @id @default(cuid())
+  studentId  String
+  subjectId  String
+  mockId     String
+  examScore  Float          @default(0)
+  totalScore Float          @default(0)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  mock       MockExam       @relation(fields: [mockId], references: [id], onDelete: Cascade)
+  student    StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject    Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectId, mockId])
+}
+
+model CommentCategory {
+  id            String            @id @default(cuid())
+  schoolId      String
+  name          String
+  isActive      Boolean           @default(false)
+  signatureUrl  String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  commenterName String?
+  school        School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  templates     CommentTemplate[]
+
+  @@unique([name, schoolId])
+}
+
+model CommentTemplate {
+  id         String          @id @default(cuid())
+  categoryId String
+  content    String
+  isActive   Boolean         @default(false)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  category   CommentCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+}
+
+model ReportSheetSession {
+  id         String          @id @default(cuid())
+  classId    String
+  classArmId String?
+  termId     String
+  sessionId  String
+  schoolId   String
+  daysOpened Int             @default(0)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  classArm   ClassArm?       @relation(fields: [classArmId], references: [id])
+  class      Class           @relation(fields: [classId], references: [id], onDelete: Cascade)
+  school     School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  session    AcademicSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  term       AcademicTerm    @relation(fields: [termId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, classArmId, termId, sessionId, schoolId])
+}
+
+model StudentReportData {
+  id               String          @id @default(cuid())
+  studentId        String
+  termId           String
+  sessionId        String
+  schoolId         String
+  daysPresent      Int?
+  psyNeatness      Int?
+  psyPoliteness    Int?
+  psyPunctuality   Int?
+  psyCreativity    Int?
+  psySports        Int?
+  psyHandwriting   Int?
+  psyVerbalFluency Int?
+  affAttentiveness Int?
+  affHonesty       Int?
+  affCooperation   Int?
+  affPerseverance  Int?
+  clubs            String[]
+  prefectRoles     String[]
+  classPosition    String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  school           School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  session          AcademicSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student          StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  term             AcademicTerm    @relation(fields: [termId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, termId, sessionId])
+}
+
+model SchoolClub {
+  id        String   @id @default(cuid())
+  name      String
+  schoolId  String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([name, schoolId])
+}
+
+model PrefectPosition {
+  id        String   @id @default(cuid())
+  name      String
+  schoolId  String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([name, schoolId])
+}
+
+model ClassPositionTitle {
+  id        String   @id @default(cuid())
+  name      String
+  schoolId  String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([name, schoolId])
+}
+
+model Exam {
+  id              String           @id @default(cuid())
+  schoolId        String
+  title           String
+  subjectId       String
+  classId         String
+  classArmId      String?
+  totalScore      Float            @default(100)
+  duration        Int
+  startAt         DateTime
+  endAt           DateTime
+  status          ExamStatus       @default(DRAFT)
+  createdBy       String
+  passMark        Float?
+  instructions    String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  targetArmIds    String[]         @default([])
+  shuffleItems    Boolean          @default(false)
+  assessmentType  String           @default("CBT")
+  allowFileUpload Boolean          @default(false)
+  classArm        ClassArm?        @relation(fields: [classArmId], references: [id])
+  class           Class            @relation(fields: [classId], references: [id], onDelete: Cascade)
+  creator         User             @relation(fields: [createdBy], references: [id])
+  school          School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  subject         Subject          @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  submissions     ExamSubmission[]
+  questions       Question[]
+
+  @@unique([title, subjectId, classId, schoolId])
+  @@index([schoolId, status])
+  @@index([classId, status])
+  @@index([subjectId])
+  @@index([createdBy])
+}
+
+model Question {
+  id           String       @id @default(cuid())
+  examId       String
+  body         String
+  imageUrl     String?
+  orderIndex   Int
+  scoreValue   Float
+  questionType String       @default("MCQ")
+  filePrompt   String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  answers      ExamAnswer[]
+  options      Option[]
+  exam         Exam         @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@index([examId])
+  @@index([examId, orderIndex])
+}
+
+model Option {
+  id                String       @id @default(cuid())
+  questionId        String
+  body              String
+  imageUrl          String?
+  isCorrect         Boolean      @default(false)
+  label             String
+  selectedInAnswers ExamAnswer[] @relation("SelectedOption")
+  question          Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+}
+
+model ExamSubmission {
+  id               String           @id @default(cuid())
+  examId           String
+  studentId        String
+  schoolId         String
+  startedAt        DateTime
+  submittedAt      DateTime?
+  score            Float?
+  percentage       Float?
+  grade            String?
+  status           SubmissionStatus @default(IN_PROGRESS)
+  syncStatus       SyncStatus       @default(PENDING)
+  deviceId         String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  submissionMethod SubmissionMethod @default(NORMAL)
+  rejectionReason  String?
+  rejectedAt       DateTime?
+  rejectedBy       String?
+  answers          ExamAnswer[]
+  exam             Exam             @relation(fields: [examId], references: [id], onDelete: Cascade)
+  school           School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student          StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, studentId])
+  @@index([studentId, status])
+  @@index([examId, status])
+  @@index([schoolId, status])
+}
+
+model ExamAnswer {
+  id               String         @id @default(cuid())
+  submissionId     String
+  questionId       String
+  selectedOptionId String?
+  isCorrect        Boolean?
+  openAnswer       String?
+  fileUploadUrl    String?
+  fileUploadName   String?
+  createdAt        DateTime       @default(now())
+  question         Question       @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOption   Option?        @relation("SelectedOption", fields: [selectedOptionId], references: [id])
+  submission       ExamSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, questionId])
+  @@index([submissionId])
+  @@index([questionId])
+}
+
+model SyncQueue {
+  id           String     @id @default(cuid())
+  schoolId     String
+  submissionId String     @unique
+  payload      Json
+  attempts     Int        @default(0)
+  lastAttempt  DateTime?
+  status       SyncStatus @default(PENDING)
+  createdAt    DateTime   @default(now())
+}
+
+model ENote {
+  id           String   @id @default(cuid())
+  title        String
+  description  String?
+  fileName     String
+  fileUrl      String
+  fileSize     Int
+  mimeType     String
+  subjectId    String
+  schoolId     String
+  uploaderId   String
+  targetArmIds String[] @default([])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  school       School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  subject      Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  uploader     User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+}
+
+enum Role {
+  SUPERADMIN
+  DIRECTOR
+  ADMIN
+  EXAMINER
+}
+
+enum Term {
+  FIRST
+  SECOND
+  THIRD
+}
+
+enum ReportStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  PUBLISHED
+}
+
+enum SchoolStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum ExamStatus {
+  DRAFT
+  PUBLISHED
+  ACTIVE
+  CLOSED
+}
+
+enum SubmissionStatus {
+  IN_PROGRESS
+  SUBMITTED
+  GRADED
+}
+
+enum SyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum SubmissionMethod {
+  NORMAL
+  APP_EXIT
+  TIMEOUT
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expires   DateTime
+  createdAt DateTime @default(now())
+
+  @@index([email])
+}
+
+model AdminProfile {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  schoolId   String
+  roleTitle  String   @default("Admin")
+  isApproved Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  school     School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+}
+
+model PromotionRecord {
+  id             String         @id @default(cuid())
+  studentId      String
+  fromClassId    String
+  fromClassArmId String?
+  toClassId      String?
+  toClassArmId   String?
+  sessionId      String
+  action         String
+  promotedBy     String
+  schoolId       String
+  createdAt      DateTime       @default(now())
+  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  school         School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+}
+
+model WizardProgress {
+  id                String   @id @default(cuid())
+  schoolId          String   @unique
+  step              Int      @default(1)
+  newSessionId      String?
+  decisions         String?
+  sessionName       String?
+  expiringSessionId String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  school            School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+}
+
+model DirectorAnnouncement {
+  id             String      @id @default(cuid())
+  groupId        String
+  senderId       String
+  title          String
+  content        String      @default("")
+  fileName       String?
+  fileUrl        String?
+  fileSize       Int?
+  mimeType       String?
+  targetAdminIds String[]    @default([])
+  readByAdminIds String[]    @default([])
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  group          SchoolGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sender         User        @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+}

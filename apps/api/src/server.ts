@@ -1,0 +1,861 @@
+import express, { Request, Response } from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import bcrypt from "bcryptjs";
+import crypto from "crypto";
+import { resolveGradeFromPercentage } from "@repo/omr-core";
+import { prisma } from "@repo/db";
+import { authenticateOmrExpressRequest, signOmrSessionToken } from "./omr-token.js";
+import {
+    ensureExamStudentSheets,
+    normalizeMarkingMode,
+    resolveExamPeriodLabels,
+} from "./omr-sheets-helper.js";
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 3001;
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.1";
+
+app.use(cors());
+app.use(express.json({ limit: "50mb" }));
+
+app.get("/health", (_req: Request, res: Response) => {
+    res.json({
+        status: "ok",
+        service: "GenAlpha-OMR-Companion-API",
+        version: APP_VERSION,
+    });
+});
+
+app.get("/api/v1/health", (_req: Request, res: Response) => {
+    res.json({
+        status: "ok",
+        service: "GenAlpha-OMR-Companion-API",
+        version: APP_VERSION,
+    });
+});
+
+/**
+ * 1. OMR EXAMINER APP: Provisioning Endpoint
+ * Resolves single-school or multi-campus SchoolGroup metadata for device binding.
+ */
+const handleProvision = async (req: Request, res: Response) => {
+    try {
+        const rawSub = String(req.params.subdomain || "").trim().toLowerCase();
+        const cleanSub = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
+
+        if (!cleanSub) {
+            return res.status(400).json({ error: "School subdomain is required." });
+        }
+
+        const group = await (prisma as any).schoolGroup.findFirst({
+            where: { subdomain: { equals: cleanSub, mode: "insensitive" } },
+            select: {
+                subdomain: true,
+                name: true,
+                logoUrl: true,
+                themePrimary: true,
+                themeSecondary: true,
+                campuses: {
+                    where: { status: "ACTIVE" },
+                    orderBy: { createdAt: "asc" },
+                    select: { id: true, name: true, campusName: true },
+                },
+            },
+        });
+
+        if (group) {
+            return res.json({
+                isMultiCampus: true,
+                subdomain: group.subdomain,
+                name: group.name,
+                logoUrl: group.logoUrl,
+                themePrimary: group.themePrimary,
+                themeSecondary: group.themeSecondary,
+                campuses: group.campuses.map((c: any) => ({
+                    id: c.id,
+                    name: c.name,
+                    campusName: c.campusName || "Main Campus",
+                })),
+            });
+        }
+
+        const school = await (prisma as any).school.findFirst({
+            where: { subdomain: { equals: cleanSub, mode: "insensitive" } },
+            select: {
+                id: true,
+                subdomain: true,
+                name: true,
+                logoUrl: true,
+                themePrimary: true,
+                themeSecondary: true,
+            },
+        });
+
+        if (!school) {
+            return res.status(404).json({
+                error: "School not found. Please verify your School Subdomain / ID.",
+            });
+        }
+
+        return res.json({
+            isMultiCampus: false,
+            subdomain: school.subdomain,
+            name: school.name,
+            logoUrl: school.logoUrl,
+            themePrimary: school.themePrimary,
+            themeSecondary: school.themeSecondary,
+            campuses: [],
+        });
+    } catch (error) {
+        console.error("[OMR-API] Provisioning error:", error);
+        return res.status(500).json({ error: "Server error during school provisioning." });
+    }
+};
+
+app.get("/api/omr/provision/:subdomain", handleProvision);
+app.get("/api/cbt/provision/:subdomain", handleProvision);
+
+/**
+ * 2. OMR EXAMINER APP: Examiner Authentication Endpoint
+ */
+const handleExaminerAuth = async (req: Request, res: Response) => {
+    try {
+        const {
+            subdomain,
+            email,
+            identifier,
+            examinerCode,
+            password,
+            pin,
+            campusId,
+        } = req.body || {};
+
+        const rawSub = String(subdomain || "").trim().toLowerCase();
+        const cleanSubdomain = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
+        const cleanIdentifier = String(identifier || email || examinerCode || "").trim();
+        const cleanPassword = String(password || pin || "").trim();
+        const cleanCampusId = String(campusId || "").trim();
+
+        if (!cleanSubdomain || !cleanIdentifier || !cleanPassword) {
+            return res.status(400).json({
+                error: "School subdomain, Examiner ID/Email, and Password are required.",
+            });
+        }
+
+        const group = await (prisma as any).schoolGroup.findFirst({
+            where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
+            select: {
+                id: true,
+                name: true,
+                campuses: {
+                    where: { status: "ACTIVE" },
+                    select: { id: true, name: true, campusName: true },
+                },
+            },
+        });
+
+        let targetSchool: any = null;
+
+        if (group) {
+            if (!cleanCampusId) {
+                return res.status(400).json({
+                    error: "Please select your campus before signing in.",
+                    code: "CAMPUS_REQUIRED",
+                });
+            }
+            const matchedCampus = group.campuses.find((c: any) => c.id === cleanCampusId);
+            if (!matchedCampus) {
+                return res.status(400).json({
+                    error: "The selected campus is not available. Please choose your campus again.",
+                    code: "CAMPUS_INVALID",
+                });
+            }
+            targetSchool = matchedCampus;
+        } else {
+            targetSchool = await (prisma as any).school.findFirst({
+                where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
+                select: { id: true, name: true, campusName: true, status: true },
+            });
+            if (!targetSchool) {
+                return res.status(404).json({ error: "School not found." });
+            }
+            if (targetSchool.status === "SUSPENDED") {
+                return res.status(403).json({ error: "This school portal is currently suspended." });
+            }
+        }
+
+        let user = await (prisma as any).user.findFirst({
+            where: {
+                schoolId: targetSchool.id,
+                email: { equals: cleanIdentifier, mode: "insensitive" },
+                role: { in: ["EXAMINER", "ADMIN"] },
+            },
+            include: {
+                examinerProfile: true,
+                adminProfile: true,
+                school: { select: { id: true, name: true, campusName: true } },
+            },
+        });
+
+        if (!user) {
+            const examinerProf = await (prisma as any).examinerProfile.findFirst({
+                where: {
+                    schoolId: targetSchool.id,
+                    examinerCode: { equals: cleanIdentifier, mode: "insensitive" },
+                },
+                include: {
+                    user: {
+                        include: {
+                            school: { select: { id: true, name: true, campusName: true } },
+                        },
+                    },
+                },
+            });
+            if (examinerProf?.user) {
+                user = {
+                    ...examinerProf.user,
+                    examinerProfile: examinerProf,
+                };
+            }
+        }
+
+        if (!user) {
+            return res.status(401).json({
+                error: "Invalid Examiner Email / Code for the selected school or campus.",
+            });
+        }
+
+        if (user.isActive === false) {
+            return res.status(403).json({
+                error: "This examiner account has been disabled by an administrator.",
+            });
+        }
+
+        const storedHash = user.passwordHash || user.hashedPassword;
+        if (!storedHash) {
+            return res.status(401).json({
+                error: "Examiner credentials not initialized. Contact your administrator.",
+            });
+        }
+
+        const passwordValid = await bcrypt.compare(cleanPassword, storedHash);
+        if (!passwordValid) {
+            return res.status(401).json({
+                error: "Incorrect password. Please try again.",
+            });
+        }
+
+        await (prisma as any).user
+            .update({
+                where: { id: user.id },
+                data: { lastLoginAt: new Date() },
+            })
+            .catch(() => null);
+
+        const resolvedCode =
+            user.examinerProfile?.examinerCode ||
+            (user.role === "ADMIN" ? "CAMPUS-ADMIN" : "EXAMINER");
+
+        const token = signOmrSessionToken({
+            sub: user.id,
+            examinerProfileId: user.examinerProfile?.id || null,
+            schoolId: targetSchool.id,
+            role: user.role,
+        });
+
+        return res.json({
+            token,
+            examiner: {
+                id: user.examinerProfile?.id || user.id,
+                userId: user.id,
+                name: user.name || cleanIdentifier,
+                email: user.email,
+                examinerCode: resolvedCode,
+                role: user.role,
+                schoolName: targetSchool.name,
+                schoolId: targetSchool.id,
+                campusName: targetSchool.campusName || null,
+            },
+        });
+    } catch (error) {
+        console.error("[OMR-API] Auth error:", error);
+        return res.status(500).json({ error: "Server error during examiner login." });
+    }
+};
+
+app.post("/api/omr/auth", handleExaminerAuth);
+app.post("/api/cbt/auth", handleExaminerAuth);
+
+/**
+ * 3. OMR EXAMINER APP: Fetch Published OMR Examinations & Signed .omrpkg Bundles
+ */
+app.get("/api/omr/exams", async (req: Request, res: Response) => {
+    try {
+        const requestedSchoolId = String(req.query.schoolId || "").trim();
+        const auth = await authenticateOmrExpressRequest(req, requestedSchoolId || undefined);
+        if (!auth.ok) {
+            return res.status(auth.status).json({ error: auth.error });
+        }
+
+        const schoolId = requestedSchoolId || auth.context.user.schoolId;
+        const examinerProfileId = auth.context.user.examinerProfileId;
+        const assignedSet = new Set(auth.context.user.assignedExamIds);
+
+        const defaultGrading =
+            (await (prisma as any).gradingSystem.findFirst({
+                where: { schoolId, isDefault: true },
+                include: { rules: { orderBy: { minScore: "desc" } } },
+            })) ||
+            (await (prisma as any).gradingSystem.findFirst({
+                where: { schoolId },
+                include: { rules: { orderBy: { minScore: "desc" } } },
+            }));
+
+        const gradeRules = (defaultGrading?.rules || []).map((r: any) => ({
+            minScore: Number(r.minScore),
+            maxScore: Number(r.maxScore),
+            grade: String(r.grade),
+            remark: r.remark ? String(r.remark) : undefined,
+        }));
+
+        const exams = await (prisma as any).omrExam.findMany({
+            where: {
+                schoolId,
+                status: { in: ["PUBLISHED", "ACTIVE"] },
+            },
+            orderBy: { createdAt: "desc" },
+            include: {
+                subject: { select: { id: true, name: true, code: true } },
+                class: { select: { id: true, name: true } },
+                classArm: { select: { id: true, name: true } },
+                examiner: { select: { id: true, firstName: true, lastName: true } },
+                session: {
+                    select: {
+                        id: true,
+                        name: true,
+                        terms: { select: { id: true, name: true } },
+                    },
+                },
+                packages: { orderBy: { version: "desc" }, take: 1 },
+                _count: { select: { resultItems: true } },
+            },
+        });
+
+        const enrichedExams = await Promise.all(
+            exams.map(async (exam: any) => {
+                const studentWhere: any = { schoolId, classId: exam.classId };
+                if (exam.classArmId) studentWhere.classArmId = exam.classArmId;
+
+                const students = await (prisma as any).studentProfile.findMany({
+                    where: studentWhere,
+                    orderBy: [{ fullName: "asc" }],
+                    select: {
+                        id: true,
+                        admissionNumber: true,
+                        fullName: true,
+                    },
+                });
+
+                const latestPkg = exam.packages?.[0] || null;
+                const markingMode = normalizeMarkingMode(exam.markingMode);
+                const periodLabels = resolveExamPeriodLabels(exam);
+                const studentSheets =
+                    markingMode === "AUTOMATIC"
+                        ? await ensureExamStudentSheets(
+                              {
+                                  id: exam.id,
+                                  examCode: exam.examCode,
+                                  schoolId,
+                                  classId: exam.classId,
+                                  classArmId: exam.classArmId,
+                              },
+                              students
+                          )
+                        : [];
+                const barcodeByStudentId = new Map<string, string>(
+                    studentSheets.map((sheet: any) => [sheet.studentId, sheet.barcode])
+                );
+
+                const isAssignedToMe = Boolean(
+                    examinerProfileId &&
+                        (exam.examinerId === examinerProfileId || assignedSet.has(exam.id))
+                );
+                const assignmentScope = isAssignedToMe
+                    ? "ASSIGNED_TO_YOU"
+                    : !exam.examinerId
+                      ? "OPEN_CAMPUS"
+                      : "ASSIGNED_TO_OTHER";
+
+                return {
+                    id: exam.id,
+                    examCode: exam.examCode,
+                    title: exam.title,
+                    status: exam.status,
+                    markingMode,
+                    assignmentScope,
+                    isAssignedToMe,
+                    assignedExaminerId: exam.examinerId || null,
+                    assignedExaminerName: exam.examiner
+                        ? `${exam.examiner.firstName} ${exam.examiner.lastName}`.trim()
+                        : null,
+                    sessionName: periodLabels.sessionName || null,
+                    termName: periodLabels.termName || "First Term",
+                    durationMinutes: exam.durationMinutes || 60,
+                    subjectName: exam.subject?.name || "General",
+                    subjectCode: exam.subject?.code || "GEN",
+                    className: exam.class?.name || "Class",
+                    classArmName: exam.classArm?.name || null,
+                    totalQuestions: exam.totalQuestions,
+                    optionsCount: exam.optionsCount,
+                    totalMarks: exam.totalMarks,
+                    passingScore: exam.passingScore,
+                    scoringType: exam.scoringType,
+                    negativeMarkValue: exam.negativeMarkValue,
+                    multipleBubbleRule: exam.multipleBubbleRule,
+                    unansweredRule: exam.unansweredRule,
+                    answerKey: exam.answerKey || {},
+                    layoutConfig: exam.layoutConfig || {},
+                    gradeRules,
+                    gradedSheetsCount: exam._count?.resultItems || 0,
+                    packageVersion: latestPkg?.version || 1,
+                    packageHash: latestPkg?.packageHash || "",
+                    signature: latestPkg?.signature || "",
+                    packageManifest: latestPkg?.manifestJson || null,
+                    students: students.map((s: any) => ({
+                        id: s.id,
+                        admissionNumber: s.admissionNumber,
+                        fullName: s.fullName,
+                        ...(barcodeByStudentId.has(s.id)
+                            ? { sheetBarcode: barcodeByStudentId.get(s.id) }
+                            : {}),
+                    })),
+                };
+            })
+        );
+
+        return res.json(enrichedExams);
+    } catch (error) {
+        console.error("[OMR-API] Fetch OMR exams error:", error);
+        return res.status(500).json({ error: "Failed to fetch OMR examinations." });
+    }
+});
+
+/**
+ * 4. OMR EXAMINER APP: Idempotent Offline Result Batch Ingestion
+ */
+app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
+    try {
+        const {
+            batchId,
+            examId,
+            schoolId: rawSchoolId,
+            examinerId,
+            deviceId,
+            items,
+        } = req.body || {};
+
+        const requestedSchoolId = String(rawSchoolId || "").trim();
+        const auth = await authenticateOmrExpressRequest(req, requestedSchoolId || undefined);
+        if (!auth.ok) {
+            return res.status(auth.status).json({ error: auth.error });
+        }
+
+        const schoolId = requestedSchoolId || auth.context.user.schoolId;
+
+        if (!batchId || !examId || !Array.isArray(items)) {
+            return res.status(400).json({
+                error: "batchId, examId, and items[] are required.",
+            });
+        }
+
+        const exam = await (prisma as any).omrExam.findFirst({
+            where: { id: String(examId), schoolId },
+            select: { id: true, totalMarks: true },
+        });
+        if (!exam) {
+            return res.status(404).json({ error: "Exam does not exist in your campus." });
+        }
+
+        const existingBatch = await (prisma as any).resultPackage.findUnique({
+            where: { batchId: String(batchId) },
+        });
+        if (existingBatch) {
+            return res.status(200).json({
+                success: true,
+                deduplicated: true,
+                batchId,
+                resultPackageId: existingBatch.id,
+            });
+        }
+
+        const defaultGrading =
+            (await (prisma as any).gradingSystem.findFirst({
+                where: { schoolId, isDefault: true },
+                include: { rules: { orderBy: { minScore: "desc" } } },
+            })) ||
+            (await (prisma as any).gradingSystem.findFirst({
+                where: { schoolId },
+                include: { rules: { orderBy: { minScore: "desc" } } },
+            }));
+        const gradeRules = (defaultGrading?.rules || []).map((r: any) => ({
+            minScore: Number(r.minScore),
+            maxScore: Number(r.maxScore),
+            grade: String(r.grade),
+        }));
+
+        const payloadHash = crypto
+            .createHash("sha256")
+            .update(JSON.stringify(items))
+            .digest("hex");
+
+        const flaggedCount = items.filter((i: any) => Boolean(i.flaggedForReview)).length;
+        const resolvedUserId = auth.context.user.id || (examinerId ? String(examinerId) : null);
+        const cleanDeviceId = String(deviceId || "GENALPHA-OMR-MOBILE");
+
+        const resultPkg = await (prisma as any).resultPackage.create({
+            data: {
+                batchId: String(batchId),
+                deviceId: cleanDeviceId,
+                examinerId: resolvedUserId,
+                totalSheets: items.length,
+                flaggedSheets: flaggedCount,
+                payloadHash,
+                packageHash: payloadHash,
+                status: "processing",
+                examId: String(examId),
+                schoolId,
+            },
+        });
+
+        let ingestedCount = 0;
+        let conflictsCount = 0;
+
+        for (const item of items) {
+            const rawBarcode = String(item.sheetBarcode || "").trim().toUpperCase();
+            let resolvedStudentIdentifier = String(item.studentIdentifier || "").trim();
+            let resolvedStudentId: string | null = item.studentId ? String(item.studentId) : null;
+            let matchedSheetId: string | null = null;
+
+            if (rawBarcode) {
+                const matchedSheet = await (prisma as any).omrStudentSheet.findFirst({
+                    where: { schoolId, barcode: rawBarcode },
+                });
+                if (matchedSheet) {
+                    if (matchedSheet.examId !== String(examId)) {
+                        conflictsCount++;
+                        await (prisma as any).resultConflict.create({
+                            data: {
+                                examId: String(examId),
+                                studentId: matchedSheet.studentId,
+                                studentIdentifier:
+                                    resolvedStudentIdentifier || matchedSheet.studentIdentifier,
+                                conflictType: "BARCODE_EXAM_MISMATCH",
+                                conflictingPackageId: resultPkg.id,
+                                conflictingAnswers: item.answers || {},
+                                conflictingScore: Number(item.rawScore) || 0,
+                                conflictingExaminerId: resolvedUserId,
+                                conflictingDeviceId: cleanDeviceId,
+                                status: "OPEN",
+                                incomingPayload: {
+                                    sheetBarcode: rawBarcode,
+                                    expectedExamId: String(examId),
+                                    sheetExamId: matchedSheet.examId,
+                                    rawScore: Number(item.rawScore) || 0,
+                                    answers: item.answers || {},
+                                },
+                                schoolId,
+                            },
+                        });
+                        continue;
+                    }
+                    matchedSheetId = matchedSheet.id;
+                    resolvedStudentId = matchedSheet.studentId;
+                    resolvedStudentIdentifier =
+                        matchedSheet.studentIdentifier || resolvedStudentIdentifier;
+                }
+            }
+
+            if (!resolvedStudentIdentifier) continue;
+
+            const existingItem = await (prisma as any).resultItem.findUnique({
+                where: {
+                    examId_studentIdentifier: {
+                        examId: String(examId),
+                        studentIdentifier: resolvedStudentIdentifier,
+                    },
+                },
+            });
+
+            if (existingItem) {
+                const existingAnswersStr = JSON.stringify(existingItem.answers || {});
+                const incomingAnswersStr = JSON.stringify(item.answers || {});
+
+                if (existingAnswersStr !== incomingAnswersStr) {
+                    await (prisma as any).resultConflict.create({
+                        data: {
+                            examId: String(examId),
+                            studentId: resolvedStudentId,
+                            studentIdentifier: resolvedStudentIdentifier,
+                            conflictType: "DUPLICATE_SCAN_MISMATCH",
+                            existingResultItemId: existingItem.id,
+                            conflictingPackageId: resultPkg.id,
+                            conflictingAnswers: item.answers || {},
+                            conflictingScore: Number(item.rawScore) || 0,
+                            conflictingExaminerId: resolvedUserId,
+                            conflictingDeviceId: cleanDeviceId,
+                            status: "OPEN",
+                            existingPayload: {
+                                rawScore: existingItem.rawScore,
+                                percentage: existingItem.percentage,
+                                answers: existingItem.answers,
+                            },
+                            incomingPayload: {
+                                rawScore: Number(item.rawScore) || 0,
+                                percentage: Number(item.percentage) || 0,
+                                answers: item.answers || {},
+                                ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
+                            },
+                            schoolId,
+                        },
+                    });
+                    conflictsCount++;
+                    continue;
+                }
+            }
+
+            const totalMarks = Number(item.totalMarks) || Number(exam.totalMarks) || 100;
+            const rawScore = Number(item.rawScore) || 0;
+            const percentage = Number(item.percentage) || 0;
+            const grade =
+                (item.grade && String(item.grade).trim()) ||
+                resolveGradeFromPercentage(percentage, gradeRules);
+            const confidence = Number(item.confidence) || 0.99;
+            const flagged = Boolean(item.flaggedForReview);
+            const flagReasons = Array.isArray(item.flagReasons) ? item.flagReasons : [];
+
+            const scanMetadata = {
+                markingMode: rawBarcode ? "AUTOMATIC" : "MANUAL",
+                ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
+                deviceId: cleanDeviceId,
+                scannedAt: item.scannedAt || null,
+                ...(item.scanMetadata && typeof item.scanMetadata === "object"
+                    ? item.scanMetadata
+                    : {}),
+            };
+
+            await (prisma as any).resultItem.upsert({
+                where: {
+                    examId_studentIdentifier: {
+                        examId: String(examId),
+                        studentIdentifier: resolvedStudentIdentifier,
+                    },
+                },
+                update: {
+                    studentId: resolvedStudentId || undefined,
+                    registrationNumber: resolvedStudentIdentifier,
+                    rawScore,
+                    maxScore: totalMarks,
+                    totalMarks,
+                    percentage,
+                    grade,
+                    correctCount: Number(item.correctCount) || 0,
+                    wrongCount: Number(item.wrongCount) || 0,
+                    blankCount: Number(item.blankCount) || 0,
+                    invalidCount: Number(item.invalidCount) || 0,
+                    confidence,
+                    confidenceScore: confidence,
+                    isFlagged: flagged,
+                    flaggedForReview: flagged,
+                    flagReasons,
+                    answers: item.answers || {},
+                    extractedAnswers: item.extractedAnswers || item.answers || {},
+                    scanMetadata,
+                    resultPackageId: resultPkg.id,
+                },
+                create: {
+                    studentIdentifier: resolvedStudentIdentifier,
+                    registrationNumber: resolvedStudentIdentifier,
+                    studentId: resolvedStudentId,
+                    rawScore,
+                    maxScore: totalMarks,
+                    totalMarks,
+                    percentage,
+                    grade,
+                    correctCount: Number(item.correctCount) || 0,
+                    wrongCount: Number(item.wrongCount) || 0,
+                    blankCount: Number(item.blankCount) || 0,
+                    invalidCount: Number(item.invalidCount) || 0,
+                    confidence,
+                    confidenceScore: confidence,
+                    isFlagged: flagged,
+                    flaggedForReview: flagged,
+                    flagReasons,
+                    answers: item.answers || {},
+                    extractedAnswers: item.extractedAnswers || item.answers || {},
+                    scanMetadata,
+                    resultPackageId: resultPkg.id,
+                    examId: String(examId),
+                    schoolId,
+                },
+            });
+
+            await (prisma as any).omrStudentSheet.updateMany({
+                where: matchedSheetId
+                    ? { id: matchedSheetId, schoolId }
+                    : {
+                          examId: String(examId),
+                          schoolId,
+                          OR: [
+                              ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
+                              { studentIdentifier: resolvedStudentIdentifier },
+                          ],
+                      },
+                data: {
+                    status: "GRADED",
+                    gradedAt: new Date(),
+                },
+            });
+
+            ingestedCount++;
+        }
+
+        await (prisma as any).resultPackage.update({
+            where: { id: resultPkg.id },
+            data: {
+                processedSheets: ingestedCount,
+                status: conflictsCount > 0 ? "completed_with_conflicts" : "completed",
+            },
+        });
+
+        return res.status(201).json({
+            success: true,
+            batchId,
+            resultPackageId: resultPkg.id,
+            ingestedCount,
+            conflictsCount,
+        });
+    } catch (error) {
+        console.error("[OMR-API] Ingest results error:", error);
+        return res.status(500).json({ error: "Failed to ingest OMR result batch." });
+    }
+});
+
+/**
+ * 5. OMR EXAMINER APP: Examiner Synced History
+ */
+app.get("/api/omr/examiners/:examinerId/history", async (req: Request, res: Response) => {
+    try {
+        const requestedSchoolId = String(req.query.schoolId || "").trim();
+        const auth = await authenticateOmrExpressRequest(req, requestedSchoolId || undefined);
+        if (!auth.ok) {
+            return res.status(auth.status).json({ error: auth.error });
+        }
+
+        const schoolId = requestedSchoolId || auth.context.user.schoolId;
+        const examinerId = String(req.params.examinerId || "").trim();
+
+        let targetUserId = auth.context.user.id;
+        if (examinerId && examinerId !== "me") {
+            const prof = await (prisma as any).examinerProfile.findFirst({
+                where: {
+                    schoolId,
+                    OR: [{ id: examinerId }, { userId: examinerId }],
+                },
+                select: { userId: true },
+            });
+            const resolved = prof?.userId || examinerId;
+            if (auth.context.user.role !== "ADMIN" && resolved !== auth.context.user.id) {
+                return res.status(403).json({
+                    error: "Forbidden: cannot access another examiner's history.",
+                });
+            }
+            targetUserId = resolved;
+        }
+
+        const items = await (prisma as any).resultItem.findMany({
+            where: {
+                schoolId,
+                resultPackage: { examinerId: targetUserId },
+            },
+            orderBy: { updatedAt: "desc" },
+            take: 100,
+            include: {
+                exam: {
+                    select: {
+                        id: true,
+                        title: true,
+                        examCode: true,
+                        subject: { select: { name: true } },
+                    },
+                },
+                student: {
+                    select: {
+                        fullName: true,
+                    },
+                },
+            },
+        });
+
+        return res.json(
+            items.map((ri: any) => ({
+                id: ri.id,
+                examId: ri.examId,
+                examCode: ri.exam?.examCode || "OMR",
+                examTitle: ri.exam?.title || "OMR Examination",
+                subjectName: ri.exam?.subject?.name || "Subject",
+                studentIdentifier: ri.studentIdentifier,
+                studentName: ri.student?.fullName || ri.studentIdentifier,
+                rawScore: ri.rawScore,
+                totalMarks: ri.totalMarks,
+                percentage: ri.percentage,
+                grade: ri.grade,
+                correctCount: ri.correctCount,
+                wrongCount: ri.wrongCount,
+                blankCount: ri.blankCount,
+                invalidCount: ri.invalidCount,
+                flaggedForReview: ri.flaggedForReview,
+                syncedAt: ri.updatedAt.toISOString(),
+            }))
+        );
+    } catch (error) {
+        console.error("[OMR-API] Examiner history error:", error);
+        return res.status(500).json({ error: "Failed to fetch examiner history." });
+    }
+});
+
+/**
+ * 6. Diagnostics & Version Check
+ */
+app.post("/api/omr/logs", async (req: Request, res: Response) => {
+    const auth = await authenticateOmrExpressRequest(req);
+    if (!auth.ok) {
+        return res.status(auth.status).json({ error: auth.error });
+    }
+
+    const { action, examId, details } = req.body || {};
+    console.log(
+        `[OMR-APP LOG] Examiner: ${auth.context.user.email} (${auth.context.user.id}) | Exam: ${examId || "-"} | Action: ${action}`,
+        details || ""
+    );
+    return res.json({ success: true });
+});
+
+app.get("/api/omr/version", (_req: Request, res: Response) => {
+    const portalBase = (process.env.PORTAL_BASE_URL || "https://genalphaomr.com").replace(/\/+$/, "");
+    res.json({
+        version: APP_VERSION,
+        releaseNotes: `GenAlpha OMR Mobile App v${APP_VERSION}: Available exclusively on Android and iOS for camera bubble-sheet scanning, automatic barcode recognition, and sync.`,
+        pubDate: new Date().toISOString(),
+        downloads: {
+            android: `${portalBase}/api/omr/download/android`,
+            ios: `${portalBase}/api/omr/download/ios`,
+        },
+    });
+});
+
+app.listen(PORT, () => {
+    console.log(`GenAlpha OMR Companion API v${APP_VERSION} running at http://localhost:${PORT}`);
+});

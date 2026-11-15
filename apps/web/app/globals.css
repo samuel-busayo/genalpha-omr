@@ -1,0 +1,135 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-inter: 'Inter', sans-serif;
+    --font-roboto: 'Roboto', sans-serif;
+    --font-outfit: 'Outfit', sans-serif;
+
+    --background: 210 40% 98%;
+    --foreground: 222.2 84% 4.9%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+
+    /* User Requested Default Primary: #141f52 */
+    --primary: 229 61% 20%;
+    --primary-foreground: 210 40% 98%;
+
+    /* User Requested Default Secondary: Mustard Yellow */
+    --secondary: 47 100% 60%;
+    --secondary-foreground: 222.2 84% 4.9%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: var(--secondary);
+    --accent-foreground: var(--secondary-foreground);
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: var(--primary);
+
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 229 61% 30%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 47 100% 50%;
+    --secondary-foreground: 222.2 84% 4.9%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: var(--secondary);
+    --accent-foreground: var(--secondary-foreground);
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: var(--primary);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground tracking-tight;
+  }
+}  @keyframes slow-pan {
+    0% { transform: scale(1) translateX(0); }
+    50% { transform: scale(1.1) translateX(-2%); }
+    100% { transform: scale(1) translateX(0); }
+  }
+
+  .animate-slow-pan {
+    animation: slow-pan 30s ease-in-out infinite;
+  }
+
+
+/* ── Quill Rich Text Editor Styles ────────────────────────────────────────── */
+.ql-editor strong, .ql-editor b {
+  font-weight: 700 !important;
+}
+.ql-editor em, .ql-editor i {
+  font-style: italic !important;
+}
+.ql-editor u {
+  text-decoration: underline !important;
+}
+.ql-editor s, .ql-editor strike {
+  text-decoration: line-through !important;
+}
+.ql-editor sub {
+  vertical-align: sub !important;
+  font-size: 0.75em !important;
+}
+.ql-editor sup {
+  vertical-align: super !important;
+  font-size: 0.75em !important;
+}
+/* Quill handles numbering & bullets internally via CSS counters and ::before pseudo-elements */
+.ql-editor ol,
+.ql-editor ul {
+  padding-left: 0;
+  margin: 0.25rem 0;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
+.ql-editor li {
+  list-style-type: none !important;
+}

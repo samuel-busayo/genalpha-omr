@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "GenAlpha OMR",
+  "version": "0.0.1",
+  "identifier": "com.genalpha.omr",
+  "build": {
+    "beforeDevCommand": "npm run vite",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "GenAlpha OMR",
+        "width": 430,
+        "height": 860,
+        "minWidth": 360,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "GenAlpha OMR Mobile Scanner & Examiner Engine",
+    "longDescription": "Offline-capable Optical Mark Recognition (OMR) mobile camera scanner and deterministic grading engine for GenAlpha OMR institutions on Android and iOS.",
+    "copyright": "© 2026 GenAlpha OMR. All rights reserved.",
+    "publisher": "GenAlpha OMR",
+    "iOS": {
+      "minimumSystemVersion": "14.0"
+    },
+    "android": {
+      "minSdkVersion": 24,
+      "autoIncrementVersionCode": false
+    }
+  }
+}

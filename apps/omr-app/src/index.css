@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --primary-color: #141f52;
+  --secondary-color: #ffd700;
+  --primary-foreground: #ffffff;
+}
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 font-sans selection:bg-primary selection:text-white overflow-hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply h-11 px-6 rounded-xl bg-primary text-white font-bold uppercase tracking-wider text-xs
+    transition-all active:scale-[0.98] shadow-sm;
+  }
+
+  .input-field {
+    @apply h-11 bg-slate-100 border border-slate-200 rounded-xl px-4 text-sm font-medium focus:ring-2 focus:ring-primary focus:bg-white transition-all;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-200 rounded-full hover:bg-slate-300 transition-colors;
+}
+
+/* Safe area padding utilities for iOS notch and Android edge-to-edge bars */
+.safe-area-pt {
+  padding-top: max(0.75rem, env(safe-area-inset-top, 0px));
+}
+.safe-area-pb {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+}
+.safe-area-pl {
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+}
+.safe-area-pr {
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
