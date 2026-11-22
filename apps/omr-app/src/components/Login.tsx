@@ -317,7 +317,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                     <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-slate-100 w-full flex flex-col items-center gap-2 sm:gap-3">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Mobile v0.0.2
+                            GenAlpha OMR Mobile v0.0.3
                         </p>
 
                         <div className="flex items-center justify-center gap-3 flex-wrap">

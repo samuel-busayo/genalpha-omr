@@ -38,7 +38,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.2");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.3");
     const [isDownloading, setIsDownloading] = useState(false);
 
     const isIOS =
@@ -56,7 +56,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 if (isMounted && v) setCurrentVersion(v);
             })
             .catch(() => {
-                // Keep 0.0.2 fallback
+                // Keep 0.0.3 fallback
             });
         return () => {
             isMounted = false;
@@ -78,7 +78,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.2";
+            let current = currentVersion || "0.0.3";
             try {
                 current = await getVersion();
                 setCurrentVersion(current);
@@ -158,7 +158,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         (mobilePlatform === "ios"
             ? versionInfo.downloads?.ios || `${portalBase}/api/omr/download/ios`
             : versionInfo.downloads?.android ||
-              `${portalBase}/api/omr/download/android`);
+            `${portalBase}/api/omr/download/android`);
 
     const handleDownload = async () => {
         if (!downloadUrl) return;
@@ -365,11 +365,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                             key={p}
                                             type="button"
                                             onClick={() => setMobilePlatform(p)}
-                                            className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${
-                                                mobilePlatform === p
+                                            className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${mobilePlatform === p
                                                     ? "bg-white text-slate-900 shadow-sm"
                                                     : "text-slate-600 hover:text-slate-900"
-                                            }`}
+                                                }`}
                                         >
                                             {p === "android" ? "Android (.APK)" : "iOS (iPhone / iPad)"}
                                         </button>

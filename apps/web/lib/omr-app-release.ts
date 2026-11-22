@@ -43,10 +43,10 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.2";
+const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.3";
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.2: Fixes published exam sync visibility for examiners, adds automatic package refresh on session restore, and includes offline camera bubble-sheet scanning, barcode recognition, and result upload.";
+  "GenAlpha OMR Mobile App v0.0.3: Fixes automatic QR/Code-128 candidate identification, adds user-gated 'Proceed Scan to Grade' camera capture, adds per-question Correct/Wrong/Blank cross-check analysis, and fixes portal result upload payloads (batchId, examId, items[]).";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

@@ -81,7 +81,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.2");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.3");
     const hasAutoSyncedRef = useRef(false);
 
     // Camera + Scan Review State
@@ -127,7 +127,7 @@ export function Dashboard({
                 const info = await invoke<{ version: string }>("get_app_runtime_info");
                 if (info?.version) setRuntimeVersion(info.version);
             } catch {
-                // Keep 0.0.2 fallback outside native runtime
+                // Keep 0.0.3 fallback outside native runtime
             }
         })();
     }, []);

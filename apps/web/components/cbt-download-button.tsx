@@ -20,7 +20,7 @@ interface FloatingReleaseState {
 export function CbtDownloadButton({ role }: { role?: string }) {
   const [isVisible, setIsVisible] = useState(false);
   const [release, setRelease] = useState<FloatingReleaseState>({
-    version: "0.0.2",
+    version: "0.0.3",
     downloads: {
       android: "/api/omr/download/android",
       ios: "/api/omr/download/ios",
