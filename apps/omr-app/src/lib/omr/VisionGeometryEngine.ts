@@ -575,13 +575,13 @@ export function detectSheetFiducials(
                         0.5 *
                         Math.abs(
                             tl.cx * tr.cy -
-                                tr.cx * tl.cy +
-                                tr.cx * br.cy -
-                                br.cx * tr.cy +
-                                br.cx * bl.cy -
-                                bl.cx * br.cy +
-                                bl.cx * tl.cy -
-                                tl.cx * bl.cy
+                            tr.cx * tl.cy +
+                            tr.cx * br.cy -
+                            br.cx * tr.cy +
+                            br.cx * bl.cy -
+                            bl.cx * br.cy +
+                            bl.cx * tl.cy -
+                            tl.cx * bl.cy
                         );
                     const coverage = quadArea / (W * H);
                     if (coverage < 0.16) continue;
@@ -889,33 +889,268 @@ export function cropCanonicalRegionMm(
 }
 
 /**
+ * Solve 3x3 planar homography mapping sheet coordinates in millimeters directly to raw camera pixel coordinates.
+ */
+export function solveSheetMmToSourceHomography(detectedCorners: SheetCorners): Float64Array {
+    const mmCorners: [Point2D, Point2D, Point2D, Point2D] = [
+        OMR_FIDUCIAL_CENTERS_MM.topLeft,
+        OMR_FIDUCIAL_CENTERS_MM.topRight,
+        OMR_FIDUCIAL_CENTERS_MM.bottomRight,
+        OMR_FIDUCIAL_CENTERS_MM.bottomLeft,
+    ];
+    const srcCorners: [Point2D, Point2D, Point2D, Point2D] = [
+        detectedCorners.topLeft,
+        detectedCorners.topRight,
+        detectedCorners.bottomRight,
+        detectedCorners.bottomLeft,
+    ];
+    return solvePlanarHomography(mmCorners, srcCorners);
+}
+
+/**
+ * Normalize grayscale contrast of an RGBA crop using foreground/background luminance percentiles
+ * so paper background sits near pure white (matching quiet-zone padding) under dim/uneven light.
+ */
+function normalizeCropLuminanceInPlace(
+    data: Uint8ClampedArray,
+    width: number,
+    height: number,
+    quietPad: number
+): void {
+    const xStart = quietPad;
+    const xEnd = width - quietPad;
+    const yStart = quietPad;
+    const yEnd = height - quietPad;
+    if (xEnd <= xStart || yEnd <= yStart) return;
+
+    const hist = new Uint32Array(256);
+    let total = 0;
+    for (let y = yStart; y < yEnd; y++) {
+        for (let x = xStart; x < xEnd; x++) {
+            const p = (y * width + x) * 4;
+            const lum = (data[p]! * 77 + data[p + 1]! * 150 + data[p + 2]! * 29) >> 8;
+            hist[lum]!++;
+            total++;
+        }
+    }
+    if (total === 0) return;
+
+    const loTarget = Math.floor(total * 0.04);
+    const hiTarget = Math.floor(total * 0.88);
+    let acc = 0;
+    let lo = 0;
+    let hi = 255;
+    for (let i = 0; i < 256; i++) {
+        acc += hist[i]!;
+        if (acc <= loTarget) lo = i;
+        if (acc <= hiTarget) hi = i;
+    }
+
+    const span = hi - lo;
+    if (span < 28) return;
+
+    for (let y = yStart; y < yEnd; y++) {
+        for (let x = xStart; x < xEnd; x++) {
+            const p = (y * width + x) * 4;
+            const lum = (data[p]! * 77 + data[p + 1]! * 150 + data[p + 2]! * 29) >> 8;
+            const norm = Math.max(0, Math.min(255, Math.round(((lum - lo) / span) * 255)));
+            data[p] = norm;
+            data[p + 1] = norm;
+            data[p + 2] = norm;
+            data[p + 3] = 255;
+        }
+    }
+}
+
+/**
+ * Directly sample a canonical A4 millimeter rectangle from the full-resolution raw camera buffer
+ * at arbitrary target pixel density (avoiding intermediate canonical downsampling blur).
+ */
+export function warpRegionMmFromSource(
+    srcRgba: Uint8ClampedArray,
+    srcWidth: number,
+    srcHeight: number,
+    mmToSrcH: Float64Array,
+    opts: {
+        xMm: number;
+        yMm: number;
+        wMm: number;
+        hMm: number;
+        pxPerMm: number;
+        rotate180?: boolean;
+        quietZonePx?: number;
+        normalizeContrast?: boolean;
+    }
+): ImageCropBuffer {
+    const {
+        xMm,
+        yMm,
+        wMm,
+        hMm,
+        pxPerMm,
+        rotate180 = false,
+        quietZonePx = 16,
+        normalizeContrast = true,
+    } = opts;
+    const innerW = Math.max(1, Math.round(wMm * pxPerMm));
+    const innerH = Math.max(1, Math.round(hMm * pxPerMm));
+    const pad = Math.max(0, quietZonePx);
+    const width = innerW + pad * 2;
+    const height = innerH + pad * 2;
+
+    const data = new Uint8ClampedArray(width * height * 4);
+    data.fill(255);
+
+    const maxSrcX = srcWidth - 1.001;
+    const maxSrcY = srcHeight - 1.001;
+
+    for (let dy = 0; dy < innerH; dy++) {
+        const sheetYMm = rotate180
+            ? yMm + hMm - (dy + 0.5) / pxPerMm
+            : yMm + (dy + 0.5) / pxPerMm;
+        const h1y = mmToSrcH[1]! * sheetYMm + mmToSrcH[2]!;
+        const h4y = mmToSrcH[4]! * sheetYMm + mmToSrcH[5]!;
+        const h7y = mmToSrcH[7]! * sheetYMm + mmToSrcH[8]!;
+
+        for (let dx = 0; dx < innerW; dx++) {
+            const sheetXMm = rotate180
+                ? xMm + wMm - (dx + 0.5) / pxPerMm
+                : xMm + (dx + 0.5) / pxPerMm;
+            const w = mmToSrcH[6]! * sheetXMm + h7y;
+            const sx = (mmToSrcH[0]! * sheetXMm + h1y) / w;
+            const sy = (mmToSrcH[3]! * sheetXMm + h4y) / w;
+
+            if (sx >= 0 && sx < maxSrcX && sy >= 0 && sy < maxSrcY) {
+                const x0 = sx | 0;
+                const y0 = sy | 0;
+                const fx = sx - x0;
+                const fy = sy - y0;
+                const w00 = (1 - fx) * (1 - fy);
+                const w10 = fx * (1 - fy);
+                const w01 = (1 - fx) * fy;
+                const w11 = fx * fy;
+
+                const p00 = (y0 * srcWidth + x0) * 4;
+                const p10 = p00 + 4;
+                const p01 = p00 + srcWidth * 4;
+                const p11 = p01 + 4;
+
+                const d = ((dy + pad) * width + (dx + pad)) * 4;
+                data[d] =
+                    (srcRgba[p00]! * w00 +
+                        srcRgba[p10]! * w10 +
+                        srcRgba[p01]! * w01 +
+                        srcRgba[p11]! * w11) |
+                    0;
+                data[d + 1] =
+                    (srcRgba[p00 + 1]! * w00 +
+                        srcRgba[p10 + 1]! * w10 +
+                        srcRgba[p01 + 1]! * w01 +
+                        srcRgba[p11 + 1]! * w11) |
+                    0;
+                data[d + 2] =
+                    (srcRgba[p00 + 2]! * w00 +
+                        srcRgba[p10 + 2]! * w10 +
+                        srcRgba[p01 + 2]! * w01 +
+                        srcRgba[p11 + 2]! * w11) |
+                    0;
+                data[d + 3] = 255;
+            }
+        }
+    }
+
+    if (normalizeContrast) {
+        normalizeCropLuminanceInPlace(data, width, height, pad);
+    }
+
+    return { data, width, height };
+}
+
+/**
  * Canonical header QR box coordinates (exact match to omr-sheet-pdf.ts top-right manifest box).
  */
 export function extractQrCropsFromCanonical(warpedRgba: Uint8ClampedArray): {
     normal: ImageCropBuffer;
     rotated180: ImageCropBuffer;
 } {
+    // Tight crop excludes the solid header navy bar (y=16..21.8) and side QS/OPTS text (x>=167.5)
     return {
-        normal: cropCanonicalRegionMm(warpedRgba, 144, 19.5, 27, 27, false),
+        normal: cropCanonicalRegionMm(warpedRgba, 148.2, 22.6, 18.2, 18.2, false),
         rotated180: cropCanonicalRegionMm(
             warpedRgba,
-            A4_WIDTH_MM - (144 + 27),
-            A4_HEIGHT_MM - (19.5 + 27),
-            27,
-            27,
+            A4_WIDTH_MM - (148.2 + 18.2),
+            A4_HEIGHT_MM - (22.6 + 18.2),
+            18.2,
+            18.2,
             true
         ),
     };
 }
 
 /**
- * Canonical Code-128 student sheet barcode tray crop (exact match to omr-sheet-pdf.ts infoY + 18.2mm).
+ * Extract high-resolution direct-from-source QR crops around the PDF manifest QR (149.6, 23.8, 15.5x15.5mm).
+ */
+export function extractQrCropsFromSource(
+    srcRgba: Uint8ClampedArray,
+    srcWidth: number,
+    srcHeight: number,
+    mmToSrcH: Float64Array,
+    rotate180 = false
+): ImageCropBuffer[] {
+    const regions = [
+        // Tight crop excluding dark navy header bar & adjacent QS text
+        { xMm: 148.4, yMm: 22.6, wMm: 17.8, hMm: 17.8, pxPerMm: 12 },
+        // Higher magnification + slightly wider allowance for slight fiducial jitter
+        { xMm: 147.8, yMm: 22.1, wMm: 19.0, hMm: 19.0, pxPerMm: 15 },
+    ];
+    return regions.map((r) => {
+        const xMm = rotate180 ? A4_WIDTH_MM - (r.xMm + r.wMm) : r.xMm;
+        const yMm = rotate180 ? A4_HEIGHT_MM - (r.yMm + r.hMm) : r.yMm;
+        return warpRegionMmFromSource(srcRgba, srcWidth, srcHeight, mmToSrcH, {
+            xMm,
+            yMm,
+            wMm: r.wMm,
+            hMm: r.hMm,
+            pxPerMm: r.pxPerMm,
+            rotate180,
+            quietZonePx: 20,
+            normalizeContrast: true,
+        });
+    });
+}
+
+/**
+ * Canonical Code-128 student sheet barcode tray crop (exact match to omr-sheet-pdf.ts infoY + 19.7mm bars).
  */
 export function extractStudentBarcodeCrop(
     warpedRgba: Uint8ClampedArray,
     infoYMm = 63.5
 ): ImageCropBuffer {
-    return cropCanonicalRegionMm(warpedRgba, 20, infoYMm + 15.5, 93, 19, false);
+    return cropCanonicalRegionMm(warpedRgba, 22.5, infoYMm + 19.2, 88, 12.2, false);
+}
+
+/**
+ * Direct-from-source high-resolution Code-128 barcode crop isolating the black bar tray
+ * (x=22.5..110.5, y=infoY+19.3..infoY+31.4) while avoiding surrounding borders & human text.
+ */
+export function extractStudentBarcodeCropFromSource(
+    srcRgba: Uint8ClampedArray,
+    srcWidth: number,
+    srcHeight: number,
+    mmToSrcH: Float64Array,
+    infoYMm: number,
+    pxPerMm = 14
+): ImageCropBuffer {
+    return warpRegionMmFromSource(srcRgba, srcWidth, srcHeight, mmToSrcH, {
+        xMm: 22.0,
+        yMm: infoYMm + 19.3,
+        wMm: 89.0,
+        hMm: 12.1,
+        pxPerMm,
+        rotate180: false,
+        quietZonePx: 20,
+        normalizeContrast: true,
+    });
 }
 
 /**

@@ -14,6 +14,7 @@ import type { ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
 import {
     GradedSheetResult,
     OmrExamPackage,
+    buildQuestionCrossCheck,
     gradeCandidateOmrSheet,
 } from "../lib/omr/ScoringEngine";
 
@@ -50,15 +51,20 @@ export function ScanReviewModal({
     const [showBubbleOverlay, setShowBubbleOverlay] = useState(true);
     const [isManualOverride, setIsManualOverride] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [questionFilter, setQuestionFilter] = useState<
+        "all" | "wrong" | "correct" | "blank" | "flagged"
+    >("all");
 
     // Candidate Identity Binding
+    const initialAutoBarcode =
+        scanResult.detectedBarcode || scanResult.qrPayload?.studentBarcode || "";
     const [selectedStudentId, setSelectedStudentId] = useState("");
     const [studentIdentifier, setStudentIdentifier] = useState("");
     const [studentName, setStudentName] = useState("");
-    const [barcodeText, setBarcodeText] = useState(scanResult.detectedBarcode || "");
+    const [barcodeText, setBarcodeText] = useState(initialAutoBarcode);
     const [bindingError, setBindingError] = useState<string | null>(null);
 
-    const isAutomatic = exam.markingMode === "AUTOMATIC";
+    const isAutomatic = exam.markingMode === "AUTOMATIC" || scanResult.markingMode === "AUTOMATIC";
     const options = useMemo(
         () =>
             Array.from({ length: exam.optionsCount || 4 }, (_, i) =>
@@ -69,7 +75,14 @@ export function ScanReviewModal({
 
     // Resolve initial candidate automatically from barcode when in AUTOMATIC mode
     useEffect(() => {
-        if (!barcodeText) return;
+        if (!barcodeText) {
+            if (isAutomatic) {
+                setBindingError(
+                    "Could not automatically read student barcode/QR from this capture. Retake closer in bright light, or select the candidate manually below."
+                );
+            }
+            return;
+        }
         const clean = barcodeText.trim().toUpperCase();
         const match = (exam.students || []).find(
             (s) => String(s.sheetBarcode || "").trim().toUpperCase() === clean
@@ -80,6 +93,7 @@ export function ScanReviewModal({
             setStudentName(match.fullName);
             setBindingError(null);
         } else if (isAutomatic) {
+            setSelectedStudentId("");
             setBindingError(
                 `Detected barcode "${clean}" did not match any candidate sheet in ${exam.examCode}. Pick candidate manually or retake.`
             );
@@ -102,11 +116,28 @@ export function ScanReviewModal({
         );
     }, [exam.id, existingSheets, selectedStudentId, studentIdentifier]);
 
-    // Live deterministic scoring preview using @repo/omr-core
+    // Live deterministic scoring & per-question answer-key cross-check
     const liveScore = useMemo(
         () => gradeCandidateOmrSheet(answers, exam),
         [answers, exam]
     );
+    const crossCheckRows = useMemo(
+        () => buildQuestionCrossCheck(answers, exam),
+        [answers, exam]
+    );
+    const filteredCrossCheckRows = useMemo(() => {
+        if (questionFilter === "all") return crossCheckRows;
+        if (questionFilter === "flagged") {
+            const set = new Set(scanResult.flaggedQuestions);
+            return crossCheckRows.filter((r) => set.has(r.questionNumber));
+        }
+        if (questionFilter === "blank") {
+            return crossCheckRows.filter(
+                (r) => r.outcome === "blank" || r.outcome === "invalid"
+            );
+        }
+        return crossCheckRows.filter((r) => r.outcome === questionFilter);
+    }, [crossCheckRows, questionFilter, scanResult.flaggedQuestions]);
 
     // Paint perspective-rectified A4 sheet preview + live bubble overlays
     useEffect(() => {
@@ -259,29 +290,45 @@ export function ScanReviewModal({
                         </div>
                     )}
 
-                    {/* Score Summary Strip */}
-                    <div className="grid grid-cols-4 gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 text-center">
+                    {/* Score & Cross-Check Summary Strip */}
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 text-center">
                         <div>
                             <div className="text-[10px] font-bold uppercase text-slate-400">
                                 Score
                             </div>
-                            <div className="text-base font-black text-slate-900">
+                            <div className="text-sm sm:text-base font-black text-slate-900">
                                 {liveScore.rawScore}/{liveScore.totalMarks}
                             </div>
                         </div>
                         <div>
-                            <div className="text-[10px] font-bold uppercase text-slate-400">
-                                Percent
+                            <div className="text-[10px] font-bold uppercase text-emerald-700">
+                                Correct
                             </div>
-                            <div className="text-base font-black text-primary">
-                                {liveScore.percentage}%
+                            <div className="text-sm sm:text-base font-black text-emerald-700">
+                                {liveScore.correctCount}
+                            </div>
+                        </div>
+                        <div>
+                            <div className="text-[10px] font-bold uppercase text-rose-700">
+                                Wrong
+                            </div>
+                            <div className="text-sm sm:text-base font-black text-rose-700">
+                                {liveScore.wrongCount}
+                            </div>
+                        </div>
+                        <div>
+                            <div className="text-[10px] font-bold uppercase text-slate-500">
+                                Blank / Multi
+                            </div>
+                            <div className="text-sm sm:text-base font-black text-slate-700">
+                                {liveScore.blankCount + liveScore.invalidCount}
                             </div>
                         </div>
                         <div>
                             <div className="text-[10px] font-bold uppercase text-slate-400">
-                                Grade
+                                Grade ({liveScore.percentage}%)
                             </div>
-                            <div className="text-base font-black text-slate-900">
+                            <div className="text-sm sm:text-base font-black text-primary">
                                 {liveScore.grade}
                             </div>
                         </div>
@@ -290,7 +337,7 @@ export function ScanReviewModal({
                                 Flagged
                             </div>
                             <div
-                                className={`text-base font-black ${
+                                className={`text-sm sm:text-base font-black ${
                                     scanResult.flaggedQuestions.length > 0
                                         ? "text-amber-600"
                                         : "text-emerald-600"
@@ -303,7 +350,7 @@ export function ScanReviewModal({
 
                     {/* Candidate Assignment Card */}
                     <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                             <span className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                                 {isAutomatic ? (
                                     <QrCode className="h-4 w-4 text-primary" />
@@ -311,7 +358,7 @@ export function ScanReviewModal({
                                     <UserCheck className="h-4 w-4 text-primary" />
                                 )}
                                 {isAutomatic
-                                    ? "Automatic Barcode Identification"
+                                    ? "Automatic Candidate Identification"
                                     : "Candidate Identification"}
                             </span>
                             {barcodeText && (
@@ -321,7 +368,32 @@ export function ScanReviewModal({
                             )}
                         </div>
 
-                        <div className="grid sm:grid-cols-2 gap-3">
+                        {studentName && selectedStudentId && (
+                            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                                        {initialAutoBarcode &&
+                                        barcodeText.trim().toUpperCase() ===
+                                            initialAutoBarcode.trim().toUpperCase()
+                                            ? "Auto-Matched Candidate"
+                                            : "Matched Candidate"}
+                                    </div>
+                                    <div className="text-sm font-black text-emerald-950 truncate">
+                                        {studentName}
+                                    </div>
+                                    <div className="text-[11px] font-mono font-bold text-emerald-800">
+                                        {studentIdentifier}
+                                    </div>
+                                </div>
+                                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                            </div>
+                        )}
+
+                        <div
+                            className={`grid gap-3 ${
+                                isAutomatic ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                            }`}
+                        >
                             <div>
                                 <label className="text-[11px] font-bold text-slate-600 block mb-1">
                                     Select Roster Candidate ({exam.students?.length || 0})
@@ -366,6 +438,20 @@ export function ScanReviewModal({
                                     className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
                                 />
                             </div>
+
+                            {isAutomatic && (
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                                        Sheet Barcode
+                                    </label>
+                                    <input
+                                        value={barcodeText}
+                                        onChange={(e) => setBarcodeText(e.target.value.toUpperCase())}
+                                        placeholder="e.g. GA-OMR202-8D64E952"
+                                        className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold uppercase"
+                                    />
+                                </div>
+                            )}
                         </div>
 
                         {bindingError && (
@@ -423,12 +509,50 @@ export function ScanReviewModal({
                                 </div>
                             )}
 
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {(
+                                    [
+                                        { id: "all", label: `All (${exam.totalQuestions})` },
+                                        { id: "wrong", label: `Wrong (${liveScore.wrongCount})` },
+                                        { id: "correct", label: `Correct (${liveScore.correctCount})` },
+                                        {
+                                            id: "blank",
+                                            label: `Blank (${liveScore.blankCount + liveScore.invalidCount})`,
+                                        },
+                                        {
+                                            id: "flagged",
+                                            label: `Flagged (${scanResult.flaggedQuestions.length})`,
+                                        },
+                                    ] as const
+                                ).map((tab) => (
+                                    <button
+                                        key={tab.id}
+                                        type="button"
+                                        onClick={() => setQuestionFilter(tab.id)}
+                                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-colors ${
+                                            questionFilter === tab.id
+                                                ? "bg-slate-900 text-white"
+                                                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                        }`}
+                                    >
+                                        {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+
                             <div className="border border-slate-200 rounded-2xl p-3 max-h-[420px] overflow-y-auto space-y-1.5">
-                                {Array.from({ length: exam.totalQuestions }, (_, i) => i + 1).map(
-                                    (qNum) => {
+                                {filteredCrossCheckRows.length === 0 ? (
+                                    <div className="py-8 text-center text-xs font-semibold text-slate-500">
+                                        No questions match the selected filter.
+                                    </div>
+                                ) : (
+                                    filteredCrossCheckRows.map((row) => {
+                                        const qNum = row.questionNumber;
                                         const reading = scanResult.readings[qNum - 1];
-                                        const cur = answers[String(qNum)] || [];
-                                        const isProblem = reading?.confidenceAssessment.category === "problem";
+                                        const cur = row.selectedOptions;
+                                        const keyStr = row.keyOptions.join(",") || "—";
+                                        const isProblem =
+                                            reading?.confidenceAssessment.category === "problem";
                                         const needsReview =
                                             reading?.confidenceAssessment.requiresReview;
 
@@ -436,27 +560,53 @@ export function ScanReviewModal({
                                             <div
                                                 key={qNum}
                                                 className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border ${
-                                                    isProblem
-                                                        ? "bg-rose-50 border-rose-200"
+                                                    isProblem || row.outcome === "wrong"
+                                                        ? "bg-rose-50/70 border-rose-200"
                                                         : needsReview
                                                         ? "bg-amber-50 border-amber-200"
-                                                        : "bg-slate-50 border-slate-100"
+                                                        : row.outcome === "correct"
+                                                        ? "bg-emerald-50/50 border-emerald-200"
+                                                        : "bg-slate-50 border-slate-200"
                                                 }`}
                                             >
-                                                <span className="font-mono text-xs font-black text-slate-700 w-9">
-                                                    Q{qNum}
-                                                </span>
-                                                <div className="flex items-center gap-1.5">
+                                                <div className="flex items-center gap-1.5 min-w-[78px]">
+                                                    <span className="font-mono text-xs font-black text-slate-700 w-8">
+                                                        Q{qNum}
+                                                    </span>
+                                                    <span
+                                                        className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                                                            row.outcome === "correct"
+                                                                ? "bg-emerald-100 text-emerald-800"
+                                                                : row.outcome === "wrong"
+                                                                ? "bg-rose-100 text-rose-800"
+                                                                : "bg-amber-100 text-amber-900"
+                                                        }`}
+                                                    >
+                                                        {row.outcome === "correct"
+                                                            ? "OK"
+                                                            : row.outcome === "wrong"
+                                                            ? `Key:${keyStr}`
+                                                            : row.outcome === "invalid"
+                                                            ? `Multi:${keyStr}`
+                                                            : `Key:${keyStr}`}
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center gap-1">
                                                     {options.map((opt) => {
                                                         const active = cur.includes(opt);
+                                                        const isKeyOpt = row.keyOptions.includes(opt);
                                                         return (
                                                             <button
                                                                 key={opt}
                                                                 type="button"
                                                                 onClick={() => toggleOption(qNum, opt)}
                                                                 className={`h-7 w-7 rounded-full text-[11px] font-black transition-colors ${
-                                                                    active
-                                                                        ? "bg-primary text-white shadow-xs"
+                                                                    active && isKeyOpt
+                                                                        ? "bg-emerald-600 text-white shadow-xs"
+                                                                        : active
+                                                                        ? "bg-rose-600 text-white shadow-xs"
+                                                                        : isKeyOpt
+                                                                        ? "bg-emerald-50 text-emerald-700 border-2 border-dashed border-emerald-500"
                                                                         : "bg-white text-slate-600 border border-slate-300"
                                                                 }`}
                                                             >
@@ -465,12 +615,14 @@ export function ScanReviewModal({
                                                         );
                                                     })}
                                                 </div>
-                                                <span className="text-[10px] font-mono text-slate-400 w-9 text-right">
-                                                    {reading ? `${Math.round(reading.confidence * 100)}%` : ""}
+                                                <span className="text-[10px] font-mono text-slate-400 w-8 text-right shrink-0">
+                                                    {reading
+                                                        ? `${Math.round(reading.confidence * 100)}%`
+                                                        : ""}
                                                 </span>
                                             </div>
                                         );
-                                    }
+                                    })
                                 )}
                             </div>
                         </div>

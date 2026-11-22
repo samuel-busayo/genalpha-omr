@@ -1,5 +1,5 @@
 import { fetch } from "@tauri-apps/plugin-http";
-import { ENDPOINTS } from "./config";
+import { ENDPOINTS, deduplicateEndpointUrls } from "./config";
 import {
     appendLocalAuditLog,
     dbClearSchoolConfig,
@@ -111,7 +111,7 @@ export async function loginExaminer(
         };
     }
 
-    const urls = [ENDPOINTS.auth, ENDPOINTS.authFallback];
+    const urls = deduplicateEndpointUrls([ENDPOINTS.auth, ENDPOINTS.authFallback]);
     let lastErrorMsg = "Network connection lost.";
 
     for (let attempt = 0; attempt < urls.length; attempt++) {
@@ -133,7 +133,7 @@ export async function loginExaminer(
                     password: cleanPassword,
                     ...(cleanCampusId ? { campusId: cleanCampusId } : {}),
                 }),
-                connectTimeout: 20000,
+                connectTimeout: attempt === 0 && urls.length > 1 ? 8000 : 15000,
             } as any);
 
             if (
@@ -182,10 +182,10 @@ export async function fetchSchoolMetadata(
         return { success: false, error: "Please enter your School Subdomain / ID." };
     }
 
-    const urls = [
+    const urls = deduplicateEndpointUrls([
         ENDPOINTS.provision(cleanSubdomain),
         ENDPOINTS.provisionFallback(cleanSubdomain),
-    ];
+    ]);
     let lastErrorMsg = "Unable to connect to server.";
 
     for (let attempt = 0; attempt < urls.length; attempt++) {
@@ -199,7 +199,7 @@ export async function fetchSchoolMetadata(
 
             const response = await fetch(targetUrl, {
                 method: "GET",
-                connectTimeout: 20000,
+                connectTimeout: attempt === 0 && urls.length > 1 ? 8000 : 15000,
             } as any);
 
             if (response.status === 404) {

@@ -1,7 +1,13 @@
 import { useState, useEffect, useCallback } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ENDPOINTS, PORTAL_BASE_URL } from "../lib/config";
+import {
+    ENDPOINTS,
+    IS_DEV_BUILD,
+    deduplicateEndpointUrls,
+    getPortalBaseUrl,
+} from "../lib/config";
 
 export const OMR_CHECK_UPDATES_EVENT = "omr:check-for-updates";
 
@@ -32,7 +38,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.1");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.2");
     const [isDownloading, setIsDownloading] = useState(false);
 
     const isIOS =
@@ -50,7 +56,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 if (isMounted && v) setCurrentVersion(v);
             })
             .catch(() => {
-                // Keep 0.0.1 fallback
+                // Keep 0.0.2 fallback
             });
         return () => {
             isMounted = false;
@@ -72,7 +78,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.1";
+            let current = currentVersion || "0.0.2";
             try {
                 current = await getVersion();
                 setCurrentVersion(current);
@@ -80,26 +86,29 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 // Fallback to state version
             }
 
-            const endpointsToTry = [
+            const portalBase = getPortalBaseUrl();
+            const endpointsToTry = deduplicateEndpointUrls([
                 ENDPOINTS.version,
-                `${PORTAL_BASE_URL}/api/omr/version`,
-                `https://genalphaomr.com/api/omr/version`,
-            ];
+                `${portalBase}/api/omr/version`,
+                ...(!IS_DEV_BUILD ? ["https://genalphaomr.com/api/omr/version"] : []),
+            ]);
 
             const fetchWithTimeout = async (url: string): Promise<VersionInfo> => {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 4500);
                 try {
-                    const res = await fetch(url, {
-                        signal: controller.signal,
-                        cache: "no-store",
-                    });
+                    const res = await tauriFetch(url, {
+                        method: "GET",
+                        connectTimeout: 5000,
+                    } as any).catch(() =>
+                        fetch(url, {
+                            cache: "no-store",
+                        })
+                    );
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const data = await res.json();
                     if (!data?.version) throw new Error("Invalid version data");
                     return data;
-                } finally {
-                    clearTimeout(timeoutId);
+                } catch (err) {
+                    throw err;
                 }
             };
 
@@ -143,13 +152,13 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
     if (!isOpen) return null;
 
+    const portalBase = getPortalBaseUrl();
     const downloadUrl =
         versionInfo &&
         (mobilePlatform === "ios"
-            ? versionInfo.downloads?.ios ||
-              `${PORTAL_BASE_URL}/api/omr/download/ios`
+            ? versionInfo.downloads?.ios || `${portalBase}/api/omr/download/ios`
             : versionInfo.downloads?.android ||
-              `${PORTAL_BASE_URL}/api/omr/download/android`);
+              `${portalBase}/api/omr/download/android`);
 
     const handleDownload = async () => {
         if (!downloadUrl) return;

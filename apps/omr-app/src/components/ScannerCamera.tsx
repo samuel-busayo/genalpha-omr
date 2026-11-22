@@ -47,7 +47,7 @@ type WorkerCallPayload =
 
 export function ScannerCamera({
     expectedExam,
-    autoCaptureEnabled = true,
+    autoCaptureEnabled = false,
     onScanComplete,
     onClose,
 }: ScannerCameraProps) {
@@ -167,6 +167,96 @@ export function ScannerCamera({
         ctx.restore();
     }, []);
 
+    const extractScaledRgba = useCallback(
+        (
+            source: CanvasImageSource,
+            srcW: number,
+            srcH: number,
+            maxDim = 2200
+        ): { buffer: Uint8ClampedArray; width: number; height: number } => {
+            const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+            const w = Math.max(100, Math.round(srcW * scale));
+            const h = Math.max(100, Math.round(srcH * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (!ctx) throw new Error("Unable to read camera canvas.");
+            ctx.drawImage(source, 0, 0, w, h);
+            const imageData = ctx.getImageData(0, 0, w, h);
+            return {
+                buffer: new Uint8ClampedArray(imageData.data),
+                width: w,
+                height: h,
+            };
+        },
+        []
+    );
+
+    const captureHighResStillIfAvailable = useCallback(
+        async (videoW: number, videoH: number): Promise<ImageBitmap | null> => {
+            const track = streamRef.current?.getVideoTracks()[0];
+            const ImageCaptureCtor = (window as any).ImageCapture;
+            if (!track || typeof ImageCaptureCtor !== "function") return null;
+
+            try {
+                const ic = new ImageCaptureCtor(track);
+                const photoBlob = await Promise.race<Blob | null>([
+                    ic.takePhoto(),
+                    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+                ]);
+                if (!photoBlob) return null;
+                const bitmap = await createImageBitmap(photoBlob);
+                const sameOrientation =
+                    bitmap.width >= bitmap.height === (videoW >= videoH);
+                const isHigherRes = bitmap.width > videoW || bitmap.height > videoH;
+                if (!sameOrientation || !isHigherRes) {
+                    bitmap.close();
+                    return null;
+                }
+                return bitmap;
+            } catch {
+                return null;
+            }
+        },
+        []
+    );
+
+    const submitFrameToVisionWorker = useCallback(
+        async (
+            frame: { buffer: Uint8ClampedArray; width: number; height: number },
+            forceProcess: boolean
+        ) => {
+            const res = await callWorker(
+                {
+                    type: "PROCESS_SHEET",
+                    buffer: frame.buffer.buffer as ArrayBuffer,
+                    width: frame.width,
+                    height: frame.height,
+                    expectedExam,
+                    forceProcess,
+                },
+                [frame.buffer.buffer as ArrayBuffer]
+            );
+
+            if (res.type === "ERROR") {
+                setStatusBanner(res.error);
+                return;
+            }
+            if (res.type !== "PROCESS_RESULT") return;
+
+            if (!res.payload.ok) {
+                stableFramesRef.current = 0;
+                setStatusBanner(res.payload.reason);
+                return;
+            }
+
+            playShutterChime();
+            onScanComplete(res.payload);
+        },
+        [callWorker, expectedExam, onScanComplete, playShutterChime]
+    );
+
     const captureAndProcessFrame = useCallback(
         async (forceProcess = false) => {
             const video = videoRef.current;
@@ -176,53 +266,34 @@ export function ScannerCamera({
             setIsProcessing(true);
             setStatusBanner("Rectifying sheet perspective & decoding bubbles...");
 
+            let stillBitmap: ImageBitmap | null = null;
             try {
                 const vw = video.videoWidth;
                 const vh = video.videoHeight;
-                const canvas = document.createElement("canvas");
-                canvas.width = vw;
-                canvas.height = vh;
-                const ctx = canvas.getContext("2d", { willReadFrequently: true });
-                if (!ctx) throw new Error("Unable to read camera canvas.");
-
-                ctx.drawImage(video, 0, 0, vw, vh);
-                const imageData = ctx.getImageData(0, 0, vw, vh);
-                const copy = new Uint8ClampedArray(imageData.data);
-
-                const res = await callWorker(
-                    {
-                        type: "PROCESS_SHEET",
-                        buffer: copy.buffer,
-                        width: vw,
-                        height: vh,
-                        expectedExam,
-                        forceProcess,
-                    },
-                    [copy.buffer]
-                );
-
-                if (res.type === "ERROR") {
-                    setStatusBanner(res.error);
-                    return;
-                }
-                if (res.type !== "PROCESS_RESULT") return;
-
-                if (!res.payload.ok) {
-                    stableFramesRef.current = 0;
-                    setStatusBanner(res.payload.reason);
-                    return;
+                if (forceProcess) {
+                    stillBitmap = await captureHighResStillIfAvailable(vw, vh);
                 }
 
-                playShutterChime();
-                onScanComplete(res.payload);
+                const frame = stillBitmap
+                    ? extractScaledRgba(stillBitmap, stillBitmap.width, stillBitmap.height, 2200)
+                    : extractScaledRgba(video, vw, vh, 2400);
+
+                await submitFrameToVisionWorker(frame, forceProcess);
             } catch (err: any) {
                 setStatusBanner(err?.message || "Failed to analyze OMR frame.");
             } finally {
+                if (stillBitmap) {
+                    stillBitmap.close();
+                }
                 processingLockRef.current = false;
                 setIsProcessing(false);
             }
         },
-        [callWorker, expectedExam, onScanComplete, playShutterChime]
+        [
+            captureHighResStillIfAvailable,
+            extractScaledRgba,
+            submitFrameToVisionWorker,
+        ]
     );
 
     useEffect(() => {
@@ -261,8 +332,8 @@ export function ScannerCamera({
                 const stream = await navigator.mediaDevices.getUserMedia({
                     video: {
                         facingMode: { ideal: "environment" },
-                        width: { ideal: 1920 },
-                        height: { ideal: 1080 },
+                        width: { ideal: 2560 },
+                        height: { ideal: 1920 },
                     },
                     audio: false,
                 });
@@ -403,10 +474,10 @@ export function ScannerCamera({
                     stableFramesRef.current += 1;
                     setStatusBanner(
                         autoMode
-                            ? `Sheet locked (${stableFramesRef.current}/2) — auto-capturing...`
-                            : "Sheet locked — tap Capture to grade"
+                            ? `Sheet locked (${Math.min(3, stableFramesRef.current)}/3) — auto-capturing...`
+                            : "Sheet aligned & crisp — tap Proceed Scan to Grade"
                     );
-                    if (autoMode && stableFramesRef.current >= 2) {
+                    if (autoMode && stableFramesRef.current >= 3) {
                         stableFramesRef.current = 0;
                         await captureAndProcessFrame(false);
                     }
@@ -469,53 +540,23 @@ export function ScannerCamera({
         setIsProcessing(true);
         setBatchQueueCount(files.length);
 
+        let bitmap: ImageBitmap | null = null;
         try {
             // Process selected image cleanly (first sheet opens immediately for review)
             const file = files[0]!;
             setStatusBanner(`Reading ${file.name}...`);
-            const bitmap = await createImageBitmap(file);
-            const maxDim = 2000;
-            const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-            const w = Math.max(100, Math.round(bitmap.width * scale));
-            const h = Math.max(100, Math.round(bitmap.height * scale));
-
-            const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext("2d", { willReadFrequently: true });
-            if (!ctx) throw new Error("Unable to decode image bitmap.");
-            ctx.drawImage(bitmap, 0, 0, w, h);
+            bitmap = await createImageBitmap(file);
+            const frame = extractScaledRgba(bitmap, bitmap.width, bitmap.height, 2200);
             bitmap.close();
+            bitmap = null;
 
-            const imgData = ctx.getImageData(0, 0, w, h);
-            const copy = new Uint8ClampedArray(imgData.data);
-            const res = await callWorker(
-                {
-                    type: "PROCESS_SHEET",
-                    buffer: copy.buffer,
-                    width: w,
-                    height: h,
-                    expectedExam,
-                    forceProcess: true,
-                },
-                [copy.buffer]
-            );
-
-            if (res.type === "ERROR") {
-                setStatusBanner(res.error);
-                return;
-            }
-            if (res.type === "PROCESS_RESULT") {
-                if (!res.payload.ok) {
-                    setStatusBanner(res.payload.reason);
-                    return;
-                }
-                playShutterChime();
-                onScanComplete(res.payload);
-            }
+            await submitFrameToVisionWorker(frame, true);
         } catch (err: any) {
             setStatusBanner(err?.message || "Failed to decode selected photo.");
         } finally {
+            if (bitmap) {
+                bitmap.close();
+            }
             setBatchQueueCount(0);
             processingLockRef.current = false;
             setIsProcessing(false);
@@ -671,10 +712,14 @@ export function ScannerCamera({
                     type="button"
                     disabled={isProcessing || !cameraReady}
                     onClick={() => captureAndProcessFrame(true)}
-                    className="flex-1 max-w-[220px] h-12 rounded-2xl bg-primary text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-transform"
+                    className={`flex-1 max-w-[260px] h-12 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${
+                        probeState?.readyForAutoCapture
+                            ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
+                            : "bg-primary hover:bg-primary/90"
+                    }`}
                 >
-                    <Camera className="h-4 w-4" />
-                    {isProcessing ? "Processing..." : "Capture Sheet"}
+                    <Camera className="h-4 w-4 shrink-0" />
+                    <span>{isProcessing ? "Grading Sheet..." : "Proceed Scan to Grade"}</span>
                 </button>
             </div>
         </div>

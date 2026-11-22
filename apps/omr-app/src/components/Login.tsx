@@ -9,6 +9,7 @@ import {
     RefreshCw,
     ScanLine,
     RotateCcw,
+    Server,
 } from "lucide-react";
 import {
     loginExaminer,
@@ -20,6 +21,8 @@ import {
     fetchSchoolMetadata,
     mergeSchoolConfig,
 } from "../lib/auth";
+import { IS_DEV_BUILD, getPortalBaseUrl, resolvePortalAssetUrl } from "../lib/config";
+import { DevServerConfig } from "./DevServerConfig";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
 
 interface LoginProps {
@@ -37,6 +40,8 @@ export function Login({ onLoginSuccess }: LoginProps) {
     const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
     const [campusId, setCampusId] = useState("");
+    const [showServerConfig, setShowServerConfig] = useState(IS_DEV_BUILD);
+    const [activePortalUrl, setActivePortalUrl] = useState(() => getPortalBaseUrl());
 
     useEffect(() => {
         const checkConfig = async () => {
@@ -105,7 +110,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
         if (result.success && result.examiner) {
             if (schoolConfig.isMultiCampus && campusId) {
                 const remembered = { ...schoolConfig, campusId };
-                await saveSchoolConfig(remembered).catch(() => {});
+                await saveSchoolConfig(remembered).catch(() => { });
                 setSchoolConfig(remembered);
             }
             setStatusMessage(null);
@@ -115,7 +120,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                 const fresh = await fetchSchoolMetadata(schoolConfig.subdomain);
                 if (fresh.success && fresh.config) {
                     const merged = mergeSchoolConfig(schoolConfig, fresh.config);
-                    await saveSchoolConfig(merged).catch(() => {});
+                    await saveSchoolConfig(merged).catch(() => { });
                     setSchoolConfig(merged);
                     setCampusId(merged.campusId || "");
                 }
@@ -126,16 +131,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
         }
     };
 
-    const getFullLogoUrl = (url?: string) => {
-        if (!url) return null;
-        if (url.startsWith("http")) return url;
-        const baseUrl =
-            window.location.hostname === "localhost" ||
-            window.location.hostname === "tauri.localhost"
-                ? "http://localhost:3000"
-                : "https://genalphaomr.com";
-        return `${baseUrl}${url}`;
-    };
+    const getFullLogoUrl = (url?: string) => resolvePortalAssetUrl(url);
 
     return (
         <div className="h-screen w-full bg-white overflow-hidden flex font-sans">
@@ -321,7 +317,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                     <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-slate-100 w-full flex flex-col items-center gap-2 sm:gap-3">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Mobile v0.0.1
+                            GenAlpha OMR Mobile v0.0.2
                         </p>
 
                         <div className="flex items-center justify-center gap-3 flex-wrap">
@@ -344,7 +340,28 @@ export function Login({ onLoginSuccess }: LoginProps) {
                                 <RefreshCw className="w-3 h-3" />
                                 Check Updates
                             </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setShowServerConfig((v) => !v)}
+                                className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all flex items-center gap-1.5"
+                            >
+                                <Server className="w-3 h-3 text-primary" />
+                                {activePortalUrl.replace(/^https?:\/\//, "")}
+                            </button>
                         </div>
+
+                        {showServerConfig && (
+                            <div className="w-full pt-2">
+                                <DevServerConfig
+                                    compact
+                                    onServerChanged={(url) => {
+                                        setActivePortalUrl(url);
+                                        setError(null);
+                                    }}
+                                />
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

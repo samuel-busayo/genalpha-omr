@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import { beforeAll, describe, expect, it } from "vitest";
 import QRCode from "qrcode";
+import { prepareZXingModule } from "zxing-wasm/reader";
 import {
     OMR_FIDUCIAL_CENTERS_MM,
     OMR_FIDUCIAL_SIZE_MM,
@@ -15,7 +18,11 @@ import {
     OMR_CANONICAL_WIDTH_PX,
 } from "../VisionGeometryEngine";
 import { processOmrSheetFrame } from "../OmrVisionPipeline";
-import { OmrExamPackage, gradeCandidateOmrSheet } from "../ScoringEngine";
+import {
+    OmrExamPackage,
+    buildQuestionCrossCheck,
+    gradeCandidateOmrSheet,
+} from "../ScoringEngine";
 
 function fillRectRgba(
     buf: Uint8ClampedArray,
@@ -270,17 +277,17 @@ function simulatePhoneCameraPhoto(
 
     const srcCorners = options.rotate180
         ? [
-              { x: OMR_CANONICAL_WIDTH_PX - 1, y: OMR_CANONICAL_HEIGHT_PX - 1 },
-              { x: 0, y: OMR_CANONICAL_HEIGHT_PX - 1 },
-              { x: 0, y: 0 },
-              { x: OMR_CANONICAL_WIDTH_PX - 1, y: 0 },
-          ]
+            { x: OMR_CANONICAL_WIDTH_PX - 1, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+            { x: 0, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+            { x: 0, y: 0 },
+            { x: OMR_CANONICAL_WIDTH_PX - 1, y: 0 },
+        ]
         : [
-              { x: 0, y: 0 },
-              { x: OMR_CANONICAL_WIDTH_PX - 1, y: 0 },
-              { x: OMR_CANONICAL_WIDTH_PX - 1, y: OMR_CANONICAL_HEIGHT_PX - 1 },
-              { x: 0, y: OMR_CANONICAL_HEIGHT_PX - 1 },
-          ];
+            { x: 0, y: 0 },
+            { x: OMR_CANONICAL_WIDTH_PX - 1, y: 0 },
+            { x: OMR_CANONICAL_WIDTH_PX - 1, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+            { x: 0, y: OMR_CANONICAL_HEIGHT_PX - 1 },
+        ];
 
     // Map camera photo (dx, dy) -> source sheet (sx, sy) cleanly
     const Hinv = solveHomography3x3(dstPaperCorners, srcCorners);
@@ -309,15 +316,15 @@ function simulatePhoneCameraPhoto(
 
                 out[d] = Math.round(
                     (sheetRgba[p00]! * w00 + sheetRgba[p10]! * w10 + sheetRgba[p01]! * w01 + sheetRgba[p11]! * w11) *
-                        lightScale
+                    lightScale
                 );
                 out[d + 1] = Math.round(
                     (sheetRgba[p00 + 1]! * w00 + sheetRgba[p10 + 1]! * w10 + sheetRgba[p01 + 1]! * w01 + sheetRgba[p11 + 1]! * w11) *
-                        lightScale
+                    lightScale
                 );
                 out[d + 2] = Math.round(
                     (sheetRgba[p00 + 2]! * w00 + sheetRgba[p10 + 2]! * w10 + sheetRgba[p01 + 2]! * w01 + sheetRgba[p11 + 2]! * w11) *
-                        lightScale
+                    lightScale
                 );
                 out[d + 3] = 255;
             }
@@ -328,6 +335,20 @@ function simulatePhoneCameraPhoto(
 }
 
 describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
+    beforeAll(() => {
+        const req = createRequire(import.meta.url);
+        const wasmPath = req.resolve("zxing-wasm/reader/zxing_reader.wasm");
+        const bytes = fs.readFileSync(wasmPath);
+        prepareZXingModule({
+            overrides: {
+                wasmBinary: bytes.buffer.slice(
+                    bytes.byteOffset,
+                    bytes.byteOffset + bytes.byteLength
+                ),
+            },
+        });
+    });
+
     it("locks fiducials, warps perspective, decodes QR + Code-128, and extracts bubbles accurately", async () => {
         const totalQuestions = 40;
         const shaded: Record<string, string[]> = {};
@@ -386,7 +407,7 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
             }
         }
         expect(exactMatches).toBe(totalQuestions);
-    });
+    }, 15000);
 
     it("auto-recovers 180-degree upside-down sheets via header QR orientation detection", async () => {
         const shaded: Record<string, string[]> = {};
@@ -419,7 +440,7 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
         expect(result.detectedBarcode).toBe("GA-ENG202-11223344");
         expect(result.answers["1"]).toEqual(["D"]);
         expect(result.answers["20"]).toEqual(["A"]);
-    });
+    }, 15000);
 
     it("produces 100% identical scores & grade boundaries between ScoringEngine and @repo/omr-core", () => {
         const answerKey: Record<string, string[]> = {
@@ -486,5 +507,193 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
         expect(mobileScore.grade).toBe(coreScore.grade);
         expect(mobileScore.grade).toBe("F9");
         expect(mobileScore.flaggedForReview).toBe(true);
+
+        const crossCheck = buildQuestionCrossCheck(candidateAnswers, mockExam);
+        expect(crossCheck.map((r) => r.outcome)).toEqual([
+            "correct",
+            "wrong",
+            "invalid",
+            "blank",
+            "correct",
+        ]);
+        expect(crossCheck[1]?.keyOptions).toEqual(["B"]);
+        expect(crossCheck[1]?.selectedOptions).toEqual(["C"]);
     });
+
+    it("identifies QR and Code-128 candidate barcode on 1080p frames across variable PDF header heights", async () => {
+        const pxMm = 10;
+        const sheetW = Math.round(210 * pxMm);
+        const sheetH = Math.round(297 * pxMm);
+
+        function render1080pPdfFrame(headerH: number, hideQr: boolean): Uint8ClampedArray {
+            const buf = new Uint8ClampedArray(sheetW * sheetH * 4);
+            for (let i = 0; i < buf.length; i += 4) {
+                buf[i] = 252;
+                buf[i + 1] = 252;
+                buf[i + 2] = 253;
+                buf[i + 3] = 255;
+            }
+            const halfF = OMR_FIDUCIAL_SIZE_MM / 2;
+            for (const pt of Object.values(OMR_FIDUCIAL_CENTERS_MM)) {
+                fillRectRgba(
+                    buf,
+                    sheetW,
+                    sheetH,
+                    (pt.x - halfF) * pxMm,
+                    (pt.y - halfF) * pxMm,
+                    OMR_FIDUCIAL_SIZE_MM * pxMm,
+                    OMR_FIDUCIAL_SIZE_MM * pxMm,
+                    0,
+                    0,
+                    0
+                );
+            }
+
+            const geo = buildStandardSheetGeometry({
+                headerHeightMm: headerH,
+                totalQuestions: 50,
+                optionsCount: 4,
+            });
+
+            // Navy manifest header strip from omr-sheet-pdf.ts
+            fillRectRgba(buf, sheetW, sheetH, 147 * pxMm, 16 * pxMm, 42.5 * pxMm, 5.8 * pxMm, 15, 23, 42);
+
+            if (!hideQr) {
+                const qrPayload = encodeOmrSheetQrPayload({
+                    examCode: "OMR-2026-0001",
+                    markingMode: "AUTOMATIC",
+                    totalQuestions: 50,
+                    optionsCount: 4,
+                    gridStartYPage1Mm: geo.gridStartYPage1Mm,
+                    availHeightPage1Mm: geo.availHeightPage1Mm,
+                    infoYMm: geo.infoYMm,
+                    studentBarcode: "GA-OMR202-8D64E952",
+                });
+                const qr = QRCode.create(qrPayload, { errorCorrectionLevel: "M" });
+                const count = qr.modules.size;
+                const cellMm = 16.8 / count;
+                for (let r = 0; r < count; r++) {
+                    for (let c = 0; c < count; c++) {
+                        if (qr.modules.data[r * count + c]) {
+                            fillRectRgba(
+                                buf,
+                                sheetW,
+                                sheetH,
+                                (148.8 + c * cellMm) * pxMm,
+                                (22.9 + r * cellMm) * pxMm,
+                                cellMm * pxMm,
+                                cellMm * pxMm,
+                                15,
+                                23,
+                                42
+                            );
+                        }
+                    }
+                }
+            }
+
+            const bcBoxX = 21;
+            const bcBoxY = geo.infoYMm + 18.2;
+            const encoded = encodeCode128B("GA-OMR202-8D64E952", 10);
+            const modW = (82 * pxMm) / encoded.totalModules;
+            const barY0 = Math.round((bcBoxY + 1.5) * pxMm);
+            const barY1 = Math.round((bcBoxY + 12.7) * pxMm);
+            const barOriginX = (bcBoxX + 4.5) * pxMm;
+            for (const bar of encoded.bars) {
+                const bx0 = barOriginX + bar.x * modW;
+                const bx1 = bx0 + bar.w * modW;
+                for (let px = Math.floor(bx0); px <= Math.floor(bx1); px++) {
+                    if (px < 0 || px >= sheetW) continue;
+                    const cov = Math.max(0, Math.min(px + 1, bx1) - Math.max(px, bx0));
+                    const val = Math.round(252 * (1 - cov));
+                    for (let py = barY0; py < barY1; py++) {
+                        const p = (py * sheetW + px) * 4;
+                        buf[p] = Math.min(buf[p]!, val);
+                        buf[p + 1] = Math.min(buf[p + 1]!, val);
+                        buf[p + 2] = Math.min(buf[p + 2]!, val);
+                    }
+                }
+            }
+
+            const camW = 1080;
+            const camH = 1920;
+            const cam = new Uint8ClampedArray(camW * camH * 4);
+            for (let i = 0; i < cam.length; i += 4) {
+                cam[i] = 120;
+                cam[i + 1] = 110;
+                cam[i + 2] = 100;
+                cam[i + 3] = 255;
+            }
+            const sw = camW * 0.84;
+            const sh = sw * (297 / 210);
+            const ox = (camW - sw) / 2;
+            const oy = (camH - sh) / 2;
+            for (let y = 0; y < camH; y++) {
+                const vn = (y - oy) / sh;
+                if (vn < 0 || vn >= 1) continue;
+                for (let x = 0; x < camW; x++) {
+                    const un = (x - ox) / sw;
+                    if (un < 0 || un >= 1) continue;
+                    const sx = un * (sheetW - 1.01);
+                    const sy = vn * (sheetH - 1.01);
+                    const ix = sx | 0;
+                    const iy = sy | 0;
+                    const fx = sx - ix;
+                    const fy = sy - iy;
+                    const p00 = (iy * sheetW + ix) * 4;
+                    const p10 = p00 + 4;
+                    const p01 = p00 + sheetW * 4;
+                    const p11 = p01 + 4;
+                    const d = (y * camW + x) * 4;
+                    for (let c = 0; c < 3; c++) {
+                        cam[d + c] = Math.round(
+                            buf[p00 + c]! * (1 - fx) * (1 - fy) +
+                            buf[p10 + c]! * fx * (1 - fy) +
+                            buf[p01 + c]! * (1 - fx) * fy +
+                            buf[p11 + c]! * fx * fy
+                        );
+                    }
+                    cam[d + 3] = 255;
+                }
+            }
+            return cam;
+        }
+
+        const compactFrame = render1080pPdfFrame(31, false);
+        const resCompact = await processOmrSheetFrame({
+            rgba: compactFrame,
+            width: 1080,
+            height: 1920,
+            forceProcess: true,
+            expectedExam: {
+                examCode: "OMR-2026-0001",
+                totalQuestions: 50,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+            },
+        });
+        expect(resCompact.ok).toBe(true);
+        if (resCompact.ok) {
+            expect(resCompact.qrPayload?.studentBarcode).toBe("GA-OMR202-8D64E952");
+            expect(resCompact.detectedBarcode).toBe("GA-OMR202-8D64E952");
+        }
+
+        const barcodeOnlyExtremeHeader = render1080pPdfFrame(46, true);
+        const resBarcodeOnly = await processOmrSheetFrame({
+            rgba: barcodeOnlyExtremeHeader,
+            width: 1080,
+            height: 1920,
+            forceProcess: true,
+            expectedExam: {
+                examCode: "OMR-2026-0001",
+                totalQuestions: 50,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+            },
+        });
+        expect(resBarcodeOnly.ok).toBe(true);
+        if (resBarcodeOnly.ok) {
+            expect(resBarcodeOnly.detectedBarcode).toBe("GA-OMR202-8D64E952");
+        }
+    }, 15000);
 });

@@ -1,5 +1,5 @@
 import { fetch } from "@tauri-apps/plugin-http";
-import { ENDPOINTS } from "./config";
+import { ENDPOINTS, deduplicateEndpointUrls } from "./config";
 import { getStoredAuth } from "./auth";
 import {
     appendLocalAuditLog,
@@ -103,7 +103,10 @@ export async function syncOmrPackages(
         throw new Error("AUTH_REQUIRED: Session token missing. Please sign in online.");
     }
 
-    const urls = [ENDPOINTS.exams(schoolId), ENDPOINTS.examsFallback(schoolId)];
+    const urls = deduplicateEndpointUrls([
+        ENDPOINTS.exams(schoolId),
+        ENDPOINTS.examsFallback(schoolId),
+    ]);
     let lastError: string | null = null;
 
     for (let i = 0; i < urls.length; i++) {
@@ -117,7 +120,7 @@ export async function syncOmrPackages(
             const res = await fetch(urls[i]!, {
                 method: "GET",
                 headers,
-                connectTimeout: 20000,
+                connectTimeout: i === 0 && urls.length > 1 ? 8000 : 18000,
             } as any);
 
             if (res.status === 401 || res.status === 403) {
@@ -134,17 +137,34 @@ export async function syncOmrPackages(
 
             onProgress?.("Verifying signed packages & writing offline SQLite vault...", 80);
             const data = await res.json();
-            const rawExams: any[] = Array.isArray(data.exams) ? data.exams : [];
+            const rawExams: any[] = Array.isArray(data)
+                ? data
+                : Array.isArray(data?.exams)
+                  ? data.exams
+                  : [];
             const verifiedPackages: OmrExamPackage[] = [];
+            const skippedReasons: string[] = [];
 
             for (const rawPkg of rawExams) {
                 const check = await verifyExamPackageIntegrity(rawPkg);
                 if (!check.valid) {
-                    console.warn("[OMR-Sync] Skipping tampered/invalid package:", check.reason);
+                    const reason = `${rawPkg?.examCode || rawPkg?.id || "unknown"}: ${check.reason}`;
+                    skippedReasons.push(reason);
+                    console.warn("[OMR-Sync] Skipping tampered/invalid package:", reason);
                     continue;
                 }
                 const { packageManifest: _dropManifest, ...pkg } = rawPkg;
                 verifiedPackages.push(pkg as OmrExamPackage);
+            }
+
+            if (rawExams.length > 0 && verifiedPackages.length === 0 && skippedReasons.length > 0) {
+                console.warn(
+                    `[OMR-Sync] All ${rawExams.length} returned exam package(s) failed integrity validation:`,
+                    skippedReasons
+                );
+                throw new Error(
+                    `SYNC_PACKAGE_INVALID: ${rawExams.length} published exam(s) returned invalid package signatures (${skippedReasons[0]}).`
+                );
             }
 
             await upsertExamPackages(schoolId, verifiedPackages);
@@ -154,7 +174,8 @@ export async function syncOmrPackages(
             onProgress?.("Sync complete!", 100);
             return verifiedPackages;
         } catch (err: any) {
-            if (String(err?.message || "").startsWith("AUTH_")) {
+            const msg = String(err?.message || "");
+            if (msg.startsWith("AUTH_") || msg.startsWith("SYNC_PACKAGE_INVALID:")) {
                 throw err;
             }
             console.warn("[OMR-Sync] Fetch exams attempt failed:", err);
@@ -218,7 +239,10 @@ export async function pushPendingOmrResults(
         groupedByExam.set(sheet.examId, list);
     }
 
-    const urls = [ENDPOINTS.resultsIngest, ENDPOINTS.resultsIngestFallback];
+    const urls = deduplicateEndpointUrls([
+        ENDPOINTS.resultsIngest,
+        ENDPOINTS.resultsIngestFallback,
+    ]);
     let totalSynced = 0;
     let totalConflicts = 0;
     let totalFailed = 0;
@@ -228,6 +252,7 @@ export async function pushPendingOmrResults(
         for (let offset = 0; offset < examSheets.length; offset += SYNC_CHUNK_SIZE) {
             const chunk = examSheets.slice(offset, offset + SYNC_CHUNK_SIZE);
             const chunkIds = chunk.map((s) => s.id);
+            const batchId = `batch_${examId}_${chunk[0]!.id}_${chunk.length}`;
             let chunkUploaded = false;
 
             for (let i = 0; i < urls.length; i++) {
@@ -236,16 +261,19 @@ export async function pushPendingOmrResults(
                         method: "POST",
                         headers,
                         body: JSON.stringify({
-                            schoolId,
+                            batchId,
                             examId,
+                            schoolId,
                             examinerId,
-                            results: chunk.map((s) => ({
+                            deviceId: "GENALPHA-OMR-APP",
+                            items: chunk.map((s) => ({
                                 studentId: s.studentId,
                                 studentIdentifier: s.studentIdentifier,
                                 sheetBarcode: s.sheetBarcode,
                                 answers: s.answers,
                                 extractedAnswers: s.extractedAnswers || s.answers,
                                 rawScore: s.rawScore,
+                                totalMarks: s.totalMarks ?? s.maxScore,
                                 maxScore: s.maxScore ?? s.totalMarks,
                                 percentage: s.percentage,
                                 grade: s.grade,
@@ -254,7 +282,8 @@ export async function pushPendingOmrResults(
                                 blankCount: s.blankCount,
                                 invalidCount: s.invalidCount,
                                 confidence: s.confidence ?? s.averageConfidence ?? 1,
-                                isFlagged: s.flaggedForReview,
+                                flaggedForReview: Boolean(s.flaggedForReview),
+                                isFlagged: Boolean(s.flaggedForReview),
                                 flagReasons: s.flagReasons || [],
                                 scanMetadata: s.scanMetadata || {},
                                 scannedAt: s.scannedAt,
@@ -328,10 +357,10 @@ export async function fetchCloudExaminerHistory(
     const { headers, hasToken } = await buildAuthHeaders();
     if (!hasToken) return [];
 
-    const urls = [
+    const urls = deduplicateEndpointUrls([
         ENDPOINTS.examinerHistory(examinerId, schoolId),
         ENDPOINTS.examinerHistoryFallback(examinerId, schoolId),
-    ];
+    ]);
 
     for (const url of urls) {
         try {

@@ -16,7 +16,7 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 3001;
-const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.1";
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.2";
 
 app.use(cors());
 app.use(express.json({ limit: "50mb" }));
@@ -436,7 +436,10 @@ app.get("/api/omr/exams", async (req: Request, res: Response) => {
             })
         );
 
-        return res.json(enrichedExams);
+        return res.json({
+            exams: enrichedExams,
+            count: enrichedExams.length,
+        });
     } catch (error) {
         console.error("[OMR-API] Fetch OMR exams error:", error);
         return res.status(500).json({ error: "Failed to fetch OMR examinations." });

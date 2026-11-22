@@ -18,36 +18,50 @@ import {
     computeBarcodeMidbandLuma,
     detectSheetFiducials,
     extractQrCropsFromCanonical,
+    extractQrCropsFromSource,
     extractSheetBubblesFromWarpedLuma,
     extractStudentBarcodeCrop,
+    extractStudentBarcodeCropFromSource,
     lightingAnalyzer,
     measureLaplacianSharpness,
     resolveLayoutSpec,
     rgbaToLuma,
     rotateRgba180InPlace,
+    solveSheetMmToSourceHomography,
     warpSheetToCanonicalA4,
 } from "./VisionGeometryEngine";
 
-let zxingPrepared = false;
+let zxingInitPromise: Promise<void> | null = null;
 
 async function ensureZxingReady() {
-    if (zxingPrepared) return;
-    zxingPrepared = true;
+    if (zxingInitPromise) return zxingInitPromise;
 
     const isNode =
         typeof process !== "undefined" && Boolean((process as any).versions?.node);
-    if (!isNode && typeof wasmUrl === "string" && wasmUrl.length > 0) {
-        try {
-            prepareZXingModule({
-                overrides: {
-                    locateFile: (path: string, prefix: string) =>
-                        path.endsWith(".wasm") ? wasmUrl : prefix + path,
-                },
-            });
-        } catch {
-            // Ignore override init failure; readBarcodes still attempts load
-        }
+    if (isNode || typeof wasmUrl !== "string" || wasmUrl.length === 0) {
+        zxingInitPromise = Promise.resolve();
+        return zxingInitPromise;
     }
+
+    const resolvedWasmUrl =
+        typeof self !== "undefined" && self.location?.href
+            ? new URL(wasmUrl, self.location.href).href
+            : wasmUrl;
+
+    zxingInitPromise = prepareZXingModule({
+        overrides: {
+            locateFile: (path: string, prefix: string) =>
+                path.endsWith(".wasm") ? resolvedWasmUrl : prefix + path,
+        },
+        fireImmediately: true,
+    })
+        .then(() => undefined)
+        .catch((err) => {
+            console.warn("[OMR-Vision] ZXing WASM init warning:", err);
+            zxingInitPromise = null;
+        });
+
+    return zxingInitPromise;
 }
 
 function cropToImageData(crop: ImageCropBuffer): ImageData {
@@ -72,6 +86,8 @@ async function decodeQrFromCrop(crop: ImageCropBuffer): Promise<OmrSheetQrMetada
             tryHarder: true,
             tryRotate: true,
             tryInvert: true,
+            tryDenoise: true,
+            tryDownscale: false,
             maxNumberOfSymbols: 1,
         });
         for (const r of results) {
@@ -85,32 +101,11 @@ async function decodeQrFromCrop(crop: ImageCropBuffer): Promise<OmrSheetQrMetada
 }
 
 async function decodeCode128FromCrop(crop: ImageCropBuffer): Promise<string | null> {
-    // Pass 1: ZXing WASM (handles skewed/multi-row Code-128)
-    try {
-        await ensureZxingReady();
-        const img = cropToImageData(crop);
-        const results = await readBarcodes(img, {
-            formats: ["Code128"],
-            tryHarder: true,
-            tryRotate: false,
-            tryInvert: true,
-            maxNumberOfSymbols: 2,
-        });
-        for (const r of results) {
-            const text = (r.text || "").trim().toUpperCase();
-            if (isValidStudentSheetBarcode(text) || /^GA-[A-Z0-9-]+$/i.test(text)) {
-                return text;
-            }
-        }
-    } catch (err) {
-        console.warn("[OMR-Vision] Code128 decode exception:", err);
-    }
-
-    // Pass 2: Pure TS 1D Code-128 scanline decoder sampled across multiple vertical bands
-    const bandFractions = [0.42, 0.5, 0.35, 0.6];
+    // Pass 1: Fast pure-TS subpixel Code-128 scanline decoder across vertical bands
+    const bandFractions = [0.5, 0.42, 0.58, 0.34, 0.66];
     for (const frac of bandFractions) {
-        const y0 = Math.max(0, Math.floor(crop.height * (frac - 0.08)));
-        const y1 = Math.min(crop.height, Math.ceil(crop.height * (frac + 0.08)));
+        const y0 = Math.max(0, Math.floor(crop.height * (frac - 0.06)));
+        const y1 = Math.min(crop.height, Math.ceil(crop.height * (frac + 0.06)));
         const bandHeight = Math.max(1, y1 - y0);
         const row = new Uint8Array(crop.width);
         for (let x = 0; x < crop.width; x++) {
@@ -122,15 +117,47 @@ async function decodeCode128FromCrop(crop: ImageCropBuffer): Promise<string | nu
             row[x] = Math.round(sum / bandHeight);
         }
         const decoded = decodeCode128Scanline(row);
-        if (decoded && (isValidStudentSheetBarcode(decoded) || /^GA-/i.test(decoded))) {
+        if (decoded && (isValidStudentSheetBarcode(decoded) || /^GA-[A-Z0-9-]+$/i.test(decoded))) {
             return decoded.toUpperCase();
         }
     }
 
-    // Pass 3: Mid-band fallback
     const mid = computeBarcodeMidbandLuma(crop);
     const decodedMid = decodeCode128Scanline(mid);
-    return decodedMid ? decodedMid.toUpperCase() : null;
+    if (
+        decodedMid &&
+        (isValidStudentSheetBarcode(decodedMid) || /^GA-[A-Z0-9-]+$/i.test(decodedMid))
+    ) {
+        return decodedMid.toUpperCase();
+    }
+
+    // Pass 2: ZXing WASM with LocalAverage then GlobalHistogram binarization
+    try {
+        await ensureZxingReady();
+        const img = cropToImageData(crop);
+        for (const binarizer of ["LocalAverage", "GlobalHistogram"] as const) {
+            const results = await readBarcodes(img, {
+                formats: ["Code128"],
+                tryHarder: true,
+                tryRotate: false,
+                tryInvert: true,
+                tryDownscale: false,
+                minLineCount: 1,
+                binarizer,
+                maxNumberOfSymbols: 2,
+            });
+            for (const r of results) {
+                const text = (r.text || "").trim().toUpperCase();
+                if (isValidStudentSheetBarcode(text) || /^GA-[A-Z0-9-]+$/i.test(text)) {
+                    return text;
+                }
+            }
+        }
+    } catch (err) {
+        console.warn("[OMR-Vision] Code128 decode exception:", err);
+    }
+
+    return null;
 }
 
 /**
@@ -319,19 +346,40 @@ export async function processOmrSheetFrame(
     }
 
     const warpedRgba = warpSheetToCanonicalA4(rgba, width, height, fiducials.corners);
-    const qrCrops = extractQrCropsFromCanonical(warpedRgba);
+    let mmToSrcH = solveSheetMmToSourceHomography(fiducials.corners);
+
+    async function tryDecodeQrFromCandidates(crops: ImageCropBuffer[]) {
+        for (const crop of crops) {
+            const parsed = await decodeQrFromCrop(crop);
+            if (parsed) return parsed;
+        }
+        return null;
+    }
 
     let isUpsideDownFixed = false;
-    let qrPayload = await decodeQrFromCrop(qrCrops.normal);
+    const qrCropsCanonical = extractQrCropsFromCanonical(warpedRgba);
+    let qrPayload = await tryDecodeQrFromCandidates([
+        ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, false),
+        qrCropsCanonical.normal,
+    ]);
 
     if (!qrPayload) {
-        const upsideDownQr = await decodeQrFromCrop(qrCrops.rotated180);
+        const upsideDownQr = await tryDecodeQrFromCandidates([
+            ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, true),
+            qrCropsCanonical.rotated180,
+        ]);
         if (upsideDownQr) {
             rotateRgba180InPlace(
                 warpedRgba,
                 OMR_CANONICAL_WIDTH_PX,
                 OMR_CANONICAL_HEIGHT_PX
             );
+            mmToSrcH = solveSheetMmToSourceHomography({
+                topLeft: fiducials.corners.bottomRight,
+                topRight: fiducials.corners.bottomLeft,
+                bottomRight: fiducials.corners.topLeft,
+                bottomLeft: fiducials.corners.topRight,
+            });
             qrPayload = upsideDownQr;
             isUpsideDownFixed = true;
         }
@@ -363,9 +411,35 @@ export async function processOmrSheetFrame(
 
     let detectedBarcode: string | null = null;
     if (markingMode === "AUTOMATIC" || qrPayload?.studentBarcode) {
-        const bcCrop = extractStudentBarcodeCrop(warpedRgba, resolvedSpec.infoYMm);
-        detectedBarcode =
-            (await decodeCode128FromCrop(bcCrop)) || qrPayload?.studentBarcode || null;
+        const knownInfoY = qrPayload?.infoYMm ?? expectedExam?.infoYMm;
+        const candidateInfoYs: number[] = [];
+        for (const y of [knownInfoY, 63.7, 57.0, 70.5, 73.7]) {
+            if (typeof y === "number" && !candidateInfoYs.some((c) => Math.abs(c - y) < 2.2)) {
+                candidateInfoYs.push(y);
+            }
+        }
+
+        for (const candidateY of candidateInfoYs) {
+            const hiResCrop = extractStudentBarcodeCropFromSource(
+                rgba,
+                width,
+                height,
+                mmToSrcH,
+                candidateY,
+                14
+            );
+            detectedBarcode = await decodeCode128FromCrop(hiResCrop);
+            if (detectedBarcode) break;
+        }
+
+        if (!detectedBarcode) {
+            const bcCrop = extractStudentBarcodeCrop(warpedRgba, resolvedSpec.infoYMm);
+            detectedBarcode = await decodeCode128FromCrop(bcCrop);
+        }
+
+        if (!detectedBarcode && qrPayload?.studentBarcode) {
+            detectedBarcode = qrPayload.studentBarcode;
+        }
     }
 
     const warpedLuma = rgbaToLuma(

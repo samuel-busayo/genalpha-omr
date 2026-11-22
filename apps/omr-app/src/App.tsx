@@ -20,6 +20,7 @@ function App() {
     const [appState, setAppState] = useState<"loading" | "auth" | "syncing" | "dashboard">(
         "loading"
     );
+    const [syncedOnLogin, setSyncedOnLogin] = useState(false);
     const [syncMessage, setSyncMessage] = useState("Synchronizing signed .omrpkg packages...");
     const [syncProgressPercent, setSyncProgressPercent] = useState<number>(0);
 
@@ -70,6 +71,7 @@ function App() {
 
     const handleLoginSuccess = async (loggedInExaminer: Examiner) => {
         setExaminer(loggedInExaminer);
+        setSyncedOnLogin(false);
         getSchoolConfig().then((config: SchoolConfig | null) => setSchoolConfig(config));
 
         if (navigator.onLine) {
@@ -87,6 +89,7 @@ function App() {
                     setSyncMessage(msg);
                     setSyncProgressPercent(pct);
                 });
+                setSyncedOnLogin(true);
                 await new Promise((r) => setTimeout(r, 400));
             } catch (e) {
                 console.warn("[OMR-App] Auto-sync on login failed:", e);
@@ -110,6 +113,7 @@ function App() {
         } catch {
             // Ignore clear failures
         }
+        setSyncedOnLogin(false);
         setExaminer(null);
         setAppState("auth");
     };
@@ -158,6 +162,7 @@ function App() {
                 <Dashboard
                     examiner={examiner}
                     schoolLogoUrl={schoolConfig?.logoUrl}
+                    autoSyncOnMount={!syncedOnLogin}
                     onSignOut={handleLogout}
                 />
             )}

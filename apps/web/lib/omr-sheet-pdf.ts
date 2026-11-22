@@ -486,19 +486,19 @@ function renderSingleExamSheetIntoDoc(
 
     drawQrCodeGraphic(
         doc,
-        qrBoxX + 2.6,
-        qrBoxY + 7.8,
-        15.5,
+        qrBoxX + 1.8,
+        qrBoxY + 6.9,
+        16.8,
         qrPayload
     );
 
     doc.setFont("courier", "bold");
     doc.setFontSize(7.2);
     doc.setTextColor(30, 41, 59);
-    doc.text(`QS: ${totalQuestions}`, qrBoxX + 20.5, qrBoxY + 11.5);
+    doc.text(`QS: ${totalQuestions}`, qrBoxX + 21.0, qrBoxY + 11.5);
     doc.setFont("courier", "normal");
-    doc.text(`OPTS: ${exam.optionsCount}`, qrBoxX + 20.5, qrBoxY + 16.0);
-    doc.text(`MARKS: ${exam.totalMarks}`, qrBoxX + 20.5, qrBoxY + 20.5);
+    doc.text(`OPTS: ${exam.optionsCount}`, qrBoxX + 21.0, qrBoxY + 16.0);
+    doc.text(`MARKS: ${exam.totalMarks}`, qrBoxX + 21.0, qrBoxY + 20.5);
 
     // Row 1.5: Academic Session, Term, Subject & Time Allowed Metadata Strip
     const metaY = headerTop + headerH + 2.2;

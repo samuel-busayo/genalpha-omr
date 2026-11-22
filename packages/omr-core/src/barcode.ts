@@ -104,59 +104,104 @@ function matchPatternCode(runs: number[], moduleSum: number): number | null {
         if (!pat || pat.length !== runs.length) continue;
 
         let err = 0;
+        let pairErr = 0;
         for (let i = 0; i < runs.length; i++) {
             const observedMod = (runs[i]! / expectedTotal) * moduleSum;
             const targetMod = Number(pat[i]);
             const diff = Math.abs(observedMod - targetMod);
-            if (diff > 0.72) {
+            if (diff > 0.78) {
                 err = Number.POSITIVE_INFINITY;
                 break;
             }
             err += diff * diff;
+            if (i + 1 < runs.length) {
+                const nextObs = (runs[i + 1]! / expectedTotal) * moduleSum;
+                const nextTgt = Number(pat[i + 1]);
+                const pDiff = Math.abs(observedMod + nextObs - (targetMod + nextTgt));
+                if (pDiff > 0.72) {
+                    err = Number.POSITIVE_INFINITY;
+                    break;
+                }
+                pairErr += pDiff * pDiff;
+            }
         }
 
-        if (err < bestErr) {
-            bestErr = err;
+        const combinedErr = err + pairErr * 0.5;
+        if (combinedErr < bestErr) {
+            bestErr = combinedErr;
             bestCode = code;
         }
     }
 
-    return bestCode >= 0 && bestErr < 1.1 ? bestCode : null;
+    return bestCode >= 0 && bestErr < 1.35 ? bestCode : null;
+}
+
+interface SubpixelRun {
+    isBlack: boolean;
+    count: number;
 }
 
 /**
- * Pure TypeScript 1D Code-128 Set B scanline decoder used as a zero-dependency fallback
- * when photographic perspective/lighting softens barcode edges.
+ * Trace black/white transitions using linearly interpolated subpixel threshold crossings
+ * so thin 1-module bars below 2 px/module retain fractional widths.
  */
-export function decodeCode128Scanline(luminanceRow: ArrayLike<number>): string | null {
-    const len = luminanceRow.length;
-    if (len < 60) return null;
+function extractSubpixelRuns(lum: ArrayLike<number>, threshold: number): SubpixelRun[] {
+    const len = lum.length;
+    const runs: SubpixelRun[] = [];
+    let currentBlack = lum[0]! < threshold;
+    let prevPos = 0;
 
-    let minL = 255;
-    let maxL = 0;
-    for (let i = 0; i < len; i++) {
-        const v = luminanceRow[i]!;
-        if (v < minL) minL = v;
-        if (v > maxL) maxL = v;
-    }
-    if (maxL - minL < 35) return null;
-    const threshold = minL + (maxL - minL) * 0.48;
-
-    const runs: Array<{ isBlack: boolean; count: number }> = [];
-    let currentBlack = luminanceRow[0]! < threshold;
-    let count = 1;
-    for (let i = 1; i < len; i++) {
-        const isBlack = luminanceRow[i]! < threshold;
-        if (isBlack === currentBlack) {
-            count++;
-        } else {
-            runs.push({ isBlack, count });
-            currentBlack = isBlack;
-            count = 1;
+    for (let i = 0; i < len - 1; i++) {
+        const a = lum[i]!;
+        const b = lum[i + 1]!;
+        const bBlack = b < threshold;
+        if (bBlack !== currentBlack) {
+            const denom = b - a;
+            const frac =
+                Math.abs(denom) > 1e-4 ? Math.max(0, Math.min(1, (threshold - a) / denom)) : 0.5;
+            const cross = i + frac;
+            const width = cross - prevPos;
+            if (width > 0.05) {
+                runs.push({ isBlack: currentBlack, count: width });
+            }
+            prevPos = cross;
+            currentBlack = bBlack;
         }
     }
-    runs.push({ isBlack: currentBlack, count });
 
+    const tailWidth = len - 1 - prevPos;
+    if (tailWidth > 0.05) {
+        runs.push({ isBlack: currentBlack, count: tailWidth });
+    }
+    return runs;
+}
+
+/**
+ * Normalize local bar-to-space envelope across a sliding window to preserve narrow
+ * 1-module white spaces that darken under low-resolution aliasing or uneven illumination.
+ */
+function buildLocalContrastRow(lum: ArrayLike<number>): Float32Array {
+    const len = lum.length;
+    const out = new Float32Array(len);
+    const radius = Math.max(10, Math.min(24, Math.round(len / 22)));
+
+    for (let i = 0; i < len; i++) {
+        const x0 = Math.max(0, i - radius);
+        const x1 = Math.min(len - 1, i + radius);
+        let lo = 255;
+        let hi = 0;
+        for (let j = x0; j <= x1; j++) {
+            const v = lum[j]!;
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+        const span = hi - lo;
+        out[i] = span >= 20 ? ((lum[i]! - lo) / span) * 255 : lum[i]!;
+    }
+    return out;
+}
+
+function decodeRunsSequence(runs: SubpixelRun[]): string | null {
     for (let startIdx = 0; startIdx + 12 < runs.length; startIdx++) {
         if (!runs[startIdx]!.isBlack) continue;
         const startSlice = runs.slice(startIdx, startIdx + 6).map((r) => r.count);
@@ -221,6 +266,42 @@ export function decodeCode128Scanline(luminanceRow: ArrayLike<number>): string |
         if (out.trim().length >= 3) {
             return out.trim();
         }
+    }
+
+    return null;
+}
+
+/**
+ * Pure TypeScript 1D Code-128 Set A/B/C scanline decoder with subpixel edge localization,
+ * local contrast normalization, and strict Mod-103 checksum validation.
+ */
+export function decodeCode128Scanline(luminanceRow: ArrayLike<number>): string | null {
+    const len = luminanceRow.length;
+    if (len < 60) return null;
+
+    let minL = 255;
+    let maxL = 0;
+    for (let i = 0; i < len; i++) {
+        const v = luminanceRow[i]!;
+        if (v < minL) minL = v;
+        if (v > maxL) maxL = v;
+    }
+    const range = maxL - minL;
+    if (range < 35) return null;
+
+    const thresholdFractions = [0.48, 0.42, 0.56, 0.35, 0.64, 0.28, 0.72];
+
+    for (const frac of thresholdFractions) {
+        const decoded = decodeRunsSequence(
+            extractSubpixelRuns(luminanceRow, minL + range * frac)
+        );
+        if (decoded) return decoded;
+    }
+
+    const localNorm = buildLocalContrastRow(luminanceRow);
+    for (const frac of [0.48, 0.4, 0.56, 0.32, 0.64]) {
+        const decoded = decodeRunsSequence(extractSubpixelRuns(localNorm, 255 * frac));
+        if (decoded) return decoded;
     }
 
     return null;

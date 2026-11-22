@@ -153,7 +153,10 @@ export async function GET(req: Request) {
             })
         );
 
-        return NextResponse.json(enriched);
+        return NextResponse.json({
+            exams: enriched,
+            count: enriched.length,
+        });
     } catch (error) {
         console.error("[Web OMR Exams] Error:", error);
         return NextResponse.json(

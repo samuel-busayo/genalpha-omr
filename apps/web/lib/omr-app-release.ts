@@ -43,10 +43,10 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.1";
+const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.2";
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.1: Available for Android and iOS devices with offline exam package sync, camera bubble-sheet scanning, automatic barcode recognition, and instant result upload.";
+  "GenAlpha OMR Mobile App v0.0.2: Fixes published exam sync visibility for examiners, adds automatic package refresh on session restore, and includes offline camera bubble-sheet scanning, barcode recognition, and result upload.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
@@ -64,12 +64,14 @@ const TARGET_CONFIGS: TargetConfig[] = [
       "apps/web/public/downloads",
       "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/universal/release",
       "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/release",
+      "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/universal/debug",
       "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/debug",
     ],
     candidateFilePatterns: [
       /genalpha.*omr.*\.apk$/i,
       /app-universal-release\.apk$/i,
       /app-release\.apk$/i,
+      /app-universal-debug\.apk$/i,
       /\.apk$/i,
     ],
   },
@@ -200,6 +202,9 @@ function locateTargetArtifact(config: TargetConfig, version: string): LocatedArt
 
   if (matches.length > 0) {
     matches.sort((a, b) => {
+      const aPreferred = a.fileName.toLowerCase() === expectedName.toLowerCase() ? 1 : 0;
+      const bPreferred = b.fileName.toLowerCase() === expectedName.toLowerCase() ? 1 : 0;
+      if (aPreferred !== bPreferred) return bPreferred - aPreferred;
       const aExact = a.fileName.toLowerCase().includes("genalpha") ? 1 : 0;
       const bExact = b.fileName.toLowerCase().includes("genalpha") ? 1 : 0;
       if (aExact !== bExact) return bExact - aExact;

@@ -128,109 +128,118 @@ export default function MarketingPageClient() {
   const currentSlide = ADMIN_PREVIEW_SLIDES[activeSlide]!;
 
   return (
-    <div className="flex flex-col min-h-screen bg-white text-slate-900 selection:bg-primary selection:text-white">
+    <div className="flex flex-col min-h-screen w-full overflow-x-clip bg-white text-slate-900 selection:bg-primary selection:text-white">
       {/* Sticky Glassmorphic Header */}
-      <header className="px-4 sm:px-6 lg:px-12 h-16 sm:h-18 flex items-center border-b border-slate-200/80 bg-white/85 backdrop-blur-md sticky top-0 z-50 transition-all">
-        <Link href="/" className="flex items-center gap-2.5 font-extrabold text-xl tracking-tight text-primary group">
-          <div className="relative h-9 w-9 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
-            <Image
-              src="/icon.png"
-              alt="GenAlpha OMR Logo"
-              width={28}
-              height={28}
-              className="object-contain"
-            />
-          </div>
-          <div className="flex flex-col">
-            <span className="leading-none">GenAlpha OMR</span>
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-0.5 hidden sm:inline">
-              Optical Mark Recognition Engine
-            </span>
-          </div>
-        </Link>
-
-        {/* Desktop Nav */}
-        <nav className="ml-auto hidden md:flex gap-6 lg:gap-8 items-center">
-          <Link href="#features" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors">
-            Features
-          </Link>
-          <Link href="#how-it-works" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors">
-            How It Works
-          </Link>
-          <Link href="#in-action" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors">
-            Live Previews
-          </Link>
-          <Link href="#multi-campus" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors">
-            Multi-Campus
+      <header className="w-full h-16 sm:h-[72px] border-b border-slate-200/80 bg-white/85 backdrop-blur-md sticky top-0 z-50 transition-all">
+        <div className="w-full max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+          <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg sm:text-xl tracking-tight text-primary group min-w-0">
+            <div className="relative h-9 w-9 shrink-0 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
+              <Image
+                src="/icon.png"
+                alt="GenAlpha OMR Logo"
+                width={28}
+                height={28}
+                className="object-contain"
+              />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="leading-none truncate">GenAlpha OMR</span>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-0.5 hidden lg:inline">
+                Optical Mark Recognition Engine
+              </span>
+            </div>
           </Link>
 
-          <div className="h-5 w-px bg-slate-200" />
-
-          <Button
-            size="sm"
-            className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-md shadow-primary/15 rounded-lg px-5 font-bold"
-            asChild
-          >
-            <Link href="/register">
-              Create School Portal <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+          {/* Desktop Nav */}
+          <nav className="ml-auto hidden lg:flex lg:gap-6 xl:gap-7 items-center shrink-0">
+            <Link href="#features" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors whitespace-nowrap">
+              Features
             </Link>
-          </Button>
-        </nav>
+            <Link href="#how-it-works" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors whitespace-nowrap">
+              How It Works
+            </Link>
+            <Link href="#in-action" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors whitespace-nowrap">
+              Live Previews
+            </Link>
+            <Link href="#multi-campus" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors whitespace-nowrap">
+              Multi-Campus
+            </Link>
 
-        {/* Mobile Nav Drawer */}
-        <div className="ml-auto md:hidden">
-          {mounted && (
-            <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-              <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Toggle navigation menu">
-                  <Menu className="h-6 w-6 text-slate-700" />
-                </Button>
-              </SheetTrigger>
-              <SheetContent side="right" className="flex flex-col gap-5 pt-10 w-[85vw] max-w-sm">
-                <div className="flex items-center gap-2.5 pb-4 border-b">
-                  <Image src="/icon.png" alt="GenAlpha OMR" width={28} height={28} className="object-contain" />
-                  <span className="font-extrabold text-lg text-primary">GenAlpha OMR</span>
-                </div>
-                <Link
-                  href="#features"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="text-base font-semibold text-slate-700 hover:text-primary"
-                >
-                  Features
-                </Link>
-                <Link
-                  href="#how-it-works"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="text-base font-semibold text-slate-700 hover:text-primary"
-                >
-                  How It Works
-                </Link>
-                <Link
-                  href="#in-action"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="text-base font-semibold text-slate-700 hover:text-primary"
-                >
-                  Live Previews
-                </Link>
-                <Link
-                  href="#multi-campus"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="text-base font-semibold text-slate-700 hover:text-primary"
-                >
-                  Single & Multi-Campus
-                </Link>
-                <div className="border-t my-2" />
-                <Button
-                  className="w-full bg-primary text-primary-foreground hover:bg-primary/90 shadow rounded-xl h-11 font-bold"
-                  asChild
-                >
-                  <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
-                    Create Your Free Portal <ArrowRight className="ml-2 h-4 w-4" />
+            <div className="h-5 w-px bg-slate-200" />
+
+            <Button
+              size="sm"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-md shadow-primary/15 rounded-lg px-4 xl:px-5 font-bold whitespace-nowrap"
+              asChild
+            >
+              <Link href="/register">
+                Create School Portal <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </nav>
+
+          {/* Mobile & Tablet Nav Actions + Drawer */}
+          <div className="ml-auto flex items-center gap-2 lg:hidden shrink-0">
+            <Button
+              size="sm"
+              className="hidden sm:inline-flex bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm rounded-lg px-3.5 font-bold whitespace-nowrap"
+              asChild
+            >
+              <Link href="/register">Create School Portal</Link>
+            </Button>
+            {mounted && (
+              <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+                <SheetTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Toggle navigation menu">
+                    <Menu className="h-6 w-6 text-slate-700" />
+                  </Button>
+                </SheetTrigger>
+                <SheetContent side="right" className="flex flex-col gap-5 pt-8 pb-6 w-[88vw] max-w-xs sm:max-w-sm overflow-y-auto">
+                  <div className="flex items-center gap-2.5 pb-4 border-b">
+                    <Image src="/icon.png" alt="GenAlpha OMR" width={28} height={28} className="object-contain" />
+                    <span className="font-extrabold text-lg text-primary">GenAlpha OMR</span>
+                  </div>
+                  <Link
+                    href="#features"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="text-base font-semibold text-slate-700 hover:text-primary"
+                  >
+                    Features
                   </Link>
-                </Button>
-              </SheetContent>
-            </Sheet>
-          )}
+                  <Link
+                    href="#how-it-works"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="text-base font-semibold text-slate-700 hover:text-primary"
+                  >
+                    How It Works
+                  </Link>
+                  <Link
+                    href="#in-action"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="text-base font-semibold text-slate-700 hover:text-primary"
+                  >
+                    Live Previews
+                  </Link>
+                  <Link
+                    href="#multi-campus"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="text-base font-semibold text-slate-700 hover:text-primary"
+                  >
+                    Single & Multi-Campus
+                  </Link>
+                  <div className="border-t my-2" />
+                  <Button
+                    className="w-full bg-primary text-primary-foreground hover:bg-primary/90 shadow rounded-xl h-11 font-bold"
+                    asChild
+                  >
+                    <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
+                      Create Your Free Portal <ArrowRight className="ml-2 h-4 w-4" />
+                    </Link>
+                  </Button>
+                </SheetContent>
+              </Sheet>
+            )}
+          </div>
         </div>
       </header>
 
@@ -276,42 +285,42 @@ export default function MarketingPageClient() {
         />
 
         {/* ─── HERO SECTION ──────────────────────────────────────────────────────── */}
-        <section className="w-full pt-10 pb-20 lg:pt-16 lg:pb-28 bg-primary relative overflow-hidden text-white">
+        <section className="w-full py-10 sm:py-14 lg:py-16 xl:py-20 bg-primary relative overflow-hidden text-white">
           <div className="absolute top-0 inset-x-0 h-px bg-white/10 pointer-events-none" />
 
-          <div className="container px-4 sm:px-6 mx-auto grid lg:grid-cols-12 gap-10 lg:gap-8 items-center relative z-10 w-full max-w-7xl">
+          <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 lg:gap-8 xl:gap-12 items-center relative z-10">
             {/* Left Column: Copy, CTAs & Quick Subdomain Launcher */}
-            <div className="lg:col-span-6 space-y-6 text-center lg:text-left pt-2 lg:pt-0">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-secondary text-xs font-bold tracking-wide backdrop-blur-sm">
-                <ScanLine className="h-3.5 w-3.5" />
+            <div className="lg:col-span-6 min-w-0 space-y-5 sm:space-y-6 text-center lg:text-left pt-1 lg:pt-0">
+              <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-secondary text-[11px] sm:text-xs font-bold tracking-wide backdrop-blur-sm">
+                <ScanLine className="h-3.5 w-3.5 shrink-0" />
                 <span>Web Portal + Offline Desktop & Android OMR Scanner</span>
               </div>
 
-              <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl md:text-5xl xl:text-[3.4rem] leading-[1.12]">
+              <h1 className="text-[1.75rem] leading-[1.15] font-extrabold tracking-tight sm:text-4xl md:text-5xl xl:text-[3.35rem] lg:leading-[1.1]">
                 Create Your School OMR Portal in Minutes{" "}
                 <span className="text-secondary block sm:inline mt-1 sm:mt-0">Zero Setup Needed</span>
               </h1>
 
-              <p className="max-w-[600px] text-slate-200/90 text-base sm:text-lg md:text-xl leading-relaxed mx-auto lg:mx-0">
+              <p className="max-w-[600px] text-slate-200/90 text-sm sm:text-lg md:text-xl leading-relaxed mx-auto lg:mx-0">
                 Design printable A4 bubble sheets with QR codes, distribute cryptographically signed exam packages, and
                 grade thousands of scripts offline with deterministic computer vision.
               </p>
 
               {/* Primary CTAs */}
-              <div className="flex flex-col sm:flex-row gap-3.5 justify-center lg:justify-start pt-2">
+              <div className="flex flex-col sm:flex-row gap-3 sm:gap-3.5 justify-center lg:justify-start pt-1">
                 <Button
                   size="lg"
-                  className="h-12 sm:h-13 px-7 rounded-xl text-base font-extrabold shadow-xl hover:shadow-2xl hover:-translate-y-0.5 transition-all bg-secondary text-secondary-foreground hover:bg-secondary/90 border border-secondary"
+                  className="w-full sm:w-auto h-12 sm:h-[52px] px-6 sm:px-7 rounded-xl text-sm sm:text-base font-extrabold shadow-xl hover:shadow-2xl hover:-translate-y-0.5 transition-all bg-secondary text-secondary-foreground hover:bg-secondary/90 border border-secondary"
                   asChild
                 >
                   <Link href="/register">
-                    Create Your Free School Portal <ArrowRight className="ml-2 h-4 w-4" />
+                    Create Your Free School Portal <ArrowRight className="ml-2 h-4 w-4 shrink-0" />
                   </Link>
                 </Button>
                 <Button
                   variant="outline"
                   size="lg"
-                  className="h-12 sm:h-13 px-6 rounded-xl text-base font-semibold bg-white/5 border-white/20 text-white hover:bg-white/10 hover:text-white backdrop-blur-sm transition-all hover:-translate-y-0.5"
+                  className="w-full sm:w-auto h-12 sm:h-[52px] px-6 rounded-xl text-sm sm:text-base font-semibold bg-white/5 border-white/20 text-white hover:bg-white/10 hover:text-white backdrop-blur-sm transition-all hover:-translate-y-0.5"
                   asChild
                 >
                   <Link href="#in-action">See Live OMR Demo</Link>
@@ -319,28 +328,30 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Instant School Portal Launcher */}
-              <div className="pt-4 max-w-md mx-auto lg:mx-0">
+              <div className="pt-2 sm:pt-3 max-w-md mx-auto lg:mx-0">
                 <form
                   onSubmit={handlePortalJump}
-                  className="p-1.5 rounded-xl bg-slate-900/60 border border-white/15 backdrop-blur-md flex items-center gap-2"
+                  className="p-2 min-[420px]:p-1.5 rounded-xl bg-slate-900/60 border border-white/15 backdrop-blur-md flex flex-col min-[420px]:flex-row items-stretch min-[420px]:items-center gap-2"
                 >
-                  <Globe className="h-4 w-4 text-slate-400 ml-2.5 shrink-0" />
-                  <input
-                    type="text"
-                    value={portalSubdomain}
-                    onChange={(e) => setPortalSubdomain(e.target.value)}
-                    placeholder="Already registered? Enter school subdomain..."
-                    aria-label="Enter school subdomain"
-                    className="bg-transparent text-xs sm:text-sm text-white placeholder:text-slate-400 focus:outline-none flex-1 min-w-0"
-                  />
+                  <div className="flex items-center gap-2 flex-1 min-w-0 px-1 min-[420px]:px-0">
+                    <Globe className="h-4 w-4 text-slate-400 ml-1 min-[420px]:ml-2.5 shrink-0" />
+                    <input
+                      type="text"
+                      value={portalSubdomain}
+                      onChange={(e) => setPortalSubdomain(e.target.value)}
+                      placeholder="Enter school subdomain..."
+                      aria-label="Enter school subdomain"
+                      className="bg-transparent text-xs sm:text-sm text-white placeholder:text-slate-400 focus:outline-none flex-1 min-w-0 py-1 min-[420px]:py-0"
+                    />
+                  </div>
                   <button
                     type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors shrink-0 flex items-center gap-1"
+                    className="w-full min-[420px]:w-auto px-3.5 py-2 min-[420px]:py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors shrink-0 flex items-center justify-center gap-1"
                   >
                     Open Portal <ChevronRight className="h-3.5 w-3.5" />
                   </button>
                 </form>
-                <p className="text-[11px] text-slate-300/75 mt-1.5 pl-1">
+                <p className="text-[11px] text-slate-300/75 mt-1.5 pl-1 break-words">
                   Example: <span className="text-secondary font-mono">kings-college.genalphaomr.com</span> • Supports
                   Single & Multi-Campus groups
                 </p>
@@ -348,54 +359,57 @@ export default function MarketingPageClient() {
             </div>
 
             {/* Right Column: Interactive Live OMR Vision & Portal Showcase Mockup */}
-            <div className="lg:col-span-6 relative mx-auto w-full max-w-xl lg:max-w-none">
+            <div className="lg:col-span-6 relative mx-auto w-full max-w-xl lg:max-w-none min-w-0">
               <div className="rounded-2xl border border-white/15 bg-slate-900/90 backdrop-blur-xl shadow-2xl overflow-hidden transition-all duration-500">
                 {/* Browser Window Bar + Mode Switcher */}
-                <div className="h-11 border-b border-white/10 flex items-center justify-between px-4 bg-slate-950/70 gap-2">
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <div className="w-3 h-3 rounded-full bg-rose-500" />
-                    <div className="w-3 h-3 rounded-full bg-amber-500" />
-                    <div className="w-3 h-3 rounded-full bg-emerald-500" />
+                <div className="border-b border-white/10 flex flex-wrap sm:flex-nowrap items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-950/70 gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0 order-1">
+                    <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-rose-500" />
+                    <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-amber-500" />
+                    <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-emerald-500" />
                   </div>
 
                   {/* Interactive Mode Pills */}
-                  <div className="flex items-center gap-1 bg-white/5 p-1 rounded-lg border border-white/10 overflow-x-auto">
+                  <div className="w-full sm:w-auto order-3 sm:order-2 grid grid-cols-3 sm:flex items-center gap-1 bg-white/5 p-1 rounded-lg border border-white/10">
                     <button
                       type="button"
                       onClick={() => setHeroTab("scanner")}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap ${
+                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${
                         heroTab === "scanner"
                           ? "bg-secondary text-slate-950 shadow-sm"
                           : "text-slate-300 hover:text-white"
                       }`}
                     >
-                      1. Vision Scanner
+                      <span className="sm:hidden">1. Scanner</span>
+                      <span className="hidden sm:inline">1. Vision Scanner</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setHeroTab("key")}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap ${
+                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${
                         heroTab === "key"
                           ? "bg-secondary text-slate-950 shadow-sm"
                           : "text-slate-300 hover:text-white"
                       }`}
                     >
-                      2. Answer Key Studio
+                      <span className="sm:hidden">2. Key</span>
+                      <span className="hidden sm:inline">2. Answer Key</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setHeroTab("analytics")}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap ${
+                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${
                         heroTab === "analytics"
                           ? "bg-secondary text-slate-950 shadow-sm"
                           : "text-slate-300 hover:text-white"
                       }`}
                     >
-                      3. Batch Results
+                      <span className="sm:hidden">3. Results</span>
+                      <span className="hidden sm:inline">3. Batch Results</span>
                     </button>
                   </div>
 
-                  <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                  <div className="order-2 sm:order-3 flex lg:hidden xl:flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     OFFLINE READY
                   </div>
@@ -403,37 +417,37 @@ export default function MarketingPageClient() {
 
                 {/* Tab 1: Live Vision OMR Scanner Simulation */}
                 {heroTab === "scanner" && (
-                  <div className="p-4 sm:p-6 bg-slate-950/60 space-y-4">
-                    <div className="grid sm:grid-cols-12 gap-4 items-center">
+                  <div className="p-3.5 sm:p-5 lg:p-4 xl:p-6 bg-slate-950/60 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 sm:gap-4 lg:gap-3 xl:gap-4 items-center">
                       {/* Simulated A4 OMR Sheet with Fiducials & Laser Scan Line */}
-                      <div className="sm:col-span-7 bg-white text-slate-900 rounded-xl p-3.5 shadow-inner relative overflow-hidden border-2 border-emerald-400/70">
+                      <div className="sm:col-span-7 min-w-0 bg-white text-slate-900 rounded-xl p-3 sm:p-3.5 lg:p-2.5 xl:p-3.5 shadow-inner relative overflow-hidden border-2 border-emerald-400/70">
                         {/* Corner Fiducial Markers */}
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="w-4 h-4 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
                             <div className="w-1.5 h-1.5 bg-emerald-400" />
                           </div>
-                          <div className="text-[10px] font-black uppercase tracking-wider text-slate-700">
+                          <div className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-700 text-center leading-tight min-w-0">
                             KINGS COLLEGE • SS3 MOCK MATHEMATICS
                           </div>
-                          <div className="w-4 h-4 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
+                          <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
                             <div className="w-1.5 h-1.5 bg-emerald-400" />
                           </div>
                         </div>
 
                         {/* Student Header Strip */}
-                        <div className="flex items-center justify-between bg-slate-100 rounded-lg p-2 mb-3 border border-slate-200">
-                          <div>
+                        <div className="flex items-center justify-between gap-2 bg-slate-100 rounded-lg p-2 mb-3 border border-slate-200">
+                          <div className="min-w-0">
                             <div className="text-[10px] font-bold text-slate-500">CANDIDATE</div>
-                            <div className="text-xs font-extrabold text-slate-900">ADEBAYO OLUWASEUN</div>
-                            <div className="text-[10px] font-mono text-slate-600">ADM-2026-014 • MAIN CAMPUS</div>
+                            <div className="text-xs font-extrabold text-slate-900 truncate">ADEBAYO OLUWASEUN</div>
+                            <div className="text-[10px] font-mono text-slate-600 truncate">ADM-2026-014 • MAIN CAMPUS</div>
                           </div>
-                          <div className="h-10 w-10 rounded bg-slate-900 text-white flex items-center justify-center">
-                            <QrCode className="h-7 w-7 text-emerald-400" />
+                          <div className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded bg-slate-900 text-white flex items-center justify-center">
+                            <QrCode className="h-6 w-6 sm:h-7 sm:w-7 text-emerald-400" />
                           </div>
                         </div>
 
                         {/* Bubble Grid Preview */}
-                        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] font-mono px-1">
+                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-3 sm:gap-x-4 lg:gap-x-2 xl:gap-x-4 gap-y-1.5 text-[10px] font-mono px-0.5 sm:px-1 lg:px-0 xl:px-1">
                           {[
                             { q: "01", ans: 1, status: "correct" },
                             { q: "02", ans: 3, status: "correct" },
@@ -446,16 +460,16 @@ export default function MarketingPageClient() {
                             { q: "09", ans: 1, status: "correct" },
                             { q: "10", ans: 0, status: "correct" },
                           ].map((row) => (
-                            <div key={row.q} className="flex items-center justify-between py-0.5 border-b border-slate-100">
-                              <span className="font-bold text-slate-500">{row.q}</span>
-                              <div className="flex items-center gap-1">
+                            <div key={row.q} className="flex items-center justify-between gap-1 py-0.5 border-b border-slate-100">
+                              <span className="font-bold text-slate-500 shrink-0">{row.q}</span>
+                              <div className="flex items-center gap-1 lg:gap-0.5 xl:gap-1">
                                 {["A", "B", "C", "D"].map((opt, idx) => {
                                   const isFilled = idx === row.ans;
                                   const isCorrect = row.status === "correct";
                                   return (
                                     <span
                                       key={opt}
-                                      className={`w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold border ${
+                                      className={`w-4 h-4 lg:w-3.5 lg:h-3.5 xl:w-4 xl:h-4 rounded-full flex items-center justify-center text-[8px] lg:text-[7.5px] xl:text-[8px] font-bold border ${
                                         isFilled
                                           ? isCorrect
                                             ? "bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-200"
@@ -473,44 +487,44 @@ export default function MarketingPageClient() {
                         </div>
 
                         {/* Bottom Fiducials */}
-                        <div className="flex items-center justify-between mt-2.5">
-                          <div className="w-4 h-4 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
+                        <div className="flex items-center justify-between gap-2 mt-2.5">
+                          <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
                             <div className="w-1.5 h-1.5 bg-emerald-400" />
                           </div>
-                          <span className="text-[9px] font-mono text-emerald-700 font-bold">
+                          <span className="text-[8.5px] sm:text-[9px] font-mono text-emerald-700 font-bold text-center leading-tight">
                             ✓ 4/4 FIDUCIALS LOCKED • HOMOGRAPHY OK
                           </span>
-                          <div className="w-4 h-4 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
+                          <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 bg-slate-950 border-2 border-emerald-500 flex items-center justify-center">
                             <div className="w-1.5 h-1.5 bg-emerald-400" />
                           </div>
                         </div>
                       </div>
 
                       {/* Real-time Telemetry Panel */}
-                      <div className="sm:col-span-5 space-y-3">
-                        <div className="p-3.5 rounded-xl bg-slate-900 border border-white/10">
+                      <div className="sm:col-span-5 min-w-0 space-y-3">
+                        <div className="p-3 sm:p-3.5 rounded-xl bg-slate-900 border border-white/10">
                           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                             Instant Grading Result
                           </div>
-                          <div className="text-2xl font-black text-emerald-400 mt-0.5">58 / 60 (96.7%)</div>
+                          <div className="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5">58 / 60 (96.7%)</div>
                           <div className="text-[11px] text-slate-300 mt-1">
                             Graded in <span className="font-bold text-white">140ms</span> • Confidence:{" "}
                             <span className="text-emerald-400 font-bold">99.4%</span>
                           </div>
                         </div>
 
-                        <div className="p-3.5 rounded-xl bg-slate-900 border border-white/10 space-y-2">
-                          <div className="flex items-center justify-between text-xs">
+                        <div className="p-3 sm:p-3.5 rounded-xl bg-slate-900 border border-white/10 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="text-slate-400">QR Student Match</span>
-                            <span className="text-emerald-400 font-bold">✓ Verified</span>
+                            <span className="text-emerald-400 font-bold shrink-0">✓ Verified</span>
                           </div>
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="text-slate-400">Double Marks</span>
-                            <span className="text-slate-200 font-bold">0 Detected</span>
+                            <span className="text-slate-200 font-bold shrink-0">0 Detected</span>
                           </div>
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="text-slate-400">Package Signature</span>
-                            <span className="text-secondary font-mono text-[11px]">Ed25519 OK</span>
+                            <span className="text-secondary font-mono text-[11px] shrink-0">Ed25519 OK</span>
                           </div>
                         </div>
 
@@ -525,21 +539,21 @@ export default function MarketingPageClient() {
 
                 {/* Tab 2: Answer Key Studio Preview */}
                 {heroTab === "key" && (
-                  <div className="p-5 sm:p-6 bg-slate-950/60 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div>
+                  <div className="p-4 sm:p-6 bg-slate-950/60 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
                         <div className="text-xs font-bold text-secondary uppercase tracking-wider">
                           Campus Admin Portal
                         </div>
-                        <div className="text-base font-extrabold text-white">
+                        <div className="text-sm sm:text-base font-extrabold text-white">
                           SS3 Mock Mathematics • 60 Questions (A–D)
                         </div>
                       </div>
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0 whitespace-nowrap">
                         Answer Key Locked
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-2.5">
                       {[
                         { q: "Q01", ans: "B", pts: "1 pt" },
                         { q: "Q02", ans: "D", pts: "1 pt" },
@@ -550,7 +564,7 @@ export default function MarketingPageClient() {
                       ].map((item) => (
                         <div
                           key={item.q}
-                          className="p-2.5 rounded-lg bg-slate-900 border border-white/10 flex items-center justify-between"
+                          className="p-2.5 rounded-lg bg-slate-900 border border-white/10 flex items-center justify-between gap-2"
                         >
                           <span className="text-xs font-mono font-bold text-slate-300">{item.q}</span>
                           <div className="flex items-center gap-1">
@@ -570,30 +584,30 @@ export default function MarketingPageClient() {
                         </div>
                       ))}
                     </div>
-                    <div className="flex items-center justify-between pt-2 text-xs text-slate-300">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-slate-300">
                       <span>✓ Generates A4 Printable OMR PDF + Signed .omrpkg Bundle</span>
-                      <span className="text-secondary font-bold">SHA-256 Verified</span>
+                      <span className="text-secondary font-bold shrink-0">SHA-256 Verified</span>
                     </div>
                   </div>
                 )}
 
                 {/* Tab 3: Multi-Campus Batch Results Preview */}
                 {heroTab === "analytics" && (
-                  <div className="p-5 sm:p-6 bg-slate-950/60 space-y-4">
-                    <div className="grid grid-cols-3 gap-3">
-                      <div className="p-3 rounded-xl bg-slate-900 border border-white/10">
+                  <div className="p-4 sm:p-6 bg-slate-950/60 space-y-4">
+                    <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2.5 sm:gap-3">
+                      <div className="p-3 rounded-xl bg-slate-900 border border-white/10 min-w-0">
                         <div className="text-[10px] text-slate-400 uppercase font-bold">Total Scanned</div>
-                        <div className="text-xl font-black text-white mt-0.5">1,425</div>
+                        <div className="text-lg sm:text-xl font-black text-white mt-0.5">1,425</div>
                         <div className="text-[10px] text-emerald-400">Across 3 Campuses</div>
                       </div>
-                      <div className="p-3 rounded-xl bg-slate-900 border border-white/10">
+                      <div className="p-3 rounded-xl bg-slate-900 border border-white/10 min-w-0">
                         <div className="text-[10px] text-slate-400 uppercase font-bold">Mean Score</div>
-                        <div className="text-xl font-black text-secondary mt-0.5">78.4%</div>
+                        <div className="text-lg sm:text-xl font-black text-secondary mt-0.5">78.4%</div>
                         <div className="text-[10px] text-slate-300">Pass Rate: 91.2%</div>
                       </div>
-                      <div className="p-3 rounded-xl bg-slate-900 border border-white/10">
+                      <div className="p-3 rounded-xl bg-slate-900 border border-white/10 min-w-0">
                         <div className="text-[10px] text-slate-400 uppercase font-bold">Conflicts</div>
-                        <div className="text-xl font-black text-emerald-400 mt-0.5">0 Open</div>
+                        <div className="text-lg sm:text-xl font-black text-emerald-400 mt-0.5">0 Open</div>
                         <div className="text-[10px] text-slate-300">5 Resolved</div>
                       </div>
                     </div>
@@ -605,10 +619,10 @@ export default function MarketingPageClient() {
                       ].map((c) => (
                         <div
                           key={c.campus}
-                          className="p-2.5 rounded-lg bg-slate-900 border border-white/10 flex items-center justify-between text-xs"
+                          className="p-2.5 rounded-lg bg-slate-900 border border-white/10 flex flex-col min-[460px]:flex-row min-[460px]:items-center justify-between gap-1.5 text-xs"
                         >
-                          <span className="font-bold text-white">{c.campus}</span>
-                          <div className="flex items-center gap-4">
+                          <span className="font-bold text-white min-w-0 truncate">{c.campus}</span>
+                          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
                             <span className="text-slate-400">{c.scanned} scripts</span>
                             <span className="font-bold text-emerald-400">{c.avg} Avg</span>
                           </div>
@@ -623,14 +637,14 @@ export default function MarketingPageClient() {
         </section>
 
         {/* ─── SOCIAL PROOF & HIGH-TRUST METRICS STRIP ─────────────────────────── */}
-        <section className="w-full py-10 bg-slate-50 border-b border-slate-200">
-          <div className="container px-4 sm:px-6 mx-auto text-center space-y-5 max-w-6xl">
-            <p className="text-xs font-bold tracking-widest text-slate-500 uppercase flex items-center justify-center gap-4">
-              <span className="hidden sm:block w-12 h-px bg-slate-300" />
-              Engineered for schools, exam bodies & multi-campus institutions
-              <span className="hidden sm:block w-12 h-px bg-slate-300" />
+        <section className="w-full py-8 sm:py-10 bg-slate-50 border-b border-slate-200">
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4 sm:space-y-5">
+            <p className="text-[11px] sm:text-xs font-bold tracking-widest text-slate-500 uppercase flex items-center justify-center gap-3 sm:gap-4">
+              <span className="hidden sm:block w-10 lg:w-12 h-px bg-slate-300" />
+              <span>Engineered for schools, exam bodies & multi-campus institutions</span>
+              <span className="hidden sm:block w-10 lg:w-12 h-px bg-slate-300" />
             </p>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 text-slate-700 font-semibold text-xs sm:text-sm">
+            <div className="grid grid-cols-1 min-[440px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-6 text-slate-700 font-semibold text-xs sm:text-sm">
               <div className="flex items-center justify-center gap-2 bg-white py-3 px-4 rounded-xl border border-slate-200/80 shadow-sm">
                 <Zap className="h-4 w-4 text-primary shrink-0" />
                 <span>Portals provisioned in seconds</span>
@@ -652,41 +666,43 @@ export default function MarketingPageClient() {
         </section>
 
         {/* ─── FEATURES SECTION (UPGRADED BENTO GRID) ─────────────────────────── */}
-        <section id="features" className="w-full py-20 lg:py-24 bg-white">
-          <div className="container px-4 sm:px-6 mx-auto max-w-6xl">
-            <div className="text-center max-w-3xl mx-auto mb-16">
+        <section id="features" className="w-full py-14 sm:py-20 lg:py-24 bg-white">
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center max-w-3xl mx-auto mb-10 sm:mb-14 lg:mb-16">
               <div className="inline-flex items-center rounded-full border border-primary/20 bg-primary/5 px-3.5 py-1 text-xs font-bold text-primary mb-3">
                 Enterprise OMR Platform
               </div>
-              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl text-slate-900">
+              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900">
                 Everything you need to run high-stakes OMR exams
               </h2>
-              <p className="mt-4 text-base sm:text-lg text-slate-600">
+              <p className="mt-3 sm:mt-4 text-sm sm:text-base lg:text-lg text-slate-600">
                 Simple, fast, and built for real school and examination workflows—from sheet generation to offline
                 grading and broadsheet export.
               </p>
             </div>
 
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
               {/* Feature 1 */}
-              <div className="flex flex-col items-start space-y-4 p-6 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
+              <div className="flex flex-col items-start space-y-3.5 sm:space-y-4 p-5 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all min-w-0">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary">
                   <Zap className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Get Your School Portal Instantly</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900">Get Your School Portal Instantly</h3>
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Register your school and claim your dedicated subdomain (e.g.{" "}
-                  <span className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">school.genalphaomr.com</span>)
-                  immediately with zero technical setup.
+                  <span className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded break-all sm:break-normal">
+                    school.genalphaomr.com
+                  </span>
+                  ) immediately with zero technical setup.
                 </p>
               </div>
 
               {/* Feature 2 */}
-              <div className="flex flex-col items-start space-y-4 p-6 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
+              <div className="flex flex-col items-start space-y-3.5 sm:space-y-4 p-5 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all min-w-0">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary">
                   <QrCode className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Vector A4 OMR Sheet Generator</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900">Vector A4 OMR Sheet Generator</h3>
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Generate print-ready A4 bubble sheets (10 to 100 questions, A–D or A–E) with 4-corner fiducial
                   markers and candidate QR codes.
@@ -694,14 +710,14 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Feature 3: Highlighted "Available Now" Native App Card (matching schmgtportal style) */}
-              <article className="flex flex-col items-start space-y-4 p-6 sm:p-7 rounded-2xl border border-primary/25 bg-primary/5 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all relative overflow-hidden">
-                <div className="absolute top-0 right-0 overflow-hidden whitespace-nowrap bg-primary text-primary-foreground text-[10px] font-bold uppercase py-1 px-8 translate-x-[25px] translate-y-[15px] rotate-45 border-y border-primary/20 z-10 shadow-sm">
+              <article className="flex flex-col items-start space-y-3.5 sm:space-y-4 p-5 sm:p-7 rounded-2xl border border-primary/25 bg-primary/5 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all relative overflow-hidden min-w-0">
+                <div className="pointer-events-none absolute top-0 right-0 overflow-hidden whitespace-nowrap bg-primary text-primary-foreground text-[10px] font-bold uppercase py-1 px-8 translate-x-[25px] translate-y-[15px] rotate-45 border-y border-primary/20 z-10 shadow-sm">
                   Available Now
                 </div>
                 <div className="p-3 bg-primary text-white rounded-xl shadow-sm">
                   <Monitor className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Offline Examiner App Engine</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900 pr-6">Offline Examiner App Engine</h3>
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Examiners log in with their Examiner Code on Windows Desktop or Android to scan and grade OMR sheets
                   100% offline with homography alignment.
@@ -709,11 +725,11 @@ export default function MarketingPageClient() {
               </article>
 
               {/* Feature 4 */}
-              <div className="flex flex-col items-start space-y-4 p-6 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
+              <div className="flex flex-col items-start space-y-3.5 sm:space-y-4 p-5 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all min-w-0">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary">
                   <Layers className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Multi-Campus Director Suite</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900">Multi-Campus Director Suite</h3>
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Manage standalone schools or multi-campus school groups under one Executive Director with
                   campus-isolated admins, examiners, and analytics.
@@ -721,11 +737,11 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Feature 5 */}
-              <div className="flex flex-col items-start space-y-4 p-6 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
+              <div className="flex flex-col items-start space-y-3.5 sm:space-y-4 p-5 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all min-w-0">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary">
                   <ShieldCheck className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Ed25519 Signed Exam Packages</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900">Ed25519 Signed Exam Packages</h3>
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Every offline exam package is cryptographically signed and SHA-256 verified so answer keys and
                   scoring rules remain tamper-proof on field devices.
@@ -733,11 +749,11 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Feature 6 */}
-              <div className="flex flex-col items-start space-y-4 p-6 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
+              <div className="flex flex-col items-start space-y-3.5 sm:space-y-4 p-5 sm:p-7 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all min-w-0">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary">
                   <FileCheck2 className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Conflict & Flagged Sheet Review</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900">Conflict & Flagged Sheet Review</h3>
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Automatically flag double-filled or erased bubbles, resolve multi-device scan duplicates, and export
                   verified score sheets to CSV or PDF.
@@ -748,19 +764,21 @@ export default function MarketingPageClient() {
         </section>
 
         {/* ─── HOW IT WORKS (4-STEP CONNECTED WORKFLOW) ───────────────────────── */}
-        <section id="how-it-works" className="w-full py-20 lg:py-24 bg-slate-50 border-t border-slate-200">
-          <div className="container px-4 sm:px-6 mx-auto max-w-6xl">
-            <div className="text-center max-w-2xl mx-auto mb-16">
+        <section id="how-it-works" className="w-full py-14 sm:py-20 lg:py-24 bg-slate-50 border-t border-slate-200">
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-14 lg:mb-16">
               <div className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3.5 py-1 text-xs font-bold text-slate-600 mb-3 shadow-sm">
                 Simple 4-Step Pipeline
               </div>
-              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl text-slate-900">How It Works</h2>
-              <p className="mt-3 text-slate-600 text-base sm:text-lg">
+              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900">
+                How It Works
+              </h2>
+              <p className="mt-3 text-slate-600 text-sm sm:text-base lg:text-lg">
                 Go from school registration to graded OMR broadsheets in minutes.
               </p>
             </div>
 
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8 relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8 relative">
               <div className="hidden lg:block absolute top-[24px] left-[12%] w-[76%] h-px bg-slate-300 z-0" />
               {[
                 {
@@ -786,13 +804,13 @@ export default function MarketingPageClient() {
               ].map((item) => (
                 <article
                   key={item.step}
-                  className="flex flex-col items-center text-center space-y-3.5 relative z-10 bg-slate-50 pt-1"
+                  className="flex flex-col items-center text-center space-y-3 sm:space-y-3.5 relative z-10 bg-slate-50 pt-1 min-w-0"
                 >
                   <div className="w-12 h-12 rounded-full bg-primary text-white flex items-center justify-center text-lg font-extrabold shadow-md ring-8 ring-slate-50">
                     {item.step}
                   </div>
-                  <h3 className="text-lg font-bold text-slate-900">{item.title}</h3>
-                  <p className="text-slate-600 text-sm leading-relaxed max-w-[260px]">{item.desc}</p>
+                  <h3 className="text-base sm:text-lg font-bold text-slate-900">{item.title}</h3>
+                  <p className="text-slate-600 text-sm leading-relaxed max-w-[280px]">{item.desc}</p>
                 </article>
               ))}
             </div>
@@ -800,31 +818,31 @@ export default function MarketingPageClient() {
         </section>
 
         {/* ─── PRODUCT PREVIEWS IN ACTION (3 ALTERNATING INTERACTIVE SECTIONS) ─ */}
-        <section id="in-action" className="w-full py-24 bg-white overflow-hidden border-t border-slate-200">
-          <div className="container px-4 sm:px-6 mx-auto max-w-6xl">
-            <div className="text-center max-w-3xl mx-auto mb-20">
+        <section id="in-action" className="w-full py-14 sm:py-20 lg:py-24 bg-white overflow-hidden border-t border-slate-200">
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-16 lg:mb-20">
               <div className="inline-flex items-center rounded-full border border-primary/20 bg-primary/5 px-3.5 py-1 text-xs font-bold text-primary mb-3">
                 Interactive Product Tour
               </div>
-              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl text-slate-900">
+              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900">
                 See Your OMR Portal in Action
               </h2>
-              <p className="mt-3 text-slate-600 text-base sm:text-lg">
+              <p className="mt-3 text-slate-600 text-sm sm:text-base lg:text-lg">
                 Explore the Admin Portal, Interactive A4 OMR Sheet Customizer, and Offline Examiner App.
               </p>
             </div>
 
-            <div className="space-y-24">
+            <div className="space-y-14 sm:space-y-20 lg:space-y-24">
               {/* Preview 1: Admin & Director Interactive Slider */}
-              <div className="grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-                <div className="lg:col-span-5 order-2 lg:order-1 space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-14 items-center">
+                <div className="lg:col-span-5 min-w-0 order-2 lg:order-1 space-y-4 sm:space-y-5">
                   <div className="inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold bg-primary/5 text-primary border-primary/20">
                     Admin & Director View
                   </div>
-                  <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  <h3 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900">
                     Unified OMR Exam & Package Command Center
                   </h3>
-                  <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
+                  <p className="text-slate-600 text-sm sm:text-base lg:text-lg leading-relaxed">
                     Create OMR exams, configure weighted answer keys, issue Ed25519 signed offline packages, and
                     inspect flagged or conflicted scripts from one intuitive dashboard.
                   </p>
@@ -834,13 +852,13 @@ export default function MarketingPageClient() {
                         key={s.title}
                         type="button"
                         onClick={() => setActiveSlide(idx)}
-                        className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between ${
+                        className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${
                           activeSlide === idx
                             ? "border-primary bg-primary/5 text-primary font-bold shadow-sm"
                             : "border-slate-200 hover:border-slate-300 text-slate-600"
                         }`}
                       >
-                        <span className="text-xs sm:text-sm">{s.title}</span>
+                        <span className="text-xs sm:text-sm min-w-0">{s.title}</span>
                         <ChevronRight className="h-4 w-4 shrink-0" />
                       </button>
                     ))}
@@ -848,26 +866,28 @@ export default function MarketingPageClient() {
                 </div>
 
                 <div
-                  className="lg:col-span-7 order-1 lg:order-2"
+                  className="lg:col-span-7 min-w-0 order-1 lg:order-2"
                   onMouseEnter={() => setSliderPaused(true)}
                   onMouseLeave={() => setSliderPaused(false)}
                 >
                   <div className="rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-                    <div className="h-10 bg-slate-100 border-b border-slate-200 flex items-center px-4 justify-between">
-                      <div className="flex gap-2">
-                        <div className="h-3 w-3 rounded-full bg-rose-400" />
-                        <div className="h-3 w-3 rounded-full bg-amber-400" />
-                        <div className="h-3 w-3 rounded-full bg-emerald-400" />
+                    <div className="h-10 bg-slate-100 border-b border-slate-200 flex items-center px-3 sm:px-4 justify-between gap-2">
+                      <div className="flex gap-1.5 sm:gap-2 shrink-0">
+                        <div className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-rose-400" />
+                        <div className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-amber-400" />
+                        <div className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-emerald-400" />
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500">admin.kings-college.genalphaomr.com</div>
-                      <div className="flex gap-1.5">
+                      <div className="text-[10px] sm:text-[11px] font-mono text-slate-500 min-w-0 truncate text-center">
+                        admin.kings-college.genalphaomr.com
+                      </div>
+                      <div className="flex gap-1.5 shrink-0">
                         {ADMIN_PREVIEW_SLIDES.map((_, idx) => (
                           <button
                             key={idx}
                             type="button"
                             onClick={() => setActiveSlide(idx)}
                             className={`h-2 rounded-full transition-all ${
-                              activeSlide === idx ? "w-6 bg-primary" : "w-2 bg-slate-300"
+                              activeSlide === idx ? "w-5 sm:w-6 bg-primary" : "w-2 bg-slate-300"
                             }`}
                             aria-label={`View slide ${idx + 1}`}
                           />
@@ -875,24 +895,24 @@ export default function MarketingPageClient() {
                       </div>
                     </div>
 
-                    <div className="p-5 sm:p-6 space-y-5 bg-slate-50/60">
+                    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 bg-slate-50/60">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-primary">
                             {currentSlide.badge}
                           </span>
-                          <h4 className="text-lg font-extrabold text-slate-900 mt-0.5">{currentSlide.title}</h4>
+                          <h4 className="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">{currentSlide.title}</h4>
                           <p className="text-xs text-slate-500 mt-0.5">{currentSlide.subtitle}</p>
                         </div>
                       </div>
 
-                      <div className="grid sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 min-[440px]:grid-cols-3 gap-2.5 sm:gap-3">
                         {currentSlide.metrics.map((m) => (
-                          <div key={m.label} className="p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
+                          <div key={m.label} className="p-3 rounded-xl bg-white border border-slate-200 shadow-sm min-w-0">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                               {m.label}
                             </div>
-                            <div className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1">{m.value}</div>
+                            <div className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1 break-words">{m.value}</div>
                           </div>
                         ))}
                       </div>
@@ -902,18 +922,18 @@ export default function MarketingPageClient() {
                           {currentSlide.rows.map((r) => (
                             <div
                               key={r.q}
-                              className="px-4 py-2.5 flex items-center justify-between text-xs gap-2 hover:bg-slate-50"
+                              className="px-3 sm:px-4 py-2.5 flex items-center justify-between text-xs gap-2 hover:bg-slate-50"
                             >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <span className="font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">
+                              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                                <span className="font-mono font-bold text-primary bg-primary/10 px-1.5 sm:px-2 py-0.5 rounded shrink-0 text-[11px] sm:text-xs">
                                   {r.q}
                                 </span>
                                 <span className="font-semibold text-slate-800 truncate">{r.topic}</span>
                               </div>
-                              <div className="flex items-center gap-3 shrink-0">
+                              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                                 <span className="text-slate-500 hidden sm:inline">{r.weight}</span>
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
                                     r.dist.includes("Needs")
                                       ? "bg-amber-100 text-amber-800"
                                       : "bg-emerald-100 text-emerald-800"
@@ -932,17 +952,17 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Preview 2: Interactive A4 OMR Sheet Customizer */}
-              <div className="grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-                <div className="lg:col-span-7 order-1 relative">
-                  <div className="rounded-2xl border border-slate-200 bg-white shadow-2xl p-5 sm:p-6 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                      <div className="flex items-center gap-2">
-                        <Sliders className="h-4 w-4 text-primary" />
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-14 items-center">
+                <div className="lg:col-span-7 min-w-0 order-1 relative">
+                  <div className="rounded-2xl border border-slate-200 bg-white shadow-2xl p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-100 pb-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sliders className="h-4 w-4 text-primary shrink-0" />
+                        <span className="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-700">
                           Interactive A4 OMR Sheet Preview
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         {([25, 50, 100] as const).map((cnt) => (
                           <button
                             key={cnt}
@@ -975,31 +995,31 @@ export default function MarketingPageClient() {
                     </div>
 
                     {/* Simulated A4 Sheet */}
-                    <div className="rounded-xl border-2 border-slate-800 bg-white p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="w-3.5 h-3.5 bg-slate-950" />
-                        <div className="text-center">
-                          <div className="text-xs font-black uppercase tracking-wider text-slate-900">
+                    <div className="rounded-xl border-2 border-slate-800 bg-white p-3 sm:p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 bg-slate-950" />
+                        <div className="text-center min-w-0">
+                          <div className="text-[11px] sm:text-xs font-black uppercase tracking-wider text-slate-900 leading-tight">
                             OFFICIAL OMR ANSWER SHEET ({sheetQuestionCount} QUESTIONS • OPTIONS A–
                             {sheetOptionsCount === 5 ? "E" : "D"})
                           </div>
-                          <div className="text-[10px] text-slate-500 font-mono">
+                          <div className="text-[9px] sm:text-[10px] text-slate-500 font-mono mt-0.5">
                             USE HB PENCIL OR DARK PEN • SHADE CIRCLES COMPLETELY
                           </div>
                         </div>
-                        <div className="w-3.5 h-3.5 bg-slate-950" />
+                        <div className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 bg-slate-950" />
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+                      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 pt-1">
                         {Array.from({ length: 9 }).map((_, idx) => {
                           const qNum = idx + 1;
                           return (
                             <div
                               key={qNum}
-                              className="flex items-center justify-between px-2 py-1 rounded bg-slate-50 border border-slate-200/80 text-[10px] font-mono"
+                              className="flex items-center justify-between gap-1.5 px-2 py-1.5 sm:py-1 rounded bg-slate-50 border border-slate-200/80 text-[10px] font-mono min-w-0"
                             >
-                              <span className="font-bold text-slate-600">{String(qNum).padStart(2, "0")}</span>
-                              <div className="flex items-center gap-1">
+                              <span className="font-bold text-slate-600 shrink-0">{String(qNum).padStart(2, "0")}</span>
+                              <div className="flex items-center gap-1 shrink-0">
                                 {optionLetters.map((letter, optIdx) => (
                                   <span
                                     key={letter}
@@ -1018,39 +1038,39 @@ export default function MarketingPageClient() {
                         })}
                       </div>
 
-                      <div className="flex items-center justify-between pt-1">
-                        <div className="w-3.5 h-3.5 bg-slate-950" />
-                        <span className="text-[10px] font-mono text-slate-500">
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <div className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 bg-slate-950" />
+                        <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-500 text-center">
                           Layout: {sheetQuestionCount <= 25 ? "2 Columns" : sheetQuestionCount <= 50 ? "3 Columns" : "4 Columns"} • Vector PDF
                         </span>
-                        <div className="w-3.5 h-3.5 bg-slate-950" />
+                        <div className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 bg-slate-950" />
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 order-2 space-y-5">
+                <div className="lg:col-span-5 min-w-0 order-2 space-y-4 sm:space-y-5">
                   <div className="inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold bg-emerald-50 text-emerald-700 border-emerald-200">
                     Vector OMR Sheet Engine
                   </div>
-                  <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  <h3 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900">
                     Print-Ready A4 OMR Bubble Sheets on Ordinary Paper
                   </h3>
-                  <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
+                  <p className="text-slate-600 text-sm sm:text-base lg:text-lg leading-relaxed">
                     No expensive proprietary scanner paper required. Print high-contrast vector OMR sheets on standard
                     80gsm A4 paper using any office laser or inkjet printer.
                   </p>
                   <ul className="space-y-2.5 text-sm text-slate-700 font-medium">
-                    <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Pre-filled student QR codes or blank generic sheets</span>
                     </li>
-                    <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>4-corner fiducial markers for perspective & skew correction</span>
                     </li>
-                    <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Supports 10 to 100 objective questions (A–D or A–E)</span>
                     </li>
                   </ul>
@@ -1058,58 +1078,60 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Preview 3: Examiner App View (Desktop & Android) */}
-              <div className="grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-                <div className="lg:col-span-5 order-2 lg:order-1 space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-14 items-center">
+                <div className="lg:col-span-5 min-w-0 order-2 lg:order-1 space-y-4 sm:space-y-5">
                   <div className="inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold bg-blue-50 text-blue-700 border-blue-200">
                     Examiner Desktop & Android App
                   </div>
-                  <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  <h3 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900">
                     Two-Stage Provisioning & Offline Batch Grading
                   </h3>
-                  <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
+                  <p className="text-slate-600 text-sm sm:text-base lg:text-lg leading-relaxed">
                     Just like students use a dedicated CBT app, your examiners use the native{" "}
                     <strong>GenAlpha OMR Examiner App</strong>. Provision once with your school subdomain, sign in with
                     an Examiner Code, and grade entire class batches offline.
                   </p>
-                  <div className="flex flex-wrap gap-2.5 pt-2">
+                  <div className="flex flex-wrap gap-2 sm:gap-2.5 pt-1 sm:pt-2">
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-bold">
-                      <Monitor className="h-3.5 w-3.5 text-primary" /> Windows x64 & x86
+                      <Monitor className="h-3.5 w-3.5 text-primary shrink-0" /> Windows x64 & x86
                     </span>
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-bold">
-                      <Smartphone className="h-3.5 w-3.5 text-emerald-600" /> Android APK
+                      <Smartphone className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Android APK
                     </span>
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-bold">
-                      <WifiOff className="h-3.5 w-3.5 text-amber-600" /> SQLite Offline Queue
+                      <WifiOff className="h-3.5 w-3.5 text-amber-600 shrink-0" /> SQLite Offline Queue
                     </span>
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 order-1 lg:order-2">
-                  <div className="rounded-2xl border border-slate-200 bg-slate-900 text-white shadow-2xl p-5 sm:p-6 space-y-5">
-                    <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="h-8 w-8 rounded-lg bg-secondary text-slate-950 flex items-center justify-center font-black">
+                <div className="lg:col-span-7 min-w-0 order-1 lg:order-2">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-900 text-white shadow-2xl p-4 sm:p-6 space-y-4 sm:space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 pb-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="h-8 w-8 shrink-0 rounded-lg bg-secondary text-slate-950 flex items-center justify-center font-black">
                           <ScanLine className="h-4 w-4" />
                         </div>
-                        <div>
-                          <div className="text-xs font-bold">GenAlpha OMR Examiner App v2.0</div>
-                          <div className="text-[10px] text-slate-400">Provisioned: kings-college.genalphaomr.com</div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate">GenAlpha OMR Examiner App v2.0</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Provisioned: kings-college.genalphaomr.com
+                          </div>
                         </div>
                       </div>
-                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0 whitespace-nowrap">
                         Examiner: EXM-2026-004
                       </span>
                     </div>
 
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <div className="p-3.5 rounded-xl bg-slate-800/80 border border-white/10 space-y-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-xl bg-slate-800/80 border border-white/10 space-y-1.5 min-w-0">
                         <div className="text-[10px] font-bold uppercase text-slate-400">Step 1 • School Binding</div>
                         <div className="text-sm font-bold text-white">Subdomain + Campus Lock</div>
                         <p className="text-xs text-slate-300">
                           Binds the app to your school logo, HSL colors, and active campus list automatically.
                         </p>
                       </div>
-                      <div className="p-3.5 rounded-xl bg-slate-800/80 border border-white/10 space-y-1.5">
+                      <div className="p-3.5 rounded-xl bg-slate-800/80 border border-white/10 space-y-1.5 min-w-0">
                         <div className="text-[10px] font-bold uppercase text-slate-400">Step 2 • Offline Sync</div>
                         <div className="text-sm font-bold text-secondary">Idempotent Result Upload</div>
                         <p className="text-xs text-slate-300">
@@ -1125,43 +1147,43 @@ export default function MarketingPageClient() {
         </section>
 
         {/* ─── SINGLE SCHOOL VS MULTI-CAMPUS ARCHITECTURE SECTION ─────────────── */}
-        <section id="multi-campus" className="w-full py-20 lg:py-24 bg-slate-50 border-t border-slate-200">
-          <div className="container px-4 sm:px-6 mx-auto max-w-6xl">
-            <div className="text-center max-w-3xl mx-auto mb-14">
+        <section id="multi-campus" className="w-full py-14 sm:py-20 lg:py-24 bg-slate-50 border-t border-slate-200">
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center max-w-3xl mx-auto mb-10 sm:mb-14">
               <div className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3.5 py-1 text-xs font-bold text-slate-600 mb-3 shadow-sm">
                 Flexible Institutional Architecture
               </div>
-              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl text-slate-900">
+              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900">
                 Built for Both Single Schools & Multi-Campus Groups
               </h2>
-              <p className="mt-3 text-slate-600 text-base sm:text-lg">
+              <p className="mt-3 text-slate-600 text-sm sm:text-base lg:text-lg">
                 Choose the structure that fits your institution during registration.
               </p>
             </div>
 
-            <div className="grid md:grid-cols-2 gap-8 max-w-5xl mx-auto">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 max-w-5xl mx-auto">
               {/* Single School Card */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-7 sm:p-8 shadow-sm flex flex-col justify-between space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm flex flex-col justify-between space-y-6 min-w-0">
                 <div className="space-y-4">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold">
-                    <Building2 className="h-3.5 w-3.5" />
+                    <Building2 className="h-3.5 w-3.5 shrink-0" />
                     Single-Campus Mode
                   </div>
-                  <h3 className="text-2xl font-extrabold text-slate-900">Standalone School Portal</h3>
+                  <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900">Standalone School Portal</h3>
                   <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
                     Ideal for individual primary, secondary, or tutorial colleges operating on a single site.
                   </p>
                   <ul className="space-y-2.5 text-sm text-slate-700 pt-2">
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <span>Dedicated school subdomain (e.g. myschool.genalphaomr.com)</span>
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+                      <span className="break-words">Dedicated school subdomain (e.g. myschool.genalphaomr.com)</span>
                     </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Direct School Admin & Examiner dashboards</span>
                     </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Guided 3-step onboarding wizard</span>
                     </li>
                   </ul>
@@ -1172,28 +1194,30 @@ export default function MarketingPageClient() {
               </div>
 
               {/* Multi-Campus Card */}
-              <div className="rounded-2xl border-2 border-primary bg-white p-7 sm:p-8 shadow-lg flex flex-col justify-between space-y-6 relative">
+              <div className="rounded-2xl border-2 border-primary bg-white p-6 sm:p-8 shadow-lg flex flex-col justify-between space-y-6 relative min-w-0">
                 <div className="space-y-4">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-secondary/25 text-slate-900 text-xs font-extrabold">
-                    <Layers className="h-3.5 w-3.5 text-primary" />
+                    <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
                     Multi-Campus Group Mode
                   </div>
-                  <h3 className="text-2xl font-extrabold text-slate-900">Executive Director + Multiple Campuses</h3>
+                  <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900">
+                    Executive Director + Multiple Campuses
+                  </h3>
                   <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
                     Ideal for school groups with Primary & Secondary sections or multiple geographic annexes under one
                     umbrella domain.
                   </p>
                   <ul className="space-y-2.5 text-sm text-slate-700 pt-2">
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Centralized Executive Director Portal (/director)</span>
                     </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Campus selector dropdown on Web & Examiner App login</span>
                     </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <li className="flex items-start sm:items-center gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Cross-campus OMR exam & result comparison</span>
                     </li>
                   </ul>
@@ -1210,24 +1234,24 @@ export default function MarketingPageClient() {
         </section>
 
         {/* ─── FINAL CTA SECTION ──────────────────────────────────────────────── */}
-        <section className="w-full py-24 bg-white relative overflow-hidden border-t border-slate-200">
-          <div className="container px-4 sm:px-6 mx-auto text-center space-y-8 max-w-3xl relative z-10">
-            <div className="space-y-5">
-              <h2 className="text-3xl font-extrabold tracking-tight sm:text-5xl text-slate-900">
+        <section className="w-full py-16 sm:py-20 lg:py-24 bg-white relative overflow-hidden border-t border-slate-200">
+          <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6 sm:space-y-8 relative z-10">
+            <div className="space-y-4 sm:space-y-5">
+              <h2 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 leading-tight">
                 Create Your School OMR Portal Today. It&apos;s Free and Fast.
               </h2>
-              <p className="text-slate-600 text-base sm:text-xl font-medium">
+              <p className="text-slate-600 text-sm sm:text-lg lg:text-xl font-medium">
                 Get started in minutes. Provision your dedicated school subdomain with zero technical setup.
               </p>
             </div>
-            <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-4">
+            <div className="pt-1 sm:pt-2 flex flex-col sm:flex-row items-center justify-center gap-4">
               <Button
                 size="lg"
-                className="h-14 px-10 text-base sm:text-lg font-extrabold rounded-xl shadow-xl hover:shadow-2xl transition-all bg-primary text-primary-foreground hover:bg-primary/90 hover:-translate-y-0.5"
+                className="w-full sm:w-auto h-12 sm:h-14 px-6 sm:px-10 text-sm sm:text-base lg:text-lg font-extrabold rounded-xl shadow-xl hover:shadow-2xl transition-all bg-primary text-primary-foreground hover:bg-primary/90 hover:-translate-y-0.5"
                 asChild
               >
                 <Link href="/register">
-                  Create Your Free Portal <ArrowRight className="ml-2 h-5 w-5" />
+                  Create Your Free Portal <ArrowRight className="ml-2 h-5 w-5 shrink-0" />
                 </Link>
               </Button>
             </div>
@@ -1236,17 +1260,17 @@ export default function MarketingPageClient() {
       </main>
 
       {/* ─── FOOTER ─────────────────────────────────────────────────────────── */}
-      <footer className="w-full py-12 px-6 bg-primary text-[#D1D5DB]">
-        <div className="container mx-auto max-w-6xl grid md:grid-cols-3 gap-8 md:gap-12">
+      <footer className="w-full py-10 sm:py-12 bg-primary text-[#D1D5DB]">
+        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8 md:gap-12">
           {/* Brand Column */}
-          <div className="space-y-4">
+          <div className="space-y-4 min-w-0 sm:col-span-2 md:col-span-1">
             <div className="flex items-center gap-3 font-bold text-white text-xl">
               <Image
                 src="/icon.png"
                 alt="GenAlpha OMR Logo"
                 width={32}
                 height={32}
-                className="object-contain rounded-lg bg-white/10 p-1"
+                className="object-contain rounded-lg bg-white/10 p-1 shrink-0"
               />
               <span>GenAlpha OMR</span>
             </div>
@@ -1254,14 +1278,14 @@ export default function MarketingPageClient() {
               Enterprise optical mark recognition portal and offline grading engine for modern schools and multi-campus
               institutions.
             </p>
-            <div className="flex items-center gap-2 mt-4 text-xs font-medium text-emerald-300 bg-emerald-400/10 w-fit px-3 py-1.5 rounded-full border border-emerald-400/20">
-              <Lock className="h-3 w-3" />
-              Ed25519 Signed & Tenant-Isolated OMR Data
+            <div className="inline-flex max-w-full items-center gap-2 mt-4 text-xs font-medium text-emerald-300 bg-emerald-400/10 px-3 py-1.5 rounded-full border border-emerald-400/20">
+              <Lock className="h-3 w-3 shrink-0" />
+              <span>Ed25519 Signed & Tenant-Isolated OMR Data</span>
             </div>
           </div>
 
           {/* Navigation Column */}
-          <div className="space-y-4 md:pl-12 lg:pl-20">
+          <div className="space-y-4 md:pl-12 lg:pl-20 min-w-0">
             <h4 className="text-white font-semibold">Product</h4>
             <ul className="space-y-3 text-sm">
               <li>
@@ -1288,11 +1312,11 @@ export default function MarketingPageClient() {
           </div>
 
           {/* Contact Column */}
-          <div className="space-y-4">
+          <div className="space-y-4 min-w-0">
             <h4 className="text-white font-semibold">Contact</h4>
             <ul className="space-y-3 text-sm">
               <li>
-                <a href="mailto:support@genalphaomr.com" className="hover:text-white transition-colors">
+                <a href="mailto:support@genalphaomr.com" className="hover:text-white transition-colors break-all sm:break-normal">
                   support@genalphaomr.com
                 </a>
               </li>
@@ -1307,14 +1331,14 @@ export default function MarketingPageClient() {
         </div>
 
         {/* Bottom Bar */}
-        <div className="container mx-auto max-w-6xl mt-12 pt-8 border-t border-white/10 text-sm flex flex-col md:flex-row items-center justify-between gap-6">
+        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 sm:mt-12 pt-6 sm:pt-8 border-t border-white/10 text-xs sm:text-sm flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6 text-center md:text-left">
           <p>
             © {new Date().getFullYear()} GenAlpha OMR. A product of{" "}
             <strong className="text-secondary font-black">GenAlpha EdTech Solution</strong>.
           </p>
-          <div className="flex items-center gap-2 text-xs font-medium text-secondary bg-secondary/10 px-3 py-1.5 rounded-full">
-            <Zap className="h-3 w-3" />
-            Fast, deterministic & offline-capable grading
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-secondary bg-secondary/10 px-3 py-1.5 rounded-full">
+            <Zap className="h-3 w-3 shrink-0" />
+            <span>Fast, deterministic & offline-capable grading</span>
           </div>
         </div>
       </footer>

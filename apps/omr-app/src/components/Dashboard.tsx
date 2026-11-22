@@ -23,6 +23,7 @@ import {
     User,
     Wifi,
     WifiOff,
+    X,
 } from "lucide-react";
 import { Examiner, configureOfflineUnlockPin } from "../lib/auth";
 import {
@@ -38,13 +39,17 @@ import {
 } from "../lib/omrSync";
 import { OmrExamPackage, gradeCandidateOmrSheet } from "../lib/omr/ScoringEngine";
 import type { ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
+import { QuestionAnalysisGrid } from "./QuestionAnalysisGrid";
 import { ScannerCamera } from "./ScannerCamera";
 import { ScanReviewModal } from "./ScanReviewModal";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
+import { DevServerConfig } from "./DevServerConfig";
+import { IS_DEV_BUILD, resolvePortalAssetUrl } from "../lib/config";
 
 interface DashboardProps {
     examiner: Examiner;
     schoolLogoUrl?: string;
+    autoSyncOnMount?: boolean;
     onSignOut: () => void;
 }
 
@@ -52,7 +57,12 @@ type BottomTab = "exams" | "scan" | "queue" | "profile";
 type ExamScopeFilter = "ALL" | "ASSIGNED_TO_YOU" | "OPEN_CAMPUS";
 type QueueFilter = "PENDING" | "SYNCED" | "CLOUD";
 
-export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps) {
+export function Dashboard({
+    examiner,
+    schoolLogoUrl,
+    autoSyncOnMount = true,
+    onSignOut,
+}: DashboardProps) {
     const [activeTab, setActiveTab] = useState<BottomTab>("exams");
     const [exams, setExams] = useState<OmrExamPackage[]>([]);
     const [sheets, setSheets] = useState<LocalGradedSheetRecord[]>([]);
@@ -71,12 +81,16 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.1");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.2");
+    const hasAutoSyncedRef = useRef(false);
 
     // Camera + Scan Review State
     const [showCamera, setShowCamera] = useState(false);
     const [pendingReviewScan, setPendingReviewScan] =
         useState<ProcessedOmrSheetResult | null>(null);
+    const [lastGradedSheet, setLastGradedSheet] =
+        useState<LocalGradedSheetRecord | null>(null);
+    const [expandedSheetId, setExpandedSheetId] = useState<string | null>(null);
 
     // Manual Entry / Fallback State
     const [showManualFallback, setShowManualFallback] = useState(false);
@@ -113,7 +127,7 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                 const info = await invoke<{ version: string }>("get_app_runtime_info");
                 if (info?.version) setRuntimeVersion(info.version);
             } catch {
-                // Keep 0.0.1 fallback outside native runtime
+                // Keep 0.0.2 fallback outside native runtime
             }
         })();
     }, []);
@@ -149,9 +163,19 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                 const parts: string[] = [`${freshExams.length} .omrpkg exam(s) ready`];
                 if (pushRes.syncedCount > 0) parts.push(`${pushRes.syncedCount} sheet(s) uploaded`);
                 if (pushRes.conflictsCount > 0) parts.push(`${pushRes.conflictsCount} duplicate warning(s)`);
+                if (pushRes.failedCount > 0) {
+                    parts.push(
+                        `${pushRes.failedCount} failed (${pushRes.errorMessage || "retry later"})`
+                    );
+                }
                 setBannerMsg({
                     text: `Sync complete: ${parts.join(" • ")}`,
-                    tone: pushRes.conflictsCount > 0 ? "warn" : "success",
+                    tone:
+                        pushRes.failedCount > 0
+                            ? "error"
+                            : pushRes.conflictsCount > 0
+                            ? "warn"
+                            : "success",
                 });
             }
         } catch (err: any) {
@@ -161,16 +185,40 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                     text: msg.replace(/^AUTH_[A-Z]+:\s*/, ""),
                     tone: "error",
                 });
-            } else {
+            } else if (msg.startsWith("SYNC_PACKAGE_INVALID:")) {
+                setBannerMsg({
+                    text: msg.replace(/^SYNC_PACKAGE_INVALID:\s*/, ""),
+                    tone: "warn",
+                });
+            } else if (
+                (typeof navigator !== "undefined" && !navigator.onLine) ||
+                /network|failed to fetch|timeout|timed out|connection|econnrefused|enotfound/i.test(
+                    msg
+                )
+            ) {
                 setBannerMsg({
                     text: "Offline mode active — scanning from local SQLite vault.",
                     tone: "warn",
+                });
+            } else {
+                setBannerMsg({
+                    text: `Exam sync warning: ${msg || "Unexpected response from portal."}`,
+                    tone: "error",
                 });
             }
         } finally {
             setIsSyncing(false);
         }
     }, [examiner.schoolId, examiner.userId, isSyncing]);
+
+    // Auto-sync published packages on mount when resuming an existing session online
+    useEffect(() => {
+        if (!autoSyncOnMount || hasAutoSyncedRef.current) return;
+        hasAutoSyncedRef.current = true;
+        if (typeof navigator === "undefined" || navigator.onLine) {
+            handleSyncCloud();
+        }
+    }, [autoSyncOnMount, handleSyncCloud]);
 
     // Network listener + automatic queue upload when back online
     useEffect(() => {
@@ -266,11 +314,11 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
             isManualOverride: params.isManualOverride,
             scanMetadata: pendingReviewScan
                 ? {
-                      perspectiveScore: pendingReviewScan.perspectiveScore,
-                      isUpsideDownFixed: pendingReviewScan.isUpsideDownFixed,
-                      lighting: pendingReviewScan.lighting.recommendation,
-                      sharpness: pendingReviewScan.blur.sharpnessScore,
-                  }
+                    perspectiveScore: pendingReviewScan.perspectiveScore,
+                    isUpsideDownFixed: pendingReviewScan.isUpsideDownFixed,
+                    lighting: pendingReviewScan.lighting.recommendation,
+                    sharpness: pendingReviewScan.blur.sharpnessScore,
+                }
                 : undefined,
             synced: false,
             scannedAt: new Date().toISOString(),
@@ -278,21 +326,33 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
 
         const updated = await recordOfflineGradedSheet(examiner.schoolId, newSheet);
         setSheets(updated);
+        setLastGradedSheet(newSheet);
         setPendingReviewScan(null);
 
         if (isOnline) {
             const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
             const refreshed = await getLocalGradedSheets(examiner.schoolId);
             setSheets(refreshed);
+            const latestSaved = refreshed.find((r) => r.id === newSheet.id);
+            if (latestSaved) setLastGradedSheet(latestSaved);
+
+            const statusLabel =
+                pushRes.conflictsCount > 0
+                    ? "Flagged duplicate check!"
+                    : pushRes.syncedCount > 0
+                    ? "Uploaded to portal!"
+                    : pushRes.failedCount > 0
+                    ? `Upload queued (${pushRes.errorMessage || "retry in Queue"})`
+                    : "Saved locally (queued for retry)";
+
             setBannerMsg({
-                text: `${params.studentName}: ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%, Grade ${scored.grade}) — ${
-                    pushRes.conflictsCount > 0
-                        ? "Flagged duplicate check!"
-                        : pushRes.syncedCount > 0
-                        ? "Uploaded to portal!"
-                        : "Saved locally (queued for retry)"
-                }`,
-                tone: pushRes.conflictsCount > 0 ? "warn" : "success",
+                text: `${params.studentName}: ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%, Grade ${scored.grade}) — ${statusLabel}`,
+                tone:
+                    pushRes.failedCount > 0
+                        ? "warn"
+                        : pushRes.conflictsCount > 0
+                        ? "warn"
+                        : "success",
             });
         } else {
             setBannerMsg({
@@ -362,9 +422,9 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
             {/* Solid School Header Bar */}
             <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
                 <div className="flex items-center gap-2.5 min-w-0">
-                    {schoolLogoUrl ? (
+                    {resolvePortalAssetUrl(schoolLogoUrl) ? (
                         <img
-                            src={schoolLogoUrl}
+                            src={resolvePortalAssetUrl(schoolLogoUrl) || ""}
                             alt="Logo"
                             className="h-9 w-9 object-contain rounded-xl border border-slate-100 shrink-0"
                         />
@@ -396,11 +456,10 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
 
                 <div className="flex items-center gap-2 shrink-0">
                     <span
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase ${
-                            isOnline
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border border-amber-200"
-                        }`}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase ${isOnline
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border border-amber-200"
+                            }`}
                     >
                         {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
                         {isOnline ? "Online" : "Offline"}
@@ -427,15 +486,14 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
             {/* Status Feedback Strip */}
             {bannerMsg && (
                 <div
-                    className={`px-4 py-2 text-xs font-bold flex items-center justify-between gap-3 shrink-0 ${
-                        bannerMsg.tone === "error"
-                            ? "bg-rose-600 text-white"
-                            : bannerMsg.tone === "warn"
+                    className={`px-4 py-2 text-xs font-bold flex items-center justify-between gap-3 shrink-0 ${bannerMsg.tone === "error"
+                        ? "bg-rose-600 text-white"
+                        : bannerMsg.tone === "warn"
                             ? "bg-amber-500 text-slate-950"
                             : bannerMsg.tone === "success"
-                            ? "bg-emerald-600 text-white"
-                            : "bg-primary text-white"
-                    }`}
+                                ? "bg-emerald-600 text-white"
+                                : "bg-primary text-white"
+                        }`}
                 >
                     <span className="truncate">{bannerMsg.text}</span>
                     <button
@@ -477,11 +535,10 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                             key={key}
                                             type="button"
                                             onClick={() => setScopeFilter(key)}
-                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                                                scopeFilter === key
-                                                    ? "bg-primary text-white"
-                                                    : "text-slate-600 hover:bg-slate-100"
-                                            }`}
+                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${scopeFilter === key
+                                                ? "bg-primary text-white"
+                                                : "text-slate-600 hover:bg-slate-100"
+                                                }`}
                                         >
                                             {label}
                                         </button>
@@ -528,11 +585,10 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                                                 {exam.examCode}
                                                             </span>
                                                             <span
-                                                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
-                                                                    exam.markingMode === "AUTOMATIC"
-                                                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                                                        : "bg-slate-100 text-slate-700"
-                                                                }`}
+                                                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${exam.markingMode === "AUTOMATIC"
+                                                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                                    : "bg-slate-100 text-slate-700"
+                                                                    }`}
                                                             >
                                                                 {exam.markingMode || "MANUAL"}
                                                             </span>
@@ -701,6 +757,48 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                         </div>
                                     </div>
 
+                                    {lastGradedSheet && lastGradedSheet.examId === selectedExam.id && (
+                                        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="min-w-0">
+                                                    <div className="text-[10px] font-black uppercase tracking-wider text-primary">
+                                                        Last Graded Cross-Check Analysis
+                                                    </div>
+                                                    <h3 className="text-sm font-black text-slate-900 truncate">
+                                                        {lastGradedSheet.studentName} (
+                                                        {lastGradedSheet.studentIdentifier})
+                                                    </h3>
+                                                    <div className="text-xs font-bold text-slate-600">
+                                                        Score:{" "}
+                                                        <span className="text-slate-950 font-black">
+                                                            {lastGradedSheet.rawScore}/
+                                                            {lastGradedSheet.totalMarks}
+                                                        </span>{" "}
+                                                        ({lastGradedSheet.percentage}% • Grade{" "}
+                                                        {lastGradedSheet.grade || "-"})
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setLastGradedSheet(null)}
+                                                    aria-label="Dismiss last graded breakdown"
+                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                                                >
+                                                    <X className="h-4 w-4" />
+                                                </button>
+                                            </div>
+
+                                            <QuestionAnalysisGrid
+                                                answers={lastGradedSheet.answers}
+                                                exam={selectedExam}
+                                                correctCount={lastGradedSheet.correctCount}
+                                                wrongCount={lastGradedSheet.wrongCount}
+                                                blankCount={lastGradedSheet.blankCount}
+                                                invalidCount={lastGradedSheet.invalidCount}
+                                            />
+                                        </div>
+                                    )}
+
                                     {/* Collapsible Manual / Hardware Barcode Fallback */}
                                     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                                         <button
@@ -713,9 +811,8 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                                 Manual Entry / USB Barcode Scanner Fallback
                                             </span>
                                             <ChevronDown
-                                                className={`h-4 w-4 transition-transform ${
-                                                    showManualFallback ? "rotate-180" : ""
-                                                }`}
+                                                className={`h-4 w-4 transition-transform ${showManualFallback ? "rotate-180" : ""
+                                                    }`}
                                             />
                                         </button>
 
@@ -836,17 +933,16 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                                                                             opt
                                                                                         )
                                                                                             ? list.filter(
-                                                                                                  (x) => x !== opt
-                                                                                              )
+                                                                                                (x) => x !== opt
+                                                                                            )
                                                                                             : [...list, opt],
                                                                                     };
                                                                                 })
                                                                             }
-                                                                            className={`h-7 w-7 rounded-full text-[11px] font-black ${
-                                                                                cur.includes(opt)
-                                                                                    ? "bg-primary text-white"
-                                                                                    : "bg-slate-100 text-slate-600"
-                                                                            }`}
+                                                                            className={`h-7 w-7 rounded-full text-[11px] font-black ${cur.includes(opt)
+                                                                                ? "bg-primary text-white"
+                                                                                : "bg-slate-100 text-slate-600"
+                                                                                }`}
                                                                         >
                                                                             {opt}
                                                                         </button>
@@ -888,11 +984,10 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                             key={k}
                                             type="button"
                                             onClick={() => setQueueFilter(k)}
-                                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${
-                                                queueFilter === k
-                                                    ? "bg-primary text-white"
-                                                    : "text-slate-600 hover:bg-slate-100"
-                                            }`}
+                                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${queueFilter === k
+                                                ? "bg-primary text-white"
+                                                : "text-slate-600 hover:bg-slate-100"
+                                                }`}
                                         >
                                             {label}
                                         </button>
@@ -960,73 +1055,120 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                     }
                                     return (
                                         <div className="space-y-2.5">
-                                            {list.map((s) => (
-                                                <div
-                                                    key={s.id}
-                                                    className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2"
-                                                >
-                                                    <div className="flex items-start justify-between gap-2">
-                                                        <div>
-                                                            <div className="text-xs font-black text-slate-900">
-                                                                {s.studentName}
+                                            {list.map((s) => {
+                                                const matchingExam = exams.find(
+                                                    (e) => e.id === s.examId
+                                                );
+                                                const isExpanded = expandedSheetId === s.id;
+                                                return (
+                                                    <div
+                                                        key={s.id}
+                                                        className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2"
+                                                    >
+                                                        <div className="flex items-start justify-between gap-2">
+                                                            <div>
+                                                                <div className="text-xs font-black text-slate-900">
+                                                                    {s.studentName}
+                                                                </div>
+                                                                <div className="text-[11px] font-mono text-slate-500">
+                                                                    {s.studentIdentifier} •{" "}
+                                                                    {s.examCode}
+                                                                    {s.sheetBarcode
+                                                                        ? ` • ${s.sheetBarcode}`
+                                                                        : ""}
+                                                                </div>
                                                             </div>
-                                                            <div className="text-[11px] font-mono text-slate-500">
-                                                                {s.studentIdentifier} • {s.examCode}
-                                                                {s.sheetBarcode ? ` • ${s.sheetBarcode}` : ""}
+                                                            <div className="text-right">
+                                                                <div className="text-sm font-black text-primary">
+                                                                    {s.rawScore}/{s.totalMarks} (
+                                                                    {s.percentage}%)
+                                                                </div>
+                                                                <div className="text-[10px] font-mono text-slate-500">
+                                                                    {s.correctCount}C /{" "}
+                                                                    {s.wrongCount}W /{" "}
+                                                                    {s.blankCount}B •{" "}
+                                                                    {s.grade || "-"}
+                                                                </div>
                                                             </div>
-                                                        </div>
-                                                        <div className="text-right">
-                                                            <div className="text-sm font-black text-primary">
-                                                                {s.rawScore}/{s.totalMarks} ({s.percentage}%)
-                                                            </div>
-                                                            <div className="text-[10px] font-mono text-slate-500">
-                                                                {s.correctCount}C / {s.wrongCount}W / {s.blankCount}B •{" "}
-                                                                {s.grade || "-"}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                                            {s.synced ? (
-                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
-                                                                    <CheckCircle2 className="h-3 w-3" /> Synced
-                                                                </span>
-                                                            ) : (
-                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-black uppercase">
-                                                                    <AlertTriangle className="h-3 w-3" /> Pending Upload
-                                                                </span>
-                                                            )}
-                                                            {s.conflictFlagged && (
-                                                                <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black uppercase">
-                                                                    Duplicate Flag
-                                                                </span>
-                                                            )}
-                                                            {s.syncError && !s.synced && (
-                                                                <span className="text-[10px] text-rose-600 font-semibold">
-                                                                    {s.syncError}
-                                                                </span>
-                                                            )}
                                                         </div>
 
-                                                        <button
-                                                            type="button"
-                                                            onClick={async () => {
-                                                                const updated =
-                                                                    await deleteLocalGradedSheet(
-                                                                        examiner.schoolId,
-                                                                        s.id
-                                                                    );
-                                                                setSheets(updated);
-                                                            }}
-                                                            aria-label="Remove local record"
-                                                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                                                        >
-                                                            <Trash2 className="h-3.5 w-3.5" />
-                                                        </button>
+                                                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                {s.synced ? (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
+                                                                        <CheckCircle2 className="h-3 w-3" />{" "}
+                                                                        Synced
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-black uppercase">
+                                                                        <AlertTriangle className="h-3 w-3" />{" "}
+                                                                        Pending Upload
+                                                                    </span>
+                                                                )}
+                                                                {s.conflictFlagged && (
+                                                                    <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black uppercase">
+                                                                        Duplicate Flag
+                                                                    </span>
+                                                                )}
+                                                                {s.syncError && !s.synced && (
+                                                                    <span className="text-[10px] text-rose-600 font-semibold">
+                                                                        {s.syncError}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+
+                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                {matchingExam && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            setExpandedSheetId(
+                                                                                isExpanded
+                                                                                    ? null
+                                                                                    : s.id
+                                                                            )
+                                                                        }
+                                                                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
+                                                                    >
+                                                                        {isExpanded
+                                                                            ? "Hide Analysis"
+                                                                            : "Cross-Check Q&A"}
+                                                                    </button>
+                                                                )}
+
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={async () => {
+                                                                        const updated =
+                                                                            await deleteLocalGradedSheet(
+                                                                                examiner.schoolId,
+                                                                                s.id
+                                                                            );
+                                                                        setSheets(updated);
+                                                                    }}
+                                                                    aria-label="Remove local record"
+                                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                                                >
+                                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+
+                                                        {isExpanded && matchingExam && (
+                                                            <div className="pt-2 border-t border-slate-100">
+                                                                <QuestionAnalysisGrid
+                                                                    answers={s.answers}
+                                                                    exam={matchingExam}
+                                                                    correctCount={s.correctCount}
+                                                                    wrongCount={s.wrongCount}
+                                                                    blankCount={s.blankCount}
+                                                                    invalidCount={s.invalidCount}
+                                                                />
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     );
                                 })()
@@ -1114,6 +1256,17 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                                 )}
                             </div>
 
+                            {IS_DEV_BUILD && (
+                                <DevServerConfig
+                                    onServerChanged={() => {
+                                        setBannerMsg({
+                                            text: "Portal host updated — tap Sync to test against the new server.",
+                                            tone: "info",
+                                        });
+                                    }}
+                                />
+                            )}
+
                             <div className="grid sm:grid-cols-2 gap-3">
                                 <button
                                     type="button"
@@ -1155,21 +1308,19 @@ export function Dashboard({ examiner, schoolLogoUrl, onSignOut }: DashboardProps
                             key={item.id}
                             type="button"
                             onClick={() => setActiveTab(item.id)}
-                            className={`relative py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
-                                active
-                                    ? "text-primary bg-slate-100 font-black"
-                                    : "text-slate-500 font-semibold hover:bg-slate-50"
-                            }`}
+                            className={`relative py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${active
+                                ? "text-primary bg-slate-100 font-black"
+                                : "text-slate-500 font-semibold hover:bg-slate-50"
+                                }`}
                         >
                             <div className="relative">
                                 <Icon className="h-5 w-5" />
                                 {item.badge > 0 && (
                                     <span
-                                        className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center ${
-                                            item.id === "queue"
-                                                ? "bg-amber-400 text-slate-950"
-                                                : "bg-primary text-white"
-                                        }`}
+                                        className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center ${item.id === "queue"
+                                            ? "bg-amber-400 text-slate-950"
+                                            : "bg-primary text-white"
+                                            }`}
                                     >
                                         {item.badge}
                                     </span>
