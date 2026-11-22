@@ -100,11 +100,11 @@ export default function NotFound() {
                 {/* Logo */}
                 <Link href="/" className="flex items-center gap-3 mb-12 group">
                     <img
-                        src="/schmgt_logo.png"
-                        alt="SchMgtPortal Logo"
+                        src="/icon.png"
+                        alt="GenAlpha OMR Logo"
                         className="h-9 w-auto object-contain drop-shadow-lg transition-transform duration-500 group-hover:scale-110"
                     />
-                    <span className="text-white font-bold text-xl tracking-tight">SchMgtPortal</span>
+                    <span className="text-white font-bold text-xl tracking-tight">GenAlpha OMR</span>
                 </Link>
 
                 {/* 404 big number */}
@@ -171,7 +171,7 @@ export default function NotFound() {
                 {/* Extra links row */}
                 <div className="flex items-center gap-6 mt-8 text-xs text-slate-500">
                     <a
-                        href="https://demo.schmgtportal.com"
+                        href="https://demo.genalphaedtech.com"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center gap-1.5 hover:text-yellow-400 transition-colors duration-200"
@@ -196,7 +196,7 @@ export default function NotFound() {
             {/* Bottom brand bar */}
             <div className="absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
             <p className="absolute bottom-6 text-[11px] font-medium text-slate-600 tracking-widest uppercase">
-                © {new Date().getFullYear()} SchMgtPortal · GenAlpha EdTech Solution
+                © {new Date().getFullYear()} GenAlpha OMR · GenAlpha EdTech Solution
             </p>
 
             {/* Keyframe animation */}

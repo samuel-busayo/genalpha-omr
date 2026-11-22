@@ -3,14 +3,16 @@
 set -o errexit
 
 echo "Installing npm dependencies..."
-npm install --no-audit --no-fund
+npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
-echo "Generating Prisma Client..."
-npx prisma generate --schema=packages/db/prisma/schema.prisma || true
+echo "Generating Prisma Client (v6.19.3)..."
+npx prisma@6.19.3 generate --schema=packages/db/prisma/schema.prisma
 
-# ── Build API TypeScript ──────────────────────────────────────────────────────
-echo "Building API TypeScript..."
-cd apps/api && npm run build
+echo "Building shared @repo/omr-core package..."
+npm run build --workspace=@repo/omr-core
 
-echo "Build complete! (migrations handled at startup)"
+echo "Building Companion API TypeScript..."
+npm run build --workspace=api
+
+echo "Render build complete! (database sync handled at startup)"
 

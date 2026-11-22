@@ -100,10 +100,9 @@ export function CampusesClient({ maxCampuses, campuses }: CampusesClientProps) {
     const handleToggleStatus = async (campusId: string, currentStatus: string) => {
         const action = currentStatus === "ACTIVE" ? "deactivate" : "activate";
         const confirmed = window.confirm(
-            `Are you sure you want to ${action} this campus? ${
-                action === "deactivate"
-                    ? "Members of this campus will be temporarily prevented from accessing their portal."
-                    : "Members will regain immediate portal access."
+            `Are you sure you want to ${action} this campus? ${action === "deactivate"
+                ? "Members of this campus will be temporarily prevented from accessing their portal."
+                : "Members will regain immediate portal access."
             }`
         );
         if (!confirmed) return;
@@ -179,11 +178,10 @@ export function CampusesClient({ maxCampuses, campuses }: CampusesClientProps) {
                     const primaryAdmin = campus.admins[0] || null;
 
                     return (
-                        <Card 
-                            key={campus.id} 
-                            className={`rounded-2xl border transition-all duration-200 shadow-sm ${
-                                isActive ? "border-border/60 hover:border-primary/40" : "border-border/40 bg-muted/20 opacity-80"
-                            }`}
+                        <Card
+                            key={campus.id}
+                            className={`rounded-2xl border transition-all duration-200 shadow-sm ${isActive ? "border-border/60 hover:border-primary/40" : "border-border/40 bg-muted/20 opacity-80"
+                                }`}
                         >
                             <CardHeader className="flex flex-row items-start justify-between pb-4">
                                 <div className="flex items-start gap-3">
@@ -206,11 +204,10 @@ export function CampusesClient({ maxCampuses, campuses }: CampusesClientProps) {
                                             </Button>
                                             <Badge
                                                 variant="outline"
-                                                className={`text-[11px] font-semibold ${
-                                                    isActive
+                                                className={`text-[11px] font-semibold ${isActive
                                                         ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
                                                         : "bg-rose-500/10 text-rose-600 border-rose-500/20"
-                                                }`}
+                                                    }`}
                                             >
                                                 {campus.status}
                                             </Badge>
@@ -227,9 +224,8 @@ export function CampusesClient({ maxCampuses, campuses }: CampusesClientProps) {
                                     variant="ghost"
                                     disabled={isToggling}
                                     onClick={() => handleToggleStatus(campus.id, campus.status)}
-                                    className={`rounded-xl text-xs h-8 ${
-                                        isActive ? "text-rose-600 hover:bg-rose-500/10" : "text-emerald-600 hover:bg-emerald-500/10"
-                                    }`}
+                                    className={`rounded-xl text-xs h-8 ${isActive ? "text-rose-600 hover:bg-rose-500/10" : "text-emerald-600 hover:bg-emerald-500/10"
+                                        }`}
                                 >
                                     {isToggling ? (
                                         <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
@@ -312,7 +308,7 @@ export function CampusesClient({ maxCampuses, campuses }: CampusesClientProps) {
             </div>
 
             {/* Edit Campus Name Dialog */}
-            <Dialog open={!!editingCampus} onOpenChange={(open) => !open && setEditingCampus(null)}>
+            <Dialog open={!!editingCampus} onOpenChange={(open: boolean) => !open && setEditingCampus(null)}>
                 <DialogContent className="max-w-md rounded-2xl border-border bg-background p-6">
                     <DialogHeader>
                         <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-1">

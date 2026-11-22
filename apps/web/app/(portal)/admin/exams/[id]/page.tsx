@@ -20,11 +20,14 @@ import {
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import QRCode from "qrcode";
+import { encodeOmrCandidateQrPayload } from "@repo/omr-core";
 import {
     getOmrExamDetail,
     updateOmrAnswerKey,
     updateOmrExamMarkingMode,
     publishOmrExamAndGeneratePackage,
+    toggleOmrExamPublishStatus,
     gradeAndSyncStudentOmrSheet,
     generateOmrAnswerKeySample,
     uploadOmrAnswerKeyFile,
@@ -35,7 +38,6 @@ import {
     formatOmrDuration,
     type OmrSheetCandidate,
 } from "@/lib/omr-sheet-pdf";
-import { encodeCode128B } from "@/lib/omr-barcode";
 import { getHtmlOmrGridVisualSpec } from "@/lib/omr-grid-layout";
 
 function normalizeHexColor(value: string | undefined | null, fallback: string): string {
@@ -229,10 +231,20 @@ export default function OmrExamDetailPage() {
         isAutomaticMode && automaticCandidates.length > 0
             ? automaticCandidates[safePreviewIdx]
             : null;
-    const encodedPreviewBarcode =
-        previewCandidate && previewCandidate.barcode
-            ? encodeCode128B(previewCandidate.barcode)
-            : null;
+    const candidatePreviewQr = (() => {
+        if (!previewCandidate || !exam?.examCode) return null;
+        try {
+            const payload = encodeOmrCandidateQrPayload({
+                examCode: exam.examCode,
+                studentIdentifier: previewCandidate.admissionNumber,
+                studentBarcode: previewCandidate.barcode,
+            });
+            const qr = QRCode.create(payload, { errorCorrectionLevel: "M" });
+            return { size: qr.modules.size, data: qr.modules.data };
+        } catch {
+            return null;
+        }
+    })();
 
     const currentCandidateGradedItem = findGradedItemForCandidate(
         exam.resultItems || [],
@@ -445,19 +457,26 @@ export default function OmrExamDetailPage() {
         }
     };
 
-    const handlePublishAndSign = () => {
+    const handleTogglePublish = (nextPublished: boolean) => {
         setStatusMessage(null);
         startTransition(async () => {
-            await updateOmrAnswerKey(exam.id, answerKey);
-            const res = await publishOmrExamAndGeneratePackage(exam.id);
+            if (nextPublished) {
+                await updateOmrAnswerKey(exam.id, answerKey);
+            }
+            const res = await toggleOmrExamPublishStatus(exam.id, nextPublished);
             if (res.success) {
                 setStatusMessage({
                     type: "success",
-                    text: `Exam PUBLISHED & Signed Package v${res.version}.omrpkg generated (SHA-256: ${res.packageHash?.substring(0, 12)}...).`,
+                    text: nextPublished
+                        ? `Exam PUBLISHED & Signed Package v${(res as any).version}.omrpkg generated (SHA-256: ${(res as any).packageHash?.substring(0, 12)}...).`
+                        : "Exam UNPUBLISHED — hidden from Examiners and Mobile App until re-published.",
                 });
                 await loadDetail(true);
             } else {
-                setStatusMessage({ type: "error", text: res.error || "Failed to publish package." });
+                setStatusMessage({
+                    type: "error",
+                    text: res.error || "Failed to update publish status.",
+                });
             }
         });
     };
@@ -661,19 +680,46 @@ export default function OmrExamDetailPage() {
                     >
                         <Save className="h-4 w-4 mr-1.5" /> Save Answer Key
                     </Button>
-                    <Button
-                        size="sm"
-                        onClick={handlePublishAndSign}
-                        disabled={isPending}
-                        className="rounded-xl font-bold text-xs h-10 px-5 bg-emerald-600 hover:bg-emerald-700 text-white"
-                    >
-                        {isPending ? (
-                            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-                        ) : (
-                            <PackageCheck className="h-4 w-4 mr-1.5" />
-                        )}
-                        Publish & Sign .omrpkg
-                    </Button>
+                    {exam.status === "PUBLISHED" ? (
+                        <>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleTogglePublish(false)}
+                                disabled={isPending}
+                                className="rounded-xl font-bold text-xs h-10 px-4 border-amber-300 text-amber-800 hover:bg-amber-50"
+                            >
+                                Unpublish Exam
+                            </Button>
+                            <Button
+                                size="sm"
+                                onClick={() => handleTogglePublish(true)}
+                                disabled={isPending}
+                                className="rounded-xl font-bold text-xs h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white"
+                            >
+                                {isPending ? (
+                                    <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                                ) : (
+                                    <PackageCheck className="h-4 w-4 mr-1.5" />
+                                )}
+                                Republish .omrpkg
+                            </Button>
+                        </>
+                    ) : (
+                        <Button
+                            size="sm"
+                            onClick={() => handleTogglePublish(true)}
+                            disabled={isPending}
+                            className="rounded-xl font-bold text-xs h-10 px-5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                        >
+                            {isPending ? (
+                                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                            ) : (
+                                <PackageCheck className="h-4 w-4 mr-1.5" />
+                            )}
+                            Publish & Sign .omrpkg
+                        </Button>
+                    )}
                 </div>
             </div>
 
@@ -1223,69 +1269,86 @@ export default function OmrExamDetailPage() {
                                     </div>
                                     <div className="p-3 space-y-2.5 bg-white">
                                         {isAutomaticMode && previewCandidate ? (
-                                            <>
-                                                <div className="flex items-center justify-between border-b border-dashed border-slate-300 pb-1">
-                                                    <span className="font-bold uppercase text-[10px] text-slate-700">
-                                                        Candidate Full Name:
-                                                    </span>
-                                                    <span
-                                                        className="font-black text-xs uppercase text-right"
-                                                        style={{ color: sheetPrimary }}
-                                                    >
-                                                        {previewCandidate.fullName}
-                                                    </span>
+                                            <div className="flex items-stretch justify-between gap-3">
+                                                <div className="flex-1 space-y-2 min-w-0">
+                                                    <div className="border-b border-dashed border-slate-300 pb-1">
+                                                        <span className="font-bold uppercase text-[9px] text-slate-500 block">
+                                                            Candidate Full Name
+                                                        </span>
+                                                        <span
+                                                            className="font-black text-xs uppercase block truncate"
+                                                            style={{ color: sheetPrimary }}
+                                                        >
+                                                            {previewCandidate.fullName}
+                                                        </span>
+                                                    </div>
+                                                    <div>
+                                                        <span className="font-bold uppercase text-[9px] text-slate-500 block">
+                                                            Exam ID (Admission No.)
+                                                        </span>
+                                                        <span className="font-mono font-black text-xs text-slate-900">
+                                                            {previewCandidate.admissionNumber}
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-[10px] font-mono font-bold text-slate-600">
+                                                        {exam.examCode} • {previewCandidate.barcode}
+                                                    </div>
+                                                    <div className="flex items-center justify-between pt-1">
+                                                        <span className="font-bold uppercase text-[9px] text-slate-500">
+                                                            Sign:
+                                                        </span>
+                                                        <span
+                                                            className="flex-1 ml-2 border-b inline-block"
+                                                            style={{ borderColor: sheetPrimary }}
+                                                        />
+                                                    </div>
                                                 </div>
-                                                <div className="flex items-center justify-between border-b border-dashed border-slate-300 pb-1">
-                                                    <span className="font-bold uppercase text-[10px] text-slate-700">
-                                                        Admission / Exam ID:
-                                                    </span>
-                                                    <span className="font-mono font-black text-xs text-slate-900">
-                                                        {previewCandidate.admissionNumber}
-                                                    </span>
-                                                </div>
-                                                <div className="flex items-center justify-between">
-                                                    <span className="font-bold uppercase text-[10px] text-slate-700">
-                                                        Candidate Signature &amp; Date:
-                                                    </span>
-                                                    <span
-                                                        className="w-44 border-b inline-block"
-                                                        style={{ borderColor: sheetPrimary }}
-                                                    />
-                                                </div>
-                                                {encodedPreviewBarcode && (
-                                                    <div className="mt-1 pt-2 border-t border-slate-200 flex flex-col items-center">
-                                                        <div className="w-full max-w-[300px] bg-white px-2 py-1 border border-slate-200 rounded">
-                                                            <svg
-                                                                viewBox={`0 0 ${encodedPreviewBarcode.totalModules} 28`}
-                                                                preserveAspectRatio="none"
-                                                                className="w-full h-10 block"
-                                                                aria-label={`Code 128 barcode ${previewCandidate.barcode}`}
-                                                            >
-                                                                <rect
-                                                                    x={0}
-                                                                    y={0}
-                                                                    width={encodedPreviewBarcode.totalModules}
-                                                                    height={28}
-                                                                    fill="#FFFFFF"
-                                                                />
-                                                                {encodedPreviewBarcode.bars.map((bar, idx) => (
+
+                                                {candidatePreviewQr && (
+                                                    <div className="shrink-0 flex flex-col items-center justify-center bg-white px-2 py-1.5 border border-slate-200 rounded-lg">
+                                                        <svg
+                                                            width={84}
+                                                            height={84}
+                                                            viewBox={`-1 -1 ${candidatePreviewQr.size + 2} ${candidatePreviewQr.size + 2}`}
+                                                            className="block"
+                                                            aria-label={`Candidate QR ${previewCandidate.admissionNumber}`}
+                                                        >
+                                                            <rect
+                                                                x={-1}
+                                                                y={-1}
+                                                                width={candidatePreviewQr.size + 2}
+                                                                height={candidatePreviewQr.size + 2}
+                                                                fill="#FFFFFF"
+                                                            />
+                                                            {Array.from({
+                                                                length:
+                                                                    candidatePreviewQr.size *
+                                                                    candidatePreviewQr.size,
+                                                            }).map((_, idx) =>
+                                                                candidatePreviewQr.data[idx] ? (
                                                                     <rect
                                                                         key={idx}
-                                                                        x={bar.x}
-                                                                        y={0}
-                                                                        width={bar.w}
-                                                                        height={28}
+                                                                        x={
+                                                                            idx %
+                                                                            candidatePreviewQr.size
+                                                                        }
+                                                                        y={Math.floor(
+                                                                            idx /
+                                                                                candidatePreviewQr.size
+                                                                        )}
+                                                                        width={1.03}
+                                                                        height={1.03}
                                                                         fill="#000000"
                                                                     />
-                                                                ))}
-                                                            </svg>
-                                                            <div className="text-center font-mono text-[10px] font-black tracking-widest text-slate-900 mt-0.5">
-                                                                {previewCandidate.barcode}
-                                                            </div>
-                                                        </div>
+                                                                ) : null
+                                                            )}
+                                                        </svg>
+                                                        <span className="font-mono text-[8px] font-black tracking-wider text-slate-700 mt-0.5">
+                                                            CANDIDATE EXAM QR
+                                                        </span>
                                                     </div>
                                                 )}
-                                            </>
+                                            </div>
                                         ) : (
                                             <>
                                                 <div className="flex items-center justify-between border-b border-dashed border-slate-300 pb-1.5">

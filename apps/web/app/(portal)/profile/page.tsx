@@ -24,7 +24,7 @@ export default async function ProfilePage() {
 
     let isDemo = false;
     let roleTitle: string | undefined = undefined;
-    let institutionName = "SchMgtPortal";
+    let institutionName = "GenAlpha OMR";
     let themePrimary = "#1d4ed8";
     let createdAtStr = "—";
     let mustChangePassword = false;

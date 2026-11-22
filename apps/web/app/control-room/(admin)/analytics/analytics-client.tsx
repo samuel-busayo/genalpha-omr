@@ -119,7 +119,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
     return (
         <div className="space-y-8 animate-in fade-in duration-500 pb-20">
             {/* Modal for Detailed Breakdown */}
-            <Dialog open={!!selectedSchool} onOpenChange={(open) => !open && setSelectedSchool(null)}>
+            <Dialog open={!!selectedSchool} onOpenChange={(open: boolean) => !open && setSelectedSchool(null)}>
                 <DialogContent className="sm:max-w-[600px] h-[90vh] bg-white rounded-3xl border-none shadow-2xl p-0 overflow-hidden flex flex-col">
                     {selectedSchool && (
                         <div className="flex flex-col h-full">
@@ -144,7 +144,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
                                     <DialogDescription className="sr-only">
                                         Detailed analytical breakdown for {selectedSchool.name}
                                     </DialogDescription>
-                                    <p className="text-primary-foreground/70 font-mono text-sm mt-1">{selectedSchool.subdomain}.schmgtportal.com</p>
+                                    <p className="text-primary-foreground/70 font-mono text-sm mt-1">{selectedSchool.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</p>
                                 </div>
                             </div>
 
@@ -168,7 +168,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
                                     </div>
                                     <div className="space-y-1">
                                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Domain Name</p>
-                                        <p className="text-sm font-bold text-primary">{selectedSchool.subdomain}.schmgtportal.com</p>
+                                        <p className="text-sm font-bold text-primary">{selectedSchool.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</p>
                                     </div>
                                     <div className="space-y-1">
                                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Total Number of Users</p>
@@ -351,7 +351,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
                                         <CardTitle className="text-base font-black text-slate-900 group-hover:text-primary transition-colors line-clamp-1 uppercase">
                                             {school.name}
                                         </CardTitle>
-                                        <p className="text-[10px] font-mono text-slate-400 lowercase">{school.subdomain}.schmgtportal.com</p>
+                                        <p className="text-[10px] font-mono text-slate-400 lowercase">{school.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</p>
                                     </div>
                                     <div 
                                         onClick={(e) => {

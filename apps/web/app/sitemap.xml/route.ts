@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 
 const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN
   ? `https://${process.env.NEXT_PUBLIC_ROOT_DOMAIN}`
-  : "https://genalphaomr.com";
+  : "https://genalphaedtech.com";
 
-const DEMO_DOMAIN = "https://demo.genalphaomr.com";
+const DEMO_DOMAIN = `https://demo.${process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}`;
 
 // Helper to format dates consistently
 const now = new Date().toISOString();
@@ -29,7 +29,7 @@ export async function GET() {
 
     GenAlpha OMR is a SaaS school management platform that
     instantly provisions private, dedicated portals for schools.
-    Each school gets its own subdomain (e.g. myschool.genalphaomr.com)
+    Each school gets its own subdomain (e.g. myschool.genalphaedtech.com)
     with role-based access for Directors, Admins, and Examiners.
 
     This index points to two separate sitemaps:

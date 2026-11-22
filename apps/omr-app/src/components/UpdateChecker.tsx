@@ -38,7 +38,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.3");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.4");
     const [isDownloading, setIsDownloading] = useState(false);
 
     const isIOS =
@@ -56,7 +56,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 if (isMounted && v) setCurrentVersion(v);
             })
             .catch(() => {
-                // Keep 0.0.3 fallback
+                // Keep 0.0.4 fallback
             });
         return () => {
             isMounted = false;
@@ -78,7 +78,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.3";
+            let current = currentVersion || "0.0.4";
             try {
                 current = await getVersion();
                 setCurrentVersion(current);
@@ -90,7 +90,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             const endpointsToTry = deduplicateEndpointUrls([
                 ENDPOINTS.version,
                 `${portalBase}/api/omr/version`,
-                ...(!IS_DEV_BUILD ? ["https://genalphaomr.com/api/omr/version"] : []),
+                ...(!IS_DEV_BUILD ? ["https://genalphaedtech.com/api/omr/version"] : []),
             ]);
 
             const fetchWithTimeout = async (url: string): Promise<VersionInfo> => {

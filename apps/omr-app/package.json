@@ -1,7 +1,7 @@
 {
   "name": "omr-app",
   "private": true,
-  "version": "0.0.3",
+  "version": "0.0.4",
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
@@ -24,6 +24,7 @@
     "@tauri-apps/plugin-sql": "^2.4.0",
     "@tauri-apps/plugin-store": "^2.4.2",
     "autoprefixer": "^10.6.1",
+    "jsqr": "^1.4.0",
     "lucide-react": "^1.61.0",
     "postcss": "^8.4.31",
     "react": "^19.2.0",
@@ -35,12 +36,12 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@types/node": "^22.19.15",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "@types/uuid": "^10.0.0",
     "@vitejs/plugin-react": "^4.6.0",
     "qrcode": "^1.5.4",
-    "@types/qrcode": "^1.5.6",
     "typescript": "~5.8.3",
     "vite": "^7.3.2",
     "vitest": "^5.1.0"

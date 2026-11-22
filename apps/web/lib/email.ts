@@ -1,15 +1,103 @@
 import { Resend } from "resend";
 
+const DEFAULT_FROM = "GenAlpha OMR <noreply@genalphaedtech.com>";
+const FALLBACK_ONBOARDING_FROM = "GenAlpha OMR <onboarding@resend.dev>";
+const DEFAULT_REPLY_TO = "genalphaedtechltd@gmail.com";
+const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
+
+export interface EmailDispatchResult {
+    success: boolean;
+    id?: string;
+    error?: string;
+}
+
 // Lazy-loaded so the Resend client is never instantiated at build time
 function getResend() {
-    if (!process.env.RESEND_API_KEY) {
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    if (!apiKey) {
         console.warn("[Email] RESEND_API_KEY is not set — emails will be skipped.");
         return null;
     }
-    return new Resend(process.env.RESEND_API_KEY);
+    return new Resend(apiKey);
 }
-const FROM = "SchMgtPortal <noreply@schmgtportal.com>";
-const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "schmgtportal.com";
+
+function getSenderAddress(): string {
+    return process.env.EMAIL_FROM?.trim() || DEFAULT_FROM;
+}
+
+function getReplyToAddress(): string {
+    return process.env.EMAIL_REPLY_TO?.trim() || DEFAULT_REPLY_TO;
+}
+
+async function dispatchEmail({
+    to,
+    subject,
+    html,
+    context,
+}: {
+    to: string | string[];
+    subject: string;
+    html: string;
+    context: string;
+}): Promise<EmailDispatchResult> {
+    const resend = getResend();
+    if (!resend) {
+        return { success: false, error: "RESEND_API_KEY is not configured." };
+    }
+
+    const recipients = (Array.isArray(to) ? to : [to])
+        .map((addr) => String(addr || "").trim())
+        .filter(Boolean);
+    if (recipients.length === 0) {
+        return { success: false, error: "No valid recipient email address provided." };
+    }
+
+    const from = getSenderAddress();
+    const replyTo = getReplyToAddress();
+
+    try {
+        const { data, error } = await resend.emails.send({
+            from,
+            to: recipients,
+            replyTo,
+            subject,
+            html,
+        });
+
+        if (error) {
+            const errMsg = error.message || JSON.stringify(error);
+            console.error(`[Email] ${context} rejected by Resend (from=${from}):`, error);
+
+            const isUnverifiedDomain =
+                /domain.*not verified|not a verified|verify your domain/i.test(errMsg) &&
+                !from.toLowerCase().includes("onboarding@resend.dev");
+
+            if (isUnverifiedDomain) {
+                console.warn(
+                    `[Email] ${context}: Sender domain in "${from}" is not yet verified in Resend DNS. Retrying via ${FALLBACK_ONBOARDING_FROM}...`
+                );
+                const retry = await resend.emails.send({
+                    from: FALLBACK_ONBOARDING_FROM,
+                    to: recipients,
+                    replyTo,
+                    subject,
+                    html,
+                });
+                if (!retry.error && retry.data?.id) {
+                    return { success: true, id: retry.data.id };
+                }
+                console.error(`[Email] ${context} fallback via onboarding@resend.dev also failed:`, retry.error);
+            }
+
+            return { success: false, error: errMsg };
+        }
+
+        return { success: true, id: data?.id };
+    } catch (err: any) {
+        console.error(`[Email] ${context} exception:`, err);
+        return { success: false, error: err?.message || "Unexpected email dispatch error" };
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Welcome email for a newly registered School Admin (self-service signup)
@@ -26,17 +114,13 @@ export async function sendSchoolWelcomeEmail({
     schoolName: string;
     subdomain: string;
     loginUrl: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [adminEmail],
-            subject: `🎉 Your ${schoolName} Portal is Ready!`,
-            html: buildSchoolWelcomeHtml({ adminName, schoolName, subdomain, loginUrl }),
-        });
-    } catch (err) {
-        console.error("[Email] sendSchoolWelcomeEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [adminEmail],
+        subject: `🎉 Your ${schoolName} Portal is Ready!`,
+        html: buildSchoolWelcomeHtml({ adminName, schoolName, subdomain, loginUrl }),
+        context: "sendSchoolWelcomeEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -54,17 +138,13 @@ export async function sendDirectorWelcomeEmail({
     institutionName: string;
     subdomain: string;
     loginUrl: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [directorEmail],
-            subject: `🏛️ Welcome Director — ${institutionName} Multi-Campus Portal is Ready!`,
-            html: buildDirectorWelcomeHtml({ directorName, institutionName, subdomain, loginUrl }),
-        });
-    } catch (err) {
-        console.error("[Email] sendDirectorWelcomeEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [directorEmail],
+        subject: `🏛️ Welcome Director — ${institutionName} Multi-Campus Portal is Ready!`,
+        html: buildDirectorWelcomeHtml({ directorName, institutionName, subdomain, loginUrl }),
+        context: "sendDirectorWelcomeEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,17 +158,13 @@ export async function sendPasswordResetEmail({
     recipientEmail: string;
     recipientName: string;
     resetLink: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [recipientEmail],
-            subject: "Reset Your SchMgtPortal Password",
-            html: buildPasswordResetHtml({ recipientName, resetLink }),
-        });
-    } catch (err) {
-        console.error("[Email] sendPasswordResetEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [recipientEmail],
+        subject: "Reset Your GenAlpha OMR Password",
+        html: buildPasswordResetHtml({ recipientName, resetLink }),
+        context: "sendPasswordResetEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -104,17 +180,13 @@ export async function sendSchoolSuspensionEmail({
     adminEmail: string;
     schoolName: string;
     reason: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [adminEmail],
-            subject: `Action Required: ${schoolName} Portal Suspended`,
-            html: buildSchoolSuspensionHtml({ adminName, schoolName, reason }),
-        });
-    } catch (err) {
-        console.error("[Email] sendSchoolSuspensionEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [adminEmail],
+        subject: `Action Required: ${schoolName} Portal Suspended`,
+        html: buildSchoolSuspensionHtml({ adminName, schoolName, reason }),
+        context: "sendSchoolSuspensionEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -130,17 +202,13 @@ export async function sendSchoolUnsuspendEmail({
     adminEmail: string;
     schoolName: string;
     loginUrl: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [adminEmail],
-            subject: `Good News: ${schoolName} Portal Reactivated`,
-            html: buildSchoolUnsuspendHtml({ adminName, schoolName, loginUrl }),
-        });
-    } catch (err) {
-        console.error("[Email] sendSchoolUnsuspendEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [adminEmail],
+        subject: `Good News: ${schoolName} Portal Reactivated`,
+        html: buildSchoolUnsuspendHtml({ adminName, schoolName, loginUrl }),
+        context: "sendSchoolUnsuspendEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -156,26 +224,22 @@ export async function sendProfileUpdateEmail({
     userEmail: string;
     emailChanged: boolean;
     passwordChanged: boolean;
-}) {
-    try {
-        let updateSubject = "Security Alert: Your Profile was Updated";
-        if (emailChanged && passwordChanged) {
-            updateSubject = "Security Alert: Your Email & Password were Updated";
-        } else if (emailChanged) {
-            updateSubject = "Security Alert: Your Email was Updated";
-        } else if (passwordChanged) {
-            updateSubject = "Security Alert: Your Password was Updated";
-        }
-
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [userEmail],
-            subject: updateSubject,
-            html: buildProfileUpdateHtml({ userName, emailChanged, passwordChanged }),
-        });
-    } catch (err) {
-        console.error("[Email] sendProfileUpdateEmail failed:", err);
+}): Promise<EmailDispatchResult> {
+    let updateSubject = "Security Alert: Your Profile was Updated";
+    if (emailChanged && passwordChanged) {
+        updateSubject = "Security Alert: Your Email & Password were Updated";
+    } else if (emailChanged) {
+        updateSubject = "Security Alert: Your Email was Updated";
+    } else if (passwordChanged) {
+        updateSubject = "Security Alert: Your Password was Updated";
     }
+
+    return dispatchEmail({
+        to: [userEmail],
+        subject: updateSubject,
+        html: buildProfileUpdateHtml({ userName, emailChanged, passwordChanged }),
+        context: "sendProfileUpdateEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -189,17 +253,13 @@ export async function sendSchoolDeletionEmail({
     adminName: string;
     adminEmail: string;
     schoolName: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [adminEmail],
-            subject: `Notice: ${schoolName} Portal Deleted`,
-            html: buildSchoolDeletionHtml({ adminName, schoolName }),
-        });
-    } catch (err) {
-        console.error("[Email] sendSchoolDeletionEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [adminEmail],
+        subject: `Notice: ${schoolName} Portal Deleted`,
+        html: buildSchoolDeletionHtml({ adminName, schoolName }),
+        context: "sendSchoolDeletionEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -215,17 +275,13 @@ export async function sendNewsletterEmail({
     recipientName: string;
     subject: string;
     htmlContent: string;
-}) {
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [recipientEmail],
-            subject: subject,
-            html: buildNewsletterHtml({ recipientName, htmlContent }),
-        });
-    } catch (err) {
-        console.error("[Email] sendNewsletterEmail failed:", err);
-    }
+}): Promise<EmailDispatchResult> {
+    return dispatchEmail({
+        to: [recipientEmail],
+        subject,
+        html: buildNewsletterHtml({ recipientName, htmlContent }),
+        context: "sendNewsletterEmail",
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -252,13 +308,13 @@ function buildSchoolWelcomeHtml({
       <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
         <!-- Header -->
         <tr><td style="background:linear-gradient(135deg,#6d28d9,#4f46e5);padding:40px 48px;text-align:center;">
-          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">SchMgtPortal</h1>
-          <p style="color:#c4b5fd;margin:6px 0 0;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">School Management System</p>
+          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">GenAlpha OMR</h1>
+          <p style="color:#c4b5fd;margin:6px 0 0;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">Optical Mark Recognition Portal</p>
         </td></tr>
         <!-- Body -->
         <tr><td style="padding:48px;">
           <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">🎉 Your portal is live!</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, congratulations! <strong>${schoolName}</strong>'s school management portal has been successfully provisioned and is ready to use.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, congratulations! <strong>${schoolName}</strong>'s GenAlpha OMR portal has been successfully provisioned and is ready to use.</p>
           
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:24px;margin:0 0 28px;">
             <p style="color:#64748b;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 12px;">Your Portal Details</p>
@@ -272,11 +328,11 @@ function buildSchoolWelcomeHtml({
             <a href="${loginUrl}" style="display:inline-block;background:linear-gradient(135deg,#6d28d9,#4f46e5);color:#ffffff;text-decoration:none;padding:14px 36px;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:0.05em;">Access Your Portal →</a>
           </div>
 
-          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you did not create this account, please disregard this email. For support, contact us at support@schmgtportal.com</p>
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you did not create this account, please disregard this email. For support, contact us at support@${ROOT_DOMAIN}</p>
         </td></tr>
         <!-- Footer -->
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal · All rights reserved</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · All rights reserved</p>
         </td></tr>
       </table>
     </td></tr>
@@ -298,20 +354,20 @@ function buildDirectorWelcomeHtml({
 }): string {
     return `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><title>Welcome to SchMgtPortal</title></head>
+<head><meta charset="UTF-8"><title>Welcome to GenAlpha OMR</title></head>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:40px 0;">
     <tr><td align="center">
       <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
         <!-- Header -->
         <tr><td style="background:linear-gradient(135deg,#0f172a,#1e3a8a);padding:40px 48px;text-align:center;">
-          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">SchMgtPortal Executive</h1>
+          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">GenAlpha OMR Executive</h1>
           <p style="color:#93c5fd;margin:6px 0 0;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">Multi-Campus Institution Management</p>
         </td></tr>
         <!-- Body -->
         <tr><td style="padding:48px;">
           <h2 style="color:#0f172a;font-size:22px;font-weight:700;margin:0 0 8px;">🏛️ Welcome, School Director!</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${directorName}</strong>, congratulations on setting up <strong>${institutionName}</strong>'s institutional multi-campus network on SchMgtPortal.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${directorName}</strong>, congratulations on setting up <strong>${institutionName}</strong>'s institutional multi-campus network on GenAlpha OMR.</p>
           
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:24px;margin:0 0 28px;">
             <p style="color:#64748b;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 12px;">Executive Gateway Details</p>
@@ -331,11 +387,11 @@ function buildDirectorWelcomeHtml({
             <a href="${loginUrl}" style="display:inline-block;background:linear-gradient(135deg,#0f172a,#2563eb);color:#ffffff;text-decoration:none;padding:14px 36px;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:0.05em;">Access Director Portal →</a>
           </div>
 
-          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you did not initiate this registration, please disregard this email or contact support@schmgtportal.app.</p>
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you did not initiate this registration, please disregard this email or contact support@${ROOT_DOMAIN}.</p>
         </td></tr>
         <!-- Footer -->
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal · All rights reserved</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · All rights reserved</p>
         </td></tr>
       </table>
     </td></tr>
@@ -360,27 +416,27 @@ function buildPasswordResetHtml({
       <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
         <!-- Header -->
         <tr><td style="background:linear-gradient(135deg,#6d28d9,#4f46e5);padding:40px 48px;text-align:center;">
-          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">SchMgtPortal</h1>
+          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">GenAlpha OMR</h1>
           <p style="color:#c4b5fd;margin:6px 0 0;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">Password Reset Request</p>
         </td></tr>
         <!-- Body -->
         <tr><td style="padding:48px;">
           <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">Reset your password 🔐</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${recipientName}</strong>, we received a request to reset the password for your SchMgtPortal account. Click the button below to choose a new password.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${recipientName}</strong>, we received a request to reset the password for your GenAlpha OMR account. Click the button below to choose a new password.</p>
 
           <div style="text-align:center;margin:0 0 28px;">
             <a href="${resetLink}" style="display:inline-block;background:linear-gradient(135deg,#6d28d9,#4f46e5);color:#ffffff;text-decoration:none;padding:14px 36px;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:0.05em;">Reset My Password →</a>
           </div>
 
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px 20px;margin:0 0 24px;">
-            <p style="color:#64748b;font-size:13px;margin:0;">â±ï¸ This link is valid for <strong>1 hour</strong>. After that, you'll need to request a new one.</p>
+            <p style="color:#64748b;font-size:13px;margin:0;">⏱️ This link is valid for <strong>1 hour</strong>. After that, you'll need to request a new one.</p>
           </div>
 
           <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you didn't request a password reset, you can safely ignore this email. Your password will not be changed.</p>
         </td></tr>
         <!-- Footer -->
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal · All rights reserved</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · All rights reserved</p>
         </td></tr>
       </table>
     </td></tr>
@@ -411,7 +467,7 @@ function buildSchoolSuspensionHtml({
         </td></tr>
         <tr><td style="padding:48px;">
           <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">Your portal has been suspended ⚠️</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, this is an automated notice that the SchMgtPortal for <strong>${schoolName}</strong> has been temporarily suspended.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, this is an automated notice that the GenAlpha OMR portal for <strong>${schoolName}</strong> has been temporarily suspended.</p>
 
           <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:24px;margin:0 0 28px;">
             <p style="color:#991b1b;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 12px;">Reason for Suspension</p>
@@ -423,7 +479,7 @@ function buildSchoolSuspensionHtml({
           <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">Contact Support: genalphaedtechltd@gmail.com</p>
         </td></tr>
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR</p>
         </td></tr>
       </table>
     </td></tr>
@@ -454,7 +510,7 @@ function buildSchoolUnsuspendHtml({
         </td></tr>
         <tr><td style="padding:48px;">
           <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">Your access has been restored 🎉</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, the suspension on the SchMgtPortal for <strong>${schoolName}</strong> has been officially lifted.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, the suspension on the GenAlpha OMR portal for <strong>${schoolName}</strong> has been officially lifted.</p>
 
           <p style="color:#475569;font-size:14px;line-height:1.7;margin:0 0 24px;">You and your staff can now log in and resume using the portal normally. All of your data has been safely preserved during the suspension period.</p>
 
@@ -465,7 +521,7 @@ function buildSchoolUnsuspendHtml({
           <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you have any questions, please contact our support team at genalphaedtechltd@gmail.com</p>
         </td></tr>
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR</p>
         </td></tr>
       </table>
     </td></tr>
@@ -493,7 +549,7 @@ function buildSchoolDeletionHtml({
         </td></tr>
         <tr><td style="padding:48px;">
           <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">Portal permanently deleted</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, this is an automated notice that the SchMgtPortal for <strong>${schoolName}</strong> has been permanently purged from our systems.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${adminName}</strong>, this is an automated notice that the GenAlpha OMR portal for <strong>${schoolName}</strong> has been permanently purged from our systems.</p>
 
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px 20px;margin:0 0 24px;">
             <p style="color:#64748b;font-size:13px;margin:0;">All data including student records, exams, and staff profiles have been securely erased and cannot be recovered.</p>
@@ -518,13 +574,13 @@ function buildNewsletterHtml({
 }) {
     return `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>SchMgtPortal Update</title></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>GenAlpha OMR Update</title></head>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:40px 0;">
     <tr><td align="center">
       <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
         <tr><td style="background:linear-gradient(135deg,#6d28d9,#4f46e5);padding:30px 48px;text-align:left;">
-          <h1 style="color:#ffffff;margin:0;font-size:20px;font-weight:800;letter-spacing:-0.5px;">SchMgtPortal Update</h1>
+          <h1 style="color:#ffffff;margin:0;font-size:20px;font-weight:800;letter-spacing:-0.5px;">GenAlpha OMR Update</h1>
         </td></tr>
         <tr><td style="padding:40px 48px;">
           <p style="color:#1e293b;font-size:15px;line-height:1.7;margin:0 0 24px;font-weight:600;">Hi ${recipientName},</p>
@@ -534,10 +590,10 @@ function buildNewsletterHtml({
           </div>
 
           <hr style="border:0;border-top:1px solid #e2e8f0;margin:32px 0;" />
-          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">This email was sent to you because you are an administrator of a registered school on SchMgtPortal.</p>
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">This email was sent to you because you are an administrator of a registered school on GenAlpha OMR.</p>
         </td></tr>
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal · All rights reserved</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · All rights reserved</p>
         </td></tr>
       </table>
     </td></tr>
@@ -572,7 +628,7 @@ function buildProfileUpdateHtml({
         </td></tr>
         <tr><td style="padding:48px;">
           <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">Your profile was recently updated</h2>
-          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${userName}</strong>, this is an automated security notice to let you know that changes were recently made to your SchMgtPortal account.</p>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${userName}</strong>, this is an automated security notice to let you know that changes were recently made to your GenAlpha OMR account.</p>
 
           <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:24px;margin:0 0 28px;">
             <p style="color:#1e3a8a;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 12px;">What was changed:</p>
@@ -586,7 +642,7 @@ function buildProfileUpdateHtml({
           <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">Contact Support: genalphaedtechltd@gmail.com</p>
         </td></tr>
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR</p>
         </td></tr>
       </table>
     </td></tr>
@@ -614,18 +670,14 @@ export async function sendAdminWelcomeEmail({
     onboarderName: string;
     onboarderRole: string;
     tempPassword: string;
-}) {
+}): Promise<EmailDispatchResult> {
     const loginUrl = `https://${subdomain}.${ROOT_DOMAIN}/login`;
-    try {
-        await getResend()?.emails.send({
-            from: FROM,
-            to: [adminEmail],
-            subject: `🛡️ Welcome to ${schoolName} Admin Portal!`,
-            html: buildAdminWelcomeHtml({ adminName, schoolName, loginUrl, onboarderName, onboarderRole, tempPassword }),
-        });
-    } catch (err) {
-        console.error("[Email] sendAdminWelcomeEmail failed:", err);
-    }
+    return dispatchEmail({
+        to: [adminEmail],
+        subject: `🛡️ Welcome to ${schoolName} Admin Portal!`,
+        html: buildAdminWelcomeHtml({ adminName, schoolName, loginUrl, onboarderName, onboarderRole, tempPassword }),
+        context: "sendAdminWelcomeEmail",
+    });
 }
 
 function buildAdminWelcomeHtml({
@@ -676,11 +728,202 @@ function buildAdminWelcomeHtml({
             <a href="${loginUrl}" style="display:inline-block;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#ffffff;text-decoration:none;padding:14px 36px;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:0.05em;">Access Admin Portal →</a>
           </div>
   
-          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you did not expect this administrative account setup, please contact the school management or SchMgtPortal support immediately.</p>
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">If you did not expect this administrative account setup, please contact the school management or GenAlpha OMR support immediately.</p>
         </td></tr>
         <!-- Footer -->
         <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
-          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} SchMgtPortal · Powered by SchMgtPortal Engine</p>
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · Powered by GenAlpha OMR Engine</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Welcome email for a newly created OMR Examiner
+// ─────────────────────────────────────────────────────────────────────────────
+export async function sendExaminerWelcomeEmail({
+    examinerName,
+    examinerEmail,
+    examinerCode,
+    schoolName,
+    subdomain,
+    tempPassword,
+}: {
+    examinerName: string;
+    examinerEmail: string;
+    examinerCode: string;
+    schoolName: string;
+    subdomain: string;
+    tempPassword: string;
+}): Promise<EmailDispatchResult> {
+    const loginUrl = `https://${subdomain}.${ROOT_DOMAIN}/login`;
+    return dispatchEmail({
+        to: [examinerEmail],
+        subject: `📱 Your ${schoolName} OMR Examiner Account is Ready (${examinerCode})`,
+        html: buildExaminerWelcomeHtml({
+            examinerName,
+            examinerCode,
+            schoolName,
+            subdomain,
+            loginUrl,
+            tempPassword,
+        }),
+        context: "sendExaminerWelcomeEmail",
+    });
+}
+
+function buildExaminerWelcomeHtml({
+    examinerName,
+    examinerCode,
+    schoolName,
+    subdomain,
+    loginUrl,
+    tempPassword,
+}: {
+    examinerName: string;
+    examinerCode: string;
+    schoolName: string;
+    subdomain: string;
+    loginUrl: string;
+    tempPassword: string;
+}) {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Welcome OMR Examiner</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:40px 0;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
+        <tr><td style="background:linear-gradient(135deg,#0f172a,#1d4ed8);padding:40px 48px;text-align:center;">
+          <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:800;letter-spacing:-0.5px;">${schoolName}</h1>
+          <p style="color:#93c5fd;margin:6px 0 0;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">GenAlpha OMR Examiner Onboarding</p>
+        </td></tr>
+        <tr><td style="padding:48px;">
+          <h2 style="color:#1e293b;font-size:22px;font-weight:700;margin:0 0 8px;">Your Examiner Account is Active 📱</h2>
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 24px;">Hi <strong>${examinerName}</strong>, you have been registered as an Authorized OMR Examiner for <strong>${schoolName}</strong>.</p>
+          
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:24px;margin:0 0 28px;">
+            <p style="color:#1e3a8a;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 12px;">🔑 Mobile & Web Examiner Credentials</p>
+            <p style="color:#475569;font-size:14px;margin:0 0 8px;"><strong>School Subdomain:</strong> <code style="font-family:monospace;font-weight:700;color:#1d4ed8;">${subdomain}</code> (${subdomain}.${ROOT_DOMAIN})</p>
+            <p style="color:#475569;font-size:14px;margin:0 0 8px;"><strong>Examiner Code:</strong> <code style="font-family:monospace;font-size:15px;font-weight:700;background:#e0f2fe;padding:2px 6px;border-radius:4px;color:#0369a1;">${examinerCode}</code></p>
+            <p style="color:#475569;font-size:14px;margin:0 0 8px;"><strong>Temporary Password:</strong> <code style="font-family:monospace;font-size:15px;font-weight:700;background:#e0f2fe;padding:2px 6px;border-radius:4px;color:#0369a1;">${tempPassword}</code></p>
+            <p style="color:#475569;font-size:14px;margin:0;"><strong>Portal URL:</strong> <a href="${loginUrl}" style="color:#2563eb;text-decoration:none;font-weight:600;">${loginUrl}</a></p>
+          </div>
+
+          <div style="text-align:center;margin:0 0 28px;">
+            <a href="${loginUrl}" style="display:inline-block;background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#ffffff;text-decoration:none;padding:14px 36px;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:0.05em;">Open Examiner Portal →</a>
+          </div>
+  
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">Use these same credentials to sign in on the GenAlpha OMR Mobile Scanner app.</p>
+        </td></tr>
+        <tr><td style="background:#f8fafc;padding:24px 48px;border-top:1px solid #e2e8f0;text-align:center;">
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · GenAlpha EdTech Solution LTD.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Notification email when an Admin rejects a graded OMR script for re-grading
+// ─────────────────────────────────────────────────────────────────────────────
+export async function sendOmrScriptRejectedEmail({
+    examinerName,
+    examinerEmail,
+    schoolName,
+    subdomain,
+    examTitle,
+    examCode,
+    studentName,
+    studentIdentifier,
+    reason,
+    rejectedByName,
+}: {
+    examinerName: string;
+    examinerEmail: string;
+    schoolName: string;
+    subdomain: string;
+    examTitle: string;
+    examCode: string;
+    studentName: string;
+    studentIdentifier: string;
+    reason: string;
+    rejectedByName: string;
+}): Promise<EmailDispatchResult> {
+    const portalSyncUrl = `https://${subdomain}.${ROOT_DOMAIN}/examiner/sync`;
+    return dispatchEmail({
+        to: [examinerEmail],
+        subject: `🔄 Action Required: OMR Script Rejected for Re-Grading (${examCode})`,
+        html: buildOmrScriptRejectedHtml({
+            examinerName,
+            schoolName,
+            examTitle,
+            examCode,
+            studentName,
+            studentIdentifier,
+            reason,
+            rejectedByName,
+            portalSyncUrl,
+        }),
+        context: "sendOmrScriptRejectedEmail",
+    });
+}
+
+function buildOmrScriptRejectedHtml({
+    examinerName,
+    schoolName,
+    examTitle,
+    examCode,
+    studentName,
+    studentIdentifier,
+    reason,
+    rejectedByName,
+    portalSyncUrl,
+}: {
+    examinerName: string;
+    schoolName: string;
+    examTitle: string;
+    examCode: string;
+    studentName: string;
+    studentIdentifier: string;
+    reason: string;
+    rejectedByName: string;
+    portalSyncUrl: string;
+}) {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>OMR Script Rejected for Re-Grading</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:40px 0;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
+        <tr><td style="background:linear-gradient(135deg,#b45309,#d97706);padding:36px 48px;text-align:center;">
+          <h1 style="color:#ffffff;margin:0;font-size:22px;font-weight:800;letter-spacing:-0.5px;">Script Returned for Re-Grading</h1>
+          <p style="color:#fde68a;margin:6px 0 0;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">${schoolName}</p>
+        </td></tr>
+        <tr><td style="padding:44px 48px;">
+          <p style="color:#475569;font-size:15px;line-height:1.7;margin:0 0 20px;">Hi <strong>${examinerName}</strong>, an administrator (<strong>${rejectedByName}</strong>) rejected a graded OMR script and requested that you re-scan/re-grade it.</p>
+          
+          <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:22px;margin:0 0 24px;">
+            <p style="color:#92400e;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 10px;">Script Details</p>
+            <p style="color:#451a03;font-size:14px;margin:0 0 6px;"><strong>Exam:</strong> ${examTitle} (<code style="font-family:monospace;">${examCode}</code>)</p>
+            <p style="color:#451a03;font-size:14px;margin:0 0 6px;"><strong>Candidate:</strong> ${studentName} (<code style="font-family:monospace;">${studentIdentifier}</code>)</p>
+            <p style="color:#991b1b;font-size:14px;margin:10px 0 0;"><strong>Reason:</strong> "${reason}"</p>
+          </div>
+
+          <div style="text-align:center;margin:0 0 24px;">
+            <a href="${portalSyncUrl}" style="display:inline-block;background:linear-gradient(135deg,#b45309,#d97706);color:#ffffff;text-decoration:none;padding:14px 32px;border-radius:10px;font-size:14px;font-weight:700;">View Rejected Scripts Queue →</a>
+          </div>
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:0;">Open the GenAlpha OMR Mobile App or Examiner Sync Portal, navigate to the Rejected Scripts section, and tap <strong>Re-Grade Now</strong>.</p>
+        </td></tr>
+        <tr><td style="background:#f8fafc;padding:20px 48px;border-top:1px solid #e2e8f0;text-align:center;">
+          <p style="color:#94a3b8;font-size:11px;margin:0;">© ${new Date().getFullYear()} GenAlpha OMR · GenAlpha EdTech Solution LTD.</p>
         </td></tr>
       </table>
     </td></tr>

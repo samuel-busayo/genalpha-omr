@@ -9,6 +9,7 @@ import {
     buildStandardSheetGeometry,
     computeOmrBubbleCoordinatesMm,
     encodeCode128B,
+    encodeOmrCandidateQrPayload,
     encodeOmrSheetQrPayload,
     gradeOmrAnswers,
 } from "@repo/omr-core";
@@ -694,6 +695,202 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
         expect(resBarcodeOnly.ok).toBe(true);
         if (resBarcodeOnly.ok) {
             expect(resBarcodeOnly.detectedBarcode).toBe("GA-OMR202-8D64E952");
+        }
+    }, 15000);
+
+    it("decodes 25x25mm Square Candidate Exam QR (GA2) on upright, 180-deg rotated, and mismatched 1080p frames without header QR", async () => {
+        const pxMm = 10;
+        const sheetW = Math.round(210 * pxMm);
+        const sheetH = Math.round(297 * pxMm);
+
+        function renderCandidateSquareQrFrame(opts: {
+            qrExamCode: string;
+            studentIdentifier: string;
+            studentBarcode: string;
+            rotate180?: boolean;
+        }): Uint8ClampedArray {
+            const buf = new Uint8ClampedArray(sheetW * sheetH * 4);
+            for (let i = 0; i < buf.length; i += 4) {
+                buf[i] = 252;
+                buf[i + 1] = 252;
+                buf[i + 2] = 253;
+                buf[i + 3] = 255;
+            }
+            const halfF = OMR_FIDUCIAL_SIZE_MM / 2;
+            for (const pt of Object.values(OMR_FIDUCIAL_CENTERS_MM)) {
+                fillRectRgba(
+                    buf,
+                    sheetW,
+                    sheetH,
+                    (pt.x - halfF) * pxMm,
+                    (pt.y - halfF) * pxMm,
+                    OMR_FIDUCIAL_SIZE_MM * pxMm,
+                    OMR_FIDUCIAL_SIZE_MM * pxMm,
+                    0,
+                    0,
+                    0
+                );
+            }
+
+            const geo = buildStandardSheetGeometry({
+                headerHeightMm: 34,
+                totalQuestions: 50,
+                optionsCount: 4,
+            });
+
+            // Notice: Deliberately NO top-right header QR to verify Candidate Square QR + upside-down recovery alone!
+            // Paint Navy top header visual hint (dark navy strip top-right) + Candidate box white QR tray at exact PDF coords
+            fillRectRgba(buf, sheetW, sheetH, 147 * pxMm, 16 * pxMm, 42.5 * pxMm, 5.8 * pxMm, 15, 23, 42);
+            const trayX = 83.0;
+            const trayY = geo.infoYMm + 7.2;
+            fillRectRgba(buf, sheetW, sheetH, trayX * pxMm, trayY * pxMm, 29.5 * pxMm, 29.8 * pxMm, 255, 255, 255);
+
+            const candPayload = encodeOmrCandidateQrPayload({
+                examCode: opts.qrExamCode,
+                studentIdentifier: opts.studentIdentifier,
+                studentBarcode: opts.studentBarcode,
+            });
+            const qr = QRCode.create(candPayload, { errorCorrectionLevel: "M" });
+            const count = qr.modules.size;
+            const qrSizeMm = 25.0;
+            const cellMm = qrSizeMm / count;
+            const qrOriginX = 85.25;
+            const qrOriginY = geo.infoYMm + 8.0;
+            for (let r = 0; r < count; r++) {
+                for (let c = 0; c < count; c++) {
+                    if (qr.modules.get(r, c)) {
+                        fillRectRgba(
+                            buf,
+                            sheetW,
+                            sheetH,
+                            (qrOriginX + c * cellMm) * pxMm,
+                            (qrOriginY + r * cellMm) * pxMm,
+                            cellMm * pxMm,
+                            cellMm * pxMm,
+                            15,
+                            23,
+                            42
+                        );
+                    }
+                }
+            }
+
+            const camW = 1080;
+            const camH = 1920;
+            const cam = new Uint8ClampedArray(camW * camH * 4);
+            for (let i = 0; i < cam.length; i += 4) {
+                cam[i] = 120;
+                cam[i + 1] = 110;
+                cam[i + 2] = 100;
+                cam[i + 3] = 255;
+            }
+            const sw = camW * 0.84;
+            const sh = sw * (297 / 210);
+            const ox = (camW - sw) / 2;
+            const oy = (camH - sh) / 2;
+            for (let y = 0; y < camH; y++) {
+                const vn = (y - oy) / sh;
+                if (vn < 0 || vn >= 1) continue;
+                for (let x = 0; x < camW; x++) {
+                    const un = (x - ox) / sw;
+                    if (un < 0 || un >= 1) continue;
+                    const su = opts.rotate180 ? 1 - un : un;
+                    const sv = opts.rotate180 ? 1 - vn : vn;
+                    const sx = su * (sheetW - 1.01);
+                    const sy = sv * (sheetH - 1.01);
+                    const ix = sx | 0;
+                    const iy = sy | 0;
+                    const fx = sx - ix;
+                    const fy = sy - iy;
+                    const p00 = (iy * sheetW + ix) * 4;
+                    const p10 = p00 + 4;
+                    const p01 = p00 + sheetW * 4;
+                    const p11 = p01 + 4;
+                    const d = (y * camW + x) * 4;
+                    for (let c = 0; c < 3; c++) {
+                        cam[d + c] = Math.round(
+                            buf[p00 + c]! * (1 - fx) * (1 - fy) +
+                            buf[p10 + c]! * fx * (1 - fy) +
+                            buf[p01 + c]! * (1 - fx) * fy +
+                            buf[p11 + c]! * fx * fy
+                        );
+                    }
+                    cam[d + 3] = 255;
+                }
+            }
+            return cam;
+        }
+
+        const uprightFrame = renderCandidateSquareQrFrame({
+            qrExamCode: "OMR-2026-0001",
+            studentIdentifier: "ADM-2026-042",
+            studentBarcode: "GA-OMR202-8D64E952",
+        });
+        const uprightRes = await processOmrSheetFrame({
+            rgba: uprightFrame,
+            width: 1080,
+            height: 1920,
+            forceProcess: true,
+            expectedExam: {
+                examCode: "OMR-2026-0001",
+                totalQuestions: 50,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+            },
+        });
+        expect(uprightRes.ok).toBe(true);
+        if (uprightRes.ok) {
+            expect(uprightRes.isUpsideDownFixed).toBe(false);
+            expect(uprightRes.detectedStudentIdentifier).toBe("ADM-2026-042");
+            expect(uprightRes.detectedBarcode).toBe("GA-OMR202-8D64E952");
+            expect(uprightRes.qrExamMismatch).toBeNull();
+        }
+
+        const rotatedFrame = renderCandidateSquareQrFrame({
+            qrExamCode: "OMR-2026-0001",
+            studentIdentifier: "ADM-2026-042",
+            studentBarcode: "GA-OMR202-8D64E952",
+            rotate180: true,
+        });
+        const rotatedRes = await processOmrSheetFrame({
+            rgba: rotatedFrame,
+            width: 1080,
+            height: 1920,
+            forceProcess: true,
+            expectedExam: {
+                examCode: "OMR-2026-0001",
+                totalQuestions: 50,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+            },
+        });
+        expect(rotatedRes.ok).toBe(true);
+        if (rotatedRes.ok) {
+            expect(rotatedRes.isUpsideDownFixed).toBe(true);
+            expect(rotatedRes.detectedStudentIdentifier).toBe("ADM-2026-042");
+            expect(rotatedRes.detectedBarcode).toBe("GA-OMR202-8D64E952");
+        }
+
+        const mismatchFrame = renderCandidateSquareQrFrame({
+            qrExamCode: "OTHER-EXAM-999",
+            studentIdentifier: "ADM-2026-042",
+            studentBarcode: "GA-OMR202-8D64E952",
+        });
+        const mismatchRes = await processOmrSheetFrame({
+            rgba: mismatchFrame,
+            width: 1080,
+            height: 1920,
+            forceProcess: true,
+            expectedExam: {
+                examCode: "OMR-2026-0001",
+                totalQuestions: 50,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+            },
+        });
+        expect(mismatchRes.ok).toBe(true);
+        if (mismatchRes.ok) {
+            expect(mismatchRes.qrExamMismatch).toContain("OTHER-EXAM-999");
         }
     }, 15000);
 });

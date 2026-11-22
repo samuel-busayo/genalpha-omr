@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
-import { formatOmrDuration } from "@/lib/omr-sheet-pdf";
+import { formatOmrDuration } from "@/lib/utils";
 import {
   AlertTriangle,
   ArrowRight,
@@ -186,7 +186,7 @@ export function ExaminerExamCard({
               className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white hover:opacity-95 transition shadow-sm"
               style={accentColor ? { backgroundColor: accentColor } : undefined}
             >
-              <span>Inspect &amp; Print Sheets</span>
+              <span>Inspect Exam &amp; Roster</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -331,10 +331,10 @@ export function ExaminerExamCard({
               View Sync Logs &rarr;
             </Link>
             <Link
-              href={`/examiner/exams/${exam.id}?tab=sheets`}
+              href={`/examiner/exams/${exam.id}`}
               className="font-semibold text-primary hover:underline"
             >
-              Export Bubble Sheets &rarr;
+              View Exam &amp; Roster &rarr;
             </Link>
           </div>
         </div>

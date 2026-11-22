@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Render startup script — fast path: only migrations + server start
+# Render startup script — schema sync & Companion API launch
 set -o errexit
 
-echo "[startup] Running database migrations..."
-cd /opt/render/project/src
-npx prisma db push --schema=packages/db/prisma/schema.prisma --accept-data-loss || npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma
-echo "[startup] Migrations complete."
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
 
-echo "[startup] Starting OMR API server..."
+echo "[startup] Synchronizing database schema (Prisma 6.19.3)..."
+if [ -d "packages/db/prisma/migrations" ] && [ "$(ls -A packages/db/prisma/migrations 2>/dev/null)" ]; then
+  npx prisma@6.19.3 migrate deploy --schema=packages/db/prisma/schema.prisma
+else
+  npx prisma@6.19.3 db push --schema=packages/db/prisma/schema.prisma
+fi
+echo "[startup] Database schema synchronized."
+
+echo "[startup] Starting GenAlpha OMR Companion API..."
 node apps/api/dist/server.js
 

@@ -8,7 +8,7 @@ export async function GET(req: Request) {
     const portalBase =
         (process.env.NEXT_PUBLIC_PORTAL_URL || "").trim() ||
         `${requestUrl.protocol}//${requestUrl.host}` ||
-        "https://genalphaomr.com";
+        "https://genalphaedtech.com";
 
     const info = getOmrAppReleaseInfo(portalBase);
 

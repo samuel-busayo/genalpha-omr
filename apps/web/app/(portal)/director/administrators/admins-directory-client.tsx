@@ -424,7 +424,7 @@ export function AdminsDirectoryClient({
             </div>
 
             {/* Full Profile Modal */}
-            <Dialog open={Boolean(selectedAdmin)} onOpenChange={(open) => !open && setSelectedAdmin(null)}>
+            <Dialog open={Boolean(selectedAdmin)} onOpenChange={(open: boolean) => !open && setSelectedAdmin(null)}>
                 <DialogContent className="sm:max-w-[520px] rounded-2xl">
                     {selectedAdmin && (
                         <>

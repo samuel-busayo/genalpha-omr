@@ -27934,6 +27934,10 @@ export namespace Prisma {
     flaggedForReview: boolean | null
     scanImageUrl: string | null
     status: string | null
+    rejectionReason: string | null
+    rejectedAt: Date | null
+    rejectedById: string | null
+    rejectedByName: string | null
     createdAt: Date | null
     updatedAt: Date | null
   }
@@ -27961,6 +27965,10 @@ export namespace Prisma {
     flaggedForReview: boolean | null
     scanImageUrl: string | null
     status: string | null
+    rejectionReason: string | null
+    rejectedAt: Date | null
+    rejectedById: string | null
+    rejectedByName: string | null
     createdAt: Date | null
     updatedAt: Date | null
   }
@@ -27992,6 +28000,10 @@ export namespace Prisma {
     scanImageUrl: number
     scanMetadata: number
     status: number
+    rejectionReason: number
+    rejectedAt: number
+    rejectedById: number
+    rejectedByName: number
     createdAt: number
     updatedAt: number
     _all: number
@@ -28047,6 +28059,10 @@ export namespace Prisma {
     flaggedForReview?: true
     scanImageUrl?: true
     status?: true
+    rejectionReason?: true
+    rejectedAt?: true
+    rejectedById?: true
+    rejectedByName?: true
     createdAt?: true
     updatedAt?: true
   }
@@ -28074,6 +28090,10 @@ export namespace Prisma {
     flaggedForReview?: true
     scanImageUrl?: true
     status?: true
+    rejectionReason?: true
+    rejectedAt?: true
+    rejectedById?: true
+    rejectedByName?: true
     createdAt?: true
     updatedAt?: true
   }
@@ -28105,6 +28125,10 @@ export namespace Prisma {
     scanImageUrl?: true
     scanMetadata?: true
     status?: true
+    rejectionReason?: true
+    rejectedAt?: true
+    rejectedById?: true
+    rejectedByName?: true
     createdAt?: true
     updatedAt?: true
     _all?: true
@@ -28223,6 +28247,10 @@ export namespace Prisma {
     scanImageUrl: string | null
     scanMetadata: JsonValue
     status: string
+    rejectionReason: string | null
+    rejectedAt: Date | null
+    rejectedById: string | null
+    rejectedByName: string | null
     createdAt: Date
     updatedAt: Date
     _count: ResultItemCountAggregateOutputType | null
@@ -28273,6 +28301,10 @@ export namespace Prisma {
     scanImageUrl?: boolean
     scanMetadata?: boolean
     status?: boolean
+    rejectionReason?: boolean
+    rejectedAt?: boolean
+    rejectedById?: boolean
+    rejectedByName?: boolean
     createdAt?: boolean
     updatedAt?: boolean
     school?: boolean | SchoolDefaultArgs<ExtArgs>
@@ -28310,6 +28342,10 @@ export namespace Prisma {
     scanImageUrl?: boolean
     scanMetadata?: boolean
     status?: boolean
+    rejectionReason?: boolean
+    rejectedAt?: boolean
+    rejectedById?: boolean
+    rejectedByName?: boolean
     createdAt?: boolean
     updatedAt?: boolean
     school?: boolean | SchoolDefaultArgs<ExtArgs>
@@ -28345,6 +28381,10 @@ export namespace Prisma {
     scanImageUrl?: boolean
     scanMetadata?: boolean
     status?: boolean
+    rejectionReason?: boolean
+    rejectedAt?: boolean
+    rejectedById?: boolean
+    rejectedByName?: boolean
     createdAt?: boolean
     updatedAt?: boolean
     school?: boolean | SchoolDefaultArgs<ExtArgs>
@@ -28380,11 +28420,15 @@ export namespace Prisma {
     scanImageUrl?: boolean
     scanMetadata?: boolean
     status?: boolean
+    rejectionReason?: boolean
+    rejectedAt?: boolean
+    rejectedById?: boolean
+    rejectedByName?: boolean
     createdAt?: boolean
     updatedAt?: boolean
   }
 
-  export type ResultItemOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "schoolId" | "resultPackageId" | "examId" | "studentId" | "studentIdentifier" | "registrationNumber" | "answers" | "extractedAnswers" | "correctCount" | "wrongCount" | "blankCount" | "invalidCount" | "rawScore" | "maxScore" | "totalMarks" | "percentage" | "grade" | "confidence" | "confidenceScore" | "isFlagged" | "flaggedForReview" | "flagReasons" | "scanImageUrl" | "scanMetadata" | "status" | "createdAt" | "updatedAt", ExtArgs["result"]["resultItem"]>
+  export type ResultItemOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "schoolId" | "resultPackageId" | "examId" | "studentId" | "studentIdentifier" | "registrationNumber" | "answers" | "extractedAnswers" | "correctCount" | "wrongCount" | "blankCount" | "invalidCount" | "rawScore" | "maxScore" | "totalMarks" | "percentage" | "grade" | "confidence" | "confidenceScore" | "isFlagged" | "flaggedForReview" | "flagReasons" | "scanImageUrl" | "scanMetadata" | "status" | "rejectionReason" | "rejectedAt" | "rejectedById" | "rejectedByName" | "createdAt" | "updatedAt", ExtArgs["result"]["resultItem"]>
   export type ResultItemInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     school?: boolean | SchoolDefaultArgs<ExtArgs>
     resultPackage?: boolean | ResultPackageDefaultArgs<ExtArgs>
@@ -28442,6 +28486,10 @@ export namespace Prisma {
       scanImageUrl: string | null
       scanMetadata: Prisma.JsonValue
       status: string
+      rejectionReason: string | null
+      rejectedAt: Date | null
+      rejectedById: string | null
+      rejectedByName: string | null
       createdAt: Date
       updatedAt: Date
     }, ExtArgs["result"]["resultItem"]>
@@ -28898,6 +28946,10 @@ export namespace Prisma {
     readonly scanImageUrl: FieldRef<"ResultItem", 'String'>
     readonly scanMetadata: FieldRef<"ResultItem", 'Json'>
     readonly status: FieldRef<"ResultItem", 'String'>
+    readonly rejectionReason: FieldRef<"ResultItem", 'String'>
+    readonly rejectedAt: FieldRef<"ResultItem", 'DateTime'>
+    readonly rejectedById: FieldRef<"ResultItem", 'String'>
+    readonly rejectedByName: FieldRef<"ResultItem", 'String'>
     readonly createdAt: FieldRef<"ResultItem", 'DateTime'>
     readonly updatedAt: FieldRef<"ResultItem", 'DateTime'>
   }
@@ -63325,6 +63377,10 @@ export namespace Prisma {
     scanImageUrl: 'scanImageUrl',
     scanMetadata: 'scanMetadata',
     status: 'status',
+    rejectionReason: 'rejectionReason',
+    rejectedAt: 'rejectedAt',
+    rejectedById: 'rejectedById',
+    rejectedByName: 'rejectedByName',
     createdAt: 'createdAt',
     updatedAt: 'updatedAt'
   };
@@ -65846,6 +65902,10 @@ export namespace Prisma {
     scanImageUrl?: StringNullableFilter<"ResultItem"> | string | null
     scanMetadata?: JsonFilter<"ResultItem">
     status?: StringFilter<"ResultItem"> | string
+    rejectionReason?: StringNullableFilter<"ResultItem"> | string | null
+    rejectedAt?: DateTimeNullableFilter<"ResultItem"> | Date | string | null
+    rejectedById?: StringNullableFilter<"ResultItem"> | string | null
+    rejectedByName?: StringNullableFilter<"ResultItem"> | string | null
     createdAt?: DateTimeFilter<"ResultItem"> | Date | string
     updatedAt?: DateTimeFilter<"ResultItem"> | Date | string
     school?: XOR<SchoolScalarRelationFilter, SchoolWhereInput>
@@ -65882,6 +65942,10 @@ export namespace Prisma {
     scanImageUrl?: SortOrderInput | SortOrder
     scanMetadata?: SortOrder
     status?: SortOrder
+    rejectionReason?: SortOrderInput | SortOrder
+    rejectedAt?: SortOrderInput | SortOrder
+    rejectedById?: SortOrderInput | SortOrder
+    rejectedByName?: SortOrderInput | SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     school?: SchoolOrderByWithRelationInput
@@ -65922,6 +65986,10 @@ export namespace Prisma {
     scanImageUrl?: StringNullableFilter<"ResultItem"> | string | null
     scanMetadata?: JsonFilter<"ResultItem">
     status?: StringFilter<"ResultItem"> | string
+    rejectionReason?: StringNullableFilter<"ResultItem"> | string | null
+    rejectedAt?: DateTimeNullableFilter<"ResultItem"> | Date | string | null
+    rejectedById?: StringNullableFilter<"ResultItem"> | string | null
+    rejectedByName?: StringNullableFilter<"ResultItem"> | string | null
     createdAt?: DateTimeFilter<"ResultItem"> | Date | string
     updatedAt?: DateTimeFilter<"ResultItem"> | Date | string
     school?: XOR<SchoolScalarRelationFilter, SchoolWhereInput>
@@ -65958,6 +66026,10 @@ export namespace Prisma {
     scanImageUrl?: SortOrderInput | SortOrder
     scanMetadata?: SortOrder
     status?: SortOrder
+    rejectionReason?: SortOrderInput | SortOrder
+    rejectedAt?: SortOrderInput | SortOrder
+    rejectedById?: SortOrderInput | SortOrder
+    rejectedByName?: SortOrderInput | SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     _count?: ResultItemCountOrderByAggregateInput
@@ -65997,6 +66069,10 @@ export namespace Prisma {
     scanImageUrl?: StringNullableWithAggregatesFilter<"ResultItem"> | string | null
     scanMetadata?: JsonWithAggregatesFilter<"ResultItem">
     status?: StringWithAggregatesFilter<"ResultItem"> | string
+    rejectionReason?: StringNullableWithAggregatesFilter<"ResultItem"> | string | null
+    rejectedAt?: DateTimeNullableWithAggregatesFilter<"ResultItem"> | Date | string | null
+    rejectedById?: StringNullableWithAggregatesFilter<"ResultItem"> | string | null
+    rejectedByName?: StringNullableWithAggregatesFilter<"ResultItem"> | string | null
     createdAt?: DateTimeWithAggregatesFilter<"ResultItem"> | Date | string
     updatedAt?: DateTimeWithAggregatesFilter<"ResultItem"> | Date | string
   }
@@ -70518,6 +70594,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     school: SchoolCreateNestedOneWithoutResultItemsInput
@@ -70554,6 +70634,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     conflicts?: ResultConflictUncheckedCreateNestedManyWithoutExistingResultItemInput
@@ -70582,6 +70666,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     school?: SchoolUpdateOneRequiredWithoutResultItemsNestedInput
@@ -70618,6 +70706,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     conflicts?: ResultConflictUncheckedUpdateManyWithoutExistingResultItemNestedInput
@@ -70650,6 +70742,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
   }
@@ -70677,6 +70773,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -70708,6 +70808,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -74930,6 +75034,10 @@ export namespace Prisma {
     scanImageUrl?: SortOrder
     scanMetadata?: SortOrder
     status?: SortOrder
+    rejectionReason?: SortOrder
+    rejectedAt?: SortOrder
+    rejectedById?: SortOrder
+    rejectedByName?: SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
   }
@@ -74970,6 +75078,10 @@ export namespace Prisma {
     flaggedForReview?: SortOrder
     scanImageUrl?: SortOrder
     status?: SortOrder
+    rejectionReason?: SortOrder
+    rejectedAt?: SortOrder
+    rejectedById?: SortOrder
+    rejectedByName?: SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
   }
@@ -74997,6 +75109,10 @@ export namespace Prisma {
     flaggedForReview?: SortOrder
     scanImageUrl?: SortOrder
     status?: SortOrder
+    rejectionReason?: SortOrder
+    rejectedAt?: SortOrder
+    rejectedById?: SortOrder
+    rejectedByName?: SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
   }
@@ -84483,6 +84599,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     resultPackage: ResultPackageCreateNestedOneWithoutItemsInput
@@ -84517,6 +84637,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     conflicts?: ResultConflictUncheckedCreateNestedManyWithoutExistingResultItemInput
@@ -85591,6 +85715,10 @@ export namespace Prisma {
     scanImageUrl?: StringNullableFilter<"ResultItem"> | string | null
     scanMetadata?: JsonFilter<"ResultItem">
     status?: StringFilter<"ResultItem"> | string
+    rejectionReason?: StringNullableFilter<"ResultItem"> | string | null
+    rejectedAt?: DateTimeNullableFilter<"ResultItem"> | Date | string | null
+    rejectedById?: StringNullableFilter<"ResultItem"> | string | null
+    rejectedByName?: StringNullableFilter<"ResultItem"> | string | null
     createdAt?: DateTimeFilter<"ResultItem"> | Date | string
     updatedAt?: DateTimeFilter<"ResultItem"> | Date | string
   }
@@ -86948,6 +87076,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     school: SchoolCreateNestedOneWithoutResultItemsInput
@@ -86982,6 +87114,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     conflicts?: ResultConflictUncheckedCreateNestedManyWithoutExistingResultItemInput
@@ -91252,6 +91388,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     school: SchoolCreateNestedOneWithoutResultItemsInput
@@ -91286,6 +91426,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     conflicts?: ResultConflictUncheckedCreateNestedManyWithoutExistingResultItemInput
@@ -93431,6 +93575,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     school: SchoolCreateNestedOneWithoutResultItemsInput
@@ -93465,6 +93613,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     conflicts?: ResultConflictUncheckedCreateNestedManyWithoutExistingResultItemInput
@@ -94799,6 +94951,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     school: SchoolCreateNestedOneWithoutResultItemsInput
@@ -94834,6 +94990,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
   }
@@ -95193,6 +95353,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     school?: SchoolUpdateOneRequiredWithoutResultItemsNestedInput
@@ -95228,6 +95392,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -104029,6 +104197,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
   }
@@ -105191,6 +105363,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     resultPackage?: ResultPackageUpdateOneRequiredWithoutItemsNestedInput
@@ -105225,6 +105401,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     conflicts?: ResultConflictUncheckedUpdateManyWithoutExistingResultItemNestedInput
@@ -105256,6 +105436,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -105885,6 +106069,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
   }
@@ -106126,6 +106314,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     school?: SchoolUpdateOneRequiredWithoutResultItemsNestedInput
@@ -106160,6 +106352,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     conflicts?: ResultConflictUncheckedUpdateManyWithoutExistingResultItemNestedInput
@@ -106191,6 +106387,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -108764,6 +108964,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
   }
@@ -108965,6 +109169,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     school?: SchoolUpdateOneRequiredWithoutResultItemsNestedInput
@@ -108999,6 +109207,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     conflicts?: ResultConflictUncheckedUpdateManyWithoutExistingResultItemNestedInput
@@ -109030,6 +109242,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -109165,6 +109381,10 @@ export namespace Prisma {
     scanImageUrl?: string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: string
+    rejectionReason?: string | null
+    rejectedAt?: Date | string | null
+    rejectedById?: string | null
+    rejectedByName?: string | null
     createdAt?: Date | string
     updatedAt?: Date | string
   }
@@ -109214,6 +109434,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     school?: SchoolUpdateOneRequiredWithoutResultItemsNestedInput
@@ -109248,6 +109472,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     conflicts?: ResultConflictUncheckedUpdateManyWithoutExistingResultItemNestedInput
@@ -109279,6 +109507,10 @@ export namespace Prisma {
     scanImageUrl?: NullableStringFieldUpdateOperationsInput | string | null
     scanMetadata?: JsonNullValueInput | InputJsonValue
     status?: StringFieldUpdateOperationsInput | string
+    rejectionReason?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    rejectedById?: NullableStringFieldUpdateOperationsInput | string | null
+    rejectedByName?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }

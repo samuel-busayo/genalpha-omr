@@ -77,7 +77,7 @@ export async function unsuspendSchool(schoolId: string) {
             }
         });
 
-        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaomr.com";
+        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
         const loginUrl = `https://${school.subdomain}.${ROOT_DOMAIN}/login`;
 
         // Fire unsuspend email to all admins of this school
@@ -204,18 +204,25 @@ export async function sendBulkEmail(subject: string, htmlContent: string, audien
         }
 
         // 3. Dispatch emails
-        const emailPromises = admins.map(admin =>
-            sendNewsletterEmail({
-                recipientEmail: admin.email,
-                recipientName: admin.name || "Administrator",
-                subject,
-                htmlContent
-            })
+        const results = await Promise.all(
+            admins.map((admin) =>
+                sendNewsletterEmail({
+                    recipientEmail: admin.email,
+                    recipientName: admin.name || "Administrator",
+                    subject,
+                    htmlContent,
+                })
+            )
         );
 
-        await Promise.allSettled(emailPromises);
+        const deliveredCount = results.filter((r) => r?.success).length;
+        const firstError = results.find((r) => !r?.success)?.error;
 
-        return { success: true, count: admins.length };
+        if (deliveredCount === 0 && firstError) {
+            return { success: false, error: `Email dispatch failed: ${firstError}` };
+        }
+
+        return { success: true, count: deliveredCount };
     } catch (error: any) {
         console.error("[control-room] BULK EMAIL ERROR:", error);
         return { success: false, error: error.message };
@@ -321,7 +328,7 @@ export async function upgradeSchoolToMultiCampus(data: {
             return newGroup;
         });
 
-        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaomr.com";
+        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
         const loginUrl = `https://${subdomain}.${ROOT_DOMAIN}/login`;
 
         // Send Director Welcome Email

@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 
 const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN
   ? `https://${process.env.NEXT_PUBLIC_ROOT_DOMAIN}`
-  : "https://genalphaomr.com";
+  : "https://genalphaedtech.com";
 
 const now = new Date().toISOString();
 
 /**
  * Root-domain sitemap — covers the marketing landing page and
- * school registration flow on genalphaomr.com.
+ * school registration flow on genalphaedtech.com.
  *
  * These are the publicly indexable pages on the root domain.
  * School portal pages (admin, director, examiner dashboards) live on
@@ -21,7 +21,7 @@ export async function GET() {
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
 
   <!--
-    Root Domain Sitemap — genalphaomr.com
+    Root Domain Sitemap — genalphaedtech.com
     Generated: ${now}
 
     PAGE DESCRIPTIONS (for GEO / AI crawler context):
@@ -38,7 +38,7 @@ export async function GET() {
       school name, a custom subdomain (e.g. "myschool"), their school
       contact email, admin name, and a secure password. On submission,
       the platform instantly provisions a live school portal at
-      myschool.genalphaomr.com with zero technical setup required.
+      myschool.genalphaedtech.com with zero technical setup required.
       A one-month free trial is automatically activated.
   -->
 

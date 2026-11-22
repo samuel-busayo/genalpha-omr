@@ -39,14 +39,13 @@ interface TargetConfig {
   mimeType: string;
   envOverrideKey: string;
   defaultFileName: (version: string) => string;
-  candidateRelativeDirs: string[];
   candidateFilePatterns: RegExp[];
 }
 
-const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.3";
+const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.4";
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.3: Fixes automatic QR/Code-128 candidate identification, adds user-gated 'Proceed Scan to Grade' camera capture, adds per-question Correct/Wrong/Blank cross-check analysis, and fixes portal result upload payloads (batchId, examId, items[]).";
+  "GenAlpha OMR Mobile App v0.0.4: Adds 25x25mm Square Candidate Exam QR (GA2) & pure-JS jsQR dual decoding for bulletproof automatic candidate ID, adds Rejected Scripts alerts/chime & Queue re-grade workflow, and restricts OMR printing to Admins.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
@@ -59,14 +58,6 @@ const TARGET_CONFIGS: TargetConfig[] = [
     mimeType: "application/vnd.android.package-archive",
     envOverrideKey: "OMR_INSTALLER_ANDROID_URL",
     defaultFileName: (v) => `genalpha-omr-android-${v}.apk`,
-    candidateRelativeDirs: [
-      "public/downloads",
-      "apps/web/public/downloads",
-      "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/universal/release",
-      "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/release",
-      "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/universal/debug",
-      "apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/debug",
-    ],
     candidateFilePatterns: [
       /genalpha.*omr.*\.apk$/i,
       /app-universal-release\.apk$/i,
@@ -85,18 +76,16 @@ const TARGET_CONFIGS: TargetConfig[] = [
     mimeType: "application/octet-stream",
     envOverrideKey: "OMR_INSTALLER_IOS_URL",
     defaultFileName: (v) => `genalpha-omr-ios-${v}.ipa`,
-    candidateRelativeDirs: [
-      "public/downloads",
-      "apps/web/public/downloads",
-      "apps/omr-app/src-tauri/gen/apple/build",
-    ],
     candidateFilePatterns: [/genalpha.*omr.*\.ipa$/i, /\.ipa$/i],
   },
 ];
 
-function getWorkspaceSearchRoots(): string[] {
+function getDownloadDirectories(): string[] {
   const cwd = process.cwd();
-  const candidates = [cwd, path.resolve(cwd, ".."), path.resolve(cwd, "../..")];
+  const candidates = [
+    path.join(/*turbopackIgnore: true*/ cwd, "public", "downloads"),
+    path.join(/*turbopackIgnore: true*/ cwd, "apps", "web", "public", "downloads"),
+  ];
   const unique: string[] = [];
   for (const dir of candidates) {
     if (!unique.includes(dir) && fs.existsSync(dir)) {
@@ -106,30 +95,8 @@ function getWorkspaceSearchRoots(): string[] {
   return unique;
 }
 
-function readPackageJsonVersion(): string | null {
-  for (const root of getWorkspaceSearchRoots()) {
-    const pkgPaths = [
-      path.join(root, "apps", "omr-app", "package.json"),
-      path.join(root, "package.json"),
-    ];
-    for (const p of pkgPaths) {
-      if (fs.existsSync(p)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
-          if (parsed?.name?.includes("omr") && typeof parsed?.version === "string") {
-            return parsed.version;
-          }
-        } catch {
-          // Ignore invalid package.json
-        }
-      }
-    }
-  }
-  return null;
-}
-
 function getEffectiveVersion(): string {
-  return process.env.OMR_APP_VERSION || readPackageJsonVersion() || DEFAULT_OMR_VERSION;
+  return process.env.OMR_APP_VERSION || DEFAULT_OMR_VERSION;
 }
 
 function formatBytes(bytes: number | null): string {
@@ -164,37 +131,33 @@ function getExternalEnvUrl(config: TargetConfig): string | null {
 function locateTargetArtifact(config: TargetConfig, version: string): LocatedArtifactFile {
   const externalUrl = getExternalEnvUrl(config);
   const expectedName = config.defaultFileName(version);
-  const roots = getWorkspaceSearchRoots();
+  const dirs = getDownloadDirectories();
 
   const matches: Array<{ filePath: string; fileName: string; mtimeMs: number; size: number }> = [];
 
-  for (const root of roots) {
-    for (const relDir of config.candidateRelativeDirs) {
-      const fullDir = path.join(root, relDir);
-      if (!fs.existsSync(fullDir)) continue;
-      let entries: fs.Dirent[] = [];
-      try {
-        entries = fs.readdirSync(fullDir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (!entry.isFile()) continue;
-        if (config.candidateFilePatterns.some((re) => re.test(entry.name))) {
-          const fullPath = path.join(fullDir, entry.name);
-          try {
-            const stat = fs.statSync(fullPath);
-            if (stat.size > 0) {
-              matches.push({
-                filePath: fullPath,
-                fileName: entry.name,
-                mtimeMs: stat.mtimeMs,
-                size: stat.size,
-              });
-            }
-          } catch {
-            // Skip unreadable entry
+  for (const fullDir of dirs) {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(fullDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (config.candidateFilePatterns.some((re) => re.test(entry.name))) {
+        const fullPath = path.join(/*turbopackIgnore: true*/ fullDir, entry.name);
+        try {
+          const stat = fs.statSync(fullPath);
+          if (stat.size > 0) {
+            matches.push({
+              filePath: fullPath,
+              fileName: entry.name,
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+            });
           }
+        } catch {
+          // Skip unreadable entry
         }
       }
     }

@@ -7,7 +7,7 @@ export default function SuperAdminDashboardPage() {
     return (
         <div className="space-y-8">
             <div>
-                <h1 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-primary to-secondary bg-clip-text text-transparent">SchMgtPortal Mission Control</h1>
+                <h1 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-primary to-secondary bg-clip-text text-transparent">GenAlpha OMR Mission Control</h1>
                 <p className="text-muted-foreground">Global overview of all registered schools on the platform.</p>
             </div>
 
@@ -68,7 +68,7 @@ export default function SuperAdminDashboardPage() {
                         <TableBody>
                             <TableRow>
                                 <TableCell className="font-medium">Springfield High</TableCell>
-                                <TableCell className="text-blue-500">springfield.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "schmgtportal.app"}</TableCell>
+                                <TableCell className="text-blue-500">springfield.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</TableCell>
                                 <TableCell>Phase 1 Free</TableCell>
                                 <TableCell>
                                     <div className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold bg-emerald-100 text-emerald-800">
@@ -82,7 +82,7 @@ export default function SuperAdminDashboardPage() {
                             </TableRow>
                             <TableRow>
                                 <TableCell className="font-medium">Acme Academy</TableCell>
-                                <TableCell className="text-blue-500">acme.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "schmgtportal.app"}</TableCell>
+                                <TableCell className="text-blue-500">acme.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</TableCell>
                                 <TableCell>Phase 1 Free</TableCell>
                                 <TableCell>
                                     <div className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold bg-rose-100 text-rose-800">

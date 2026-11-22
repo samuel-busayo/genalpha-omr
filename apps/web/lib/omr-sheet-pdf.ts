@@ -1,14 +1,16 @@
 "use client";
 
-import { jsPDF } from "jspdf";
+import type { jsPDF } from "jspdf";
 import QRCode from "qrcode";
+import { formatOmrDuration } from "@/lib/utils";
+export { formatOmrDuration };
 import {
     buildStandardSheetGeometry,
     clampOmrQuestionCount,
     computeEffectiveMinRowPitchMm,
     computeOmrPdfGridLayout,
     computeOmrPdfPageCapacity,
-    encodeCode128B,
+    encodeOmrCandidateQrPayload,
     encodeOmrSheetQrPayload,
     normalizeMarkingMode,
 } from "@repo/omr-core";
@@ -50,18 +52,6 @@ export interface OmrSheetPdfInput {
 }
 
 type Rgb = [number, number, number];
-
-export function formatOmrDuration(minutes?: number | null): string {
-    const mins = Math.max(1, Number(minutes) || 60);
-    if (mins >= 60) {
-        const hrs = Math.floor(mins / 60);
-        const rem = mins % 60;
-        return rem > 0
-            ? `${hrs}h ${rem}m (${mins} Mins)`
-            : `${mins} Mins (${hrs} ${hrs === 1 ? "Hr" : "Hrs"})`;
-    }
-    return `${mins} Mins`;
-}
 
 function normalizeHex(value: string | undefined | null, fallback: string): string {
     const clean = (value || "").trim();
@@ -170,26 +160,6 @@ function drawQrCodeGraphic(doc: jsPDF, x: number, y: number, size: number, paylo
                 doc.rect(originX + c * cell, originY + r * cell, cell + 0.03, cell + 0.03, "F");
             }
         }
-    }
-}
-
-function drawCode128Vector(
-    doc: jsPDF,
-    x: number,
-    y: number,
-    width: number,
-    barHeight: number,
-    barcodeText: string
-) {
-    const encoded = encodeCode128B(barcodeText, 10);
-    const modW = width / encoded.totalModules;
-
-    doc.setFillColor(255, 255, 255);
-    doc.rect(x, y, width, barHeight, "F");
-
-    doc.setFillColor(0, 0, 0);
-    for (const bar of encoded.bars) {
-        doc.rect(x + bar.x * modW, y, bar.w * modW, barHeight, "F");
     }
 }
 
@@ -572,62 +542,75 @@ function renderSingleExamSheetIntoDoc(
     );
 
     if (candidate) {
-        // Pre-printed Student Name, Admission ID, Signature & Unique Code-128 Barcode
+        // Pre-printed Student Name, Exam ID & High-Density Square Candidate QR Barcode
+        const leftMaxW = candW - 36.5;
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.4);
+        doc.setFontSize(6.2);
         doc.setTextColor(100, 116, 139);
-        doc.text("NAME:", candX + 3.0, infoY + 10.7);
+        doc.text("CANDIDATE NAME:", candX + 3.0, infoY + 10.0);
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(9.2);
+        doc.setFontSize(8.6);
         doc.setTextColor(15, 23, 42);
-        const maxNameText = doc.splitTextToSize(
-            (candidate.fullName || "").toUpperCase(),
-            candW - 18
-        )[0] || candidate.fullName;
-        doc.text(maxNameText, candX + 14.5, infoY + 10.7);
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.4);
-        doc.setTextColor(100, 116, 139);
-        doc.text("EXAM ID:", candX + 3.0, infoY + 15.8);
-
-        doc.setFont("courier", "bold");
-        doc.setFontSize(8.2);
-        doc.setTextColor(...primary);
-        doc.text(candidate.admissionNumber, candX + 16.5, infoY + 15.8);
+        const nameLines = doc
+            .splitTextToSize((candidate.fullName || "").toUpperCase(), leftMaxW)
+            .slice(0, 2);
+        doc.text(nameLines, candX + 3.0, infoY + 13.8);
 
         doc.setFont("helvetica", "bold");
         doc.setFontSize(6.0);
         doc.setTextColor(100, 116, 139);
-        doc.text("SIGN:", candX + 54, infoY + 15.8);
-        doc.setDrawColor(...primary);
-        doc.setLineWidth(0.3);
-        doc.line(candX + 62.5, infoY + 16.0, candX + candW - 3.0, infoY + 16.0);
+        doc.text("EXAM ID:", candX + 3.0, infoY + 23.0);
 
-        // White quiet-zone tray for crisp vector Code-128 student barcode
-        const bcBoxX = candX + 3.0;
-        const bcBoxY = infoY + 18.2;
-        const bcBoxW = candW - 6.0;
-        const bcBoxH = 18.2;
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(...mixWithWhite(primary, 0.3));
-        doc.setLineWidth(0.28);
-        doc.roundedRect(bcBoxX, bcBoxY, bcBoxW, bcBoxH, 0.8, 0.8, "FD");
+        doc.setFont("courier", "bold");
+        doc.setFontSize(8.2);
+        doc.setTextColor(...primary);
+        doc.text(candidate.admissionNumber, candX + 15.8, infoY + 23.0);
 
-        drawCode128Vector(
-            doc,
-            bcBoxX + 4.5,
-            bcBoxY + 1.5,
-            bcBoxW - 9.0,
-            11.2,
-            candidate.barcode
-        );
-
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(5.8);
+        doc.setTextColor(100, 116, 139);
+        doc.text("EXAM:", candX + 3.0, infoY + 27.6);
         doc.setFont("courier", "bold");
         doc.setFontSize(7.0);
         doc.setTextColor(15, 23, 42);
-        doc.text(candidate.barcode, bcBoxX + bcBoxW / 2, bcBoxY + 16.3, {
+        doc.text(`${exam.examCode} • ${candidate.barcode}`, candX + 12.2, infoY + 27.6);
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(5.8);
+        doc.setTextColor(100, 116, 139);
+        doc.text("SIGN:", candX + 3.0, infoY + 35.0);
+        doc.setDrawColor(...primary);
+        doc.setLineWidth(0.3);
+        doc.line(candX + 12.5, infoY + 35.3, candX + candW - 35.0, infoY + 35.3);
+
+        // Large white quiet-zone tray with 25mm Square Candidate QR (ExamCode + Exam ID + Barcode)
+        const qrTrayX = candX + candW - 32.0;
+        const qrTrayY = infoY + 7.2;
+        const qrTrayW = 29.5;
+        const qrTrayH = 29.8;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...mixWithWhite(primary, 0.3));
+        doc.setLineWidth(0.28);
+        doc.roundedRect(qrTrayX, qrTrayY, qrTrayW, qrTrayH, 0.8, 0.8, "FD");
+
+        const candidateQrPayload = encodeOmrCandidateQrPayload({
+            examCode: exam.examCode,
+            studentIdentifier: candidate.admissionNumber,
+            studentBarcode: candidate.barcode,
+        });
+        drawQrCodeGraphic(
+            doc,
+            qrTrayX + 2.25,
+            qrTrayY + 0.8,
+            25.0,
+            candidateQrPayload
+        );
+
+        doc.setFont("courier", "bold");
+        doc.setFontSize(5.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text("CANDIDATE EXAM QR", qrTrayX + qrTrayW / 2, qrTrayY + 28.4, {
             align: "center",
         });
     } else {
@@ -928,8 +911,11 @@ function renderSingleExamSheetIntoDoc(
 export async function buildOmrSheetPdfDoc(
     input: OmrSheetPdfInput
 ): Promise<{ doc: jsPDF; fileName: string }> {
-    const logoImage = await loadLogoForPdf(input.schoolInfo.logoUrl);
-    const doc = new jsPDF({
+    const [{ jsPDF: JsPdfCtor }, logoImage] = await Promise.all([
+        import("jspdf"),
+        loadLogoForPdf(input.schoolInfo.logoUrl),
+    ]);
+    const doc = new JsPdfCtor({
         orientation: "portrait",
         unit: "mm",
         format: "a4",
@@ -950,8 +936,11 @@ export async function buildOmrBatchStudentSheetsPdfDoc(
     baseInput: Omit<OmrSheetPdfInput, "candidate">,
     candidates: OmrSheetCandidate[]
 ): Promise<{ doc: jsPDF; fileName: string }> {
-    const logoImage = await loadLogoForPdf(baseInput.schoolInfo.logoUrl);
-    const doc = new jsPDF({
+    const [{ jsPDF: JsPdfCtor }, logoImage] = await Promise.all([
+        import("jspdf"),
+        loadLogoForPdf(baseInput.schoolInfo.logoUrl),
+    ]);
+    const doc = new JsPdfCtor({
         orientation: "portrait",
         unit: "mm",
         format: "a4",

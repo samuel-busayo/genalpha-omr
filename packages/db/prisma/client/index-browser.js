@@ -391,6 +391,10 @@ exports.Prisma.ResultItemScalarFieldEnum = {
   scanImageUrl: 'scanImageUrl',
   scanMetadata: 'scanMetadata',
   status: 'status',
+  rejectionReason: 'rejectionReason',
+  rejectedAt: 'rejectedAt',
+  rejectedById: 'rejectedById',
+  rejectedByName: 'rejectedByName',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 };

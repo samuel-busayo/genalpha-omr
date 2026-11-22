@@ -20,7 +20,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { getOmrExams, createOmrExam, deleteOmrExam } from "@/app/actions/omr";
+import {
+    getOmrExams,
+    createOmrExam,
+    deleteOmrExam,
+    toggleOmrExamPublishStatus,
+} from "@/app/actions/omr";
 
 export default function AdminOmrExamsPage() {
     const router = useRouter();
@@ -54,6 +59,7 @@ export default function AdminOmrExamsPage() {
     const [multipleBubbleRule, setMultipleBubbleRule] = useState("INVALIDATE");
     const [markingMode, setMarkingMode] = useState<"MANUAL" | "AUTOMATIC">("MANUAL");
     const [formError, setFormError] = useState<string | null>(null);
+    const [toggleError, setToggleError] = useState<string | null>(null);
 
     const loadData = async () => {
         setLoading(true);
@@ -159,6 +165,24 @@ export default function AdminOmrExamsPage() {
         });
     };
 
+    const handleTogglePublish = (exam: any) => {
+        setToggleError(null);
+        const nextPublish = exam.status !== "PUBLISHED";
+        startTransition(async () => {
+            const res = await toggleOmrExamPublishStatus(exam.id, nextPublish);
+            if (!res.success) {
+                setToggleError(
+                    res.error ||
+                        (nextPublish
+                            ? "Configure the full answer key before publishing."
+                            : "Failed to unpublish exam.")
+                );
+                return;
+            }
+            await loadData();
+        });
+    };
+
     const filtered = exams.filter((e) => {
         const q = search.toLowerCase();
         return (
@@ -193,6 +217,13 @@ export default function AdminOmrExamsPage() {
                     </Button>
                 )}
             </div>
+
+            {toggleError && (
+                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
+                    <span>{toggleError}</span>
+                    <button type="button" onClick={() => setToggleError(null)}>✕</button>
+                </div>
+            )}
 
             {/* Search */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -329,17 +360,47 @@ export default function AdminOmrExamsPage() {
                                     )}
                                 </div>
 
-                                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                                    <Button variant="outline" size="sm" className="rounded-xl text-xs font-bold" asChild>
-                                        <Link href={`/admin/results?examId=${exam.id}`}>
-                                            <FileCheck2 className="h-3.5 w-3.5 mr-1" /> Results ({exam.gradedSheetsCount})
-                                        </Link>
-                                    </Button>
-                                    <Button size="sm" className="rounded-xl text-xs font-bold" asChild>
-                                        <Link href={`/admin/exams/${exam.id}`}>
-                                            <Settings2 className="h-3.5 w-3.5 mr-1" /> Answer Key & Sheets
-                                        </Link>
-                                    </Button>
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                    {role !== "EXAMINER" && (
+                                        <button
+                                            type="button"
+                                            disabled={isPending}
+                                            onClick={() => handleTogglePublish(exam)}
+                                            className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-black uppercase border transition-all disabled:opacity-50 ${
+                                                exam.status === "PUBLISHED"
+                                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-200"
+                                                    : "bg-slate-100 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200"
+                                            }`}
+                                            title={
+                                                exam.status === "PUBLISHED"
+                                                    ? "Click to unpublish and hide from examiners"
+                                                    : "Click to publish for examiners"
+                                            }
+                                        >
+                                            <span
+                                                className={`h-2 w-2 rounded-full ${
+                                                    exam.status === "PUBLISHED"
+                                                        ? "bg-emerald-600"
+                                                        : "bg-slate-400"
+                                                }`}
+                                            />
+                                            {exam.status === "PUBLISHED"
+                                                ? "Published • Unpublish"
+                                                : "Unpublished • Publish"}
+                                        </button>
+                                    )}
+                                    <div className="flex items-center gap-2 ml-auto">
+                                        <Button variant="outline" size="sm" className="rounded-xl text-xs font-bold" asChild>
+                                            <Link href={`/admin/results?examId=${exam.id}`}>
+                                                <FileCheck2 className="h-3.5 w-3.5 mr-1" /> Results ({exam.gradedSheetsCount})
+                                            </Link>
+                                        </Button>
+                                        <Button size="sm" className="rounded-xl text-xs font-bold" asChild>
+                                            <Link href={`/admin/exams/${exam.id}`}>
+                                                <Settings2 className="h-3.5 w-3.5 mr-1" /> Answer Key & Sheets
+                                            </Link>
+                                        </Button>
+                                    </div>
                                 </div>
                             </CardContent>
                         </Card>

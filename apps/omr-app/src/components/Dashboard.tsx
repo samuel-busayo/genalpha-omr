@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     AlertTriangle,
+    Bell,
     Building2,
     Camera,
     CheckCircle2,
@@ -15,6 +16,7 @@ import {
     PackageCheck,
     QrCode,
     RefreshCw,
+    RotateCcw,
     ScanLine,
     Search,
     ShieldCheck,
@@ -29,10 +31,12 @@ import { Examiner, configureOfflineUnlockPin } from "../lib/auth";
 import {
     CloudHistoryPackageSummary,
     LocalGradedSheetRecord,
+    RejectedCloudScriptRecord,
     deleteLocalGradedSheet,
-    fetchCloudExaminerHistory,
+    fetchCloudExaminerState,
     getCachedOmrExams,
     getLocalGradedSheets,
+    getLocalRejectedScripts,
     pushPendingOmrResults,
     recordOfflineGradedSheet,
     syncOmrPackages,
@@ -55,7 +59,33 @@ interface DashboardProps {
 
 type BottomTab = "exams" | "scan" | "queue" | "profile";
 type ExamScopeFilter = "ALL" | "ASSIGNED_TO_YOU" | "OPEN_CAMPUS";
-type QueueFilter = "PENDING" | "SYNCED" | "CLOUD";
+type QueueFilter = "PENDING" | "SYNCED" | "REJECTED" | "CLOUD";
+
+function playRejectionChime() {
+    try {
+        const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const freqs = [660, 880];
+        freqs.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+            gain.gain.setValueAtTime(0.08, now + idx * 0.14);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.18);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.14);
+            osc.stop(now + idx * 0.14 + 0.2);
+        });
+    } catch {
+        // Ignore audio playback errors in headless/restricted WebViews
+    }
+}
 
 export function Dashboard({
     examiner,
@@ -66,8 +96,11 @@ export function Dashboard({
     const [activeTab, setActiveTab] = useState<BottomTab>("exams");
     const [exams, setExams] = useState<OmrExamPackage[]>([]);
     const [sheets, setSheets] = useState<LocalGradedSheetRecord[]>([]);
+    const [rejectedSheets, setRejectedSheets] = useState<RejectedCloudScriptRecord[]>([]);
+    const [rejectedAlertCount, setRejectedAlertCount] = useState(0);
     const [cloudHistory, setCloudHistory] = useState<CloudHistoryPackageSummary[]>([]);
     const [selectedExam, setSelectedExam] = useState<OmrExamPackage | null>(null);
+    const prevRejectedIdsRef = useRef<Set<string>>(new Set());
 
     const [scopeFilter, setScopeFilter] = useState<ExamScopeFilter>("ALL");
     const [searchQuery, setSearchQuery] = useState("");
@@ -81,7 +114,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.3");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.4");
     const hasAutoSyncedRef = useRef(false);
 
     // Camera + Scan Review State
@@ -91,6 +124,7 @@ export function Dashboard({
     const [lastGradedSheet, setLastGradedSheet] =
         useState<LocalGradedSheetRecord | null>(null);
     const [expandedSheetId, setExpandedSheetId] = useState<string | null>(null);
+    const [expandedRejectedId, setExpandedRejectedId] = useState<string | null>(null);
 
     // Manual Entry / Fallback State
     const [showManualFallback, setShowManualFallback] = useState(false);
@@ -108,12 +142,15 @@ export function Dashboard({
     const [pinSavedMsg, setPinSavedMsg] = useState<string | null>(null);
 
     const loadVault = useCallback(async () => {
-        const [cachedExams, localSheets] = await Promise.all([
+        const [cachedExams, localSheets, localRejected] = await Promise.all([
             getCachedOmrExams(examiner.schoolId),
             getLocalGradedSheets(examiner.schoolId),
+            getLocalRejectedScripts(examiner.schoolId),
         ]);
         setExams(cachedExams);
         setSheets(localSheets);
+        setRejectedSheets(localRejected);
+        prevRejectedIdsRef.current = new Set(localRejected.map((r) => r.id));
     }, [examiner.schoolId]);
 
     useEffect(() => {
@@ -127,7 +164,7 @@ export function Dashboard({
                 const info = await invoke<{ version: string }>("get_app_runtime_info");
                 if (info?.version) setRuntimeVersion(info.version);
             } catch {
-                // Keep 0.0.3 fallback outside native runtime
+                // Keep 0.0.4 fallback outside native runtime
             }
         })();
     }, []);
@@ -152,17 +189,32 @@ export function Dashboard({
             const freshExams = await syncOmrPackages(examiner.schoolId);
             setExams(freshExams);
 
-            const [updatedSheets, historyList] = await Promise.all([
+            const [updatedSheets, cloudState] = await Promise.all([
                 getLocalGradedSheets(examiner.schoolId),
-                fetchCloudExaminerHistory(examiner.schoolId, examiner.userId),
+                fetchCloudExaminerState(examiner.schoolId, examiner.userId),
             ]);
             setSheets(updatedSheets);
-            setCloudHistory(historyList);
+            setCloudHistory(cloudState.packages);
+            setRejectedSheets(cloudState.rejectedItems);
+
+            const newlyRejected = cloudState.rejectedItems.filter(
+                (r) => !prevRejectedIdsRef.current.has(r.id)
+            ).length;
+            prevRejectedIdsRef.current = new Set(cloudState.rejectedItems.map((r) => r.id));
+            if (newlyRejected > 0) {
+                setRejectedAlertCount(newlyRejected);
+                playRejectionChime();
+            }
 
             if (!pushRes.requiresReauth) {
                 const parts: string[] = [`${freshExams.length} .omrpkg exam(s) ready`];
                 if (pushRes.syncedCount > 0) parts.push(`${pushRes.syncedCount} sheet(s) uploaded`);
                 if (pushRes.conflictsCount > 0) parts.push(`${pushRes.conflictsCount} duplicate warning(s)`);
+                if (cloudState.rejectedItems.length > 0) {
+                    parts.push(
+                        `${cloudState.rejectedItems.length} rejected script(s) need re-grade`
+                    );
+                }
                 if (pushRes.failedCount > 0) {
                     parts.push(
                         `${pushRes.failedCount} failed (${pushRes.errorMessage || "retry later"})`
@@ -173,7 +225,7 @@ export function Dashboard({
                     tone:
                         pushRes.failedCount > 0
                             ? "error"
-                            : pushRes.conflictsCount > 0
+                            : pushRes.conflictsCount > 0 || cloudState.rejectedItems.length > 0
                             ? "warn"
                             : "success",
                 });
@@ -273,6 +325,39 @@ export function Dashboard({
         setBubbleAnswers({});
     };
 
+    const openRejectedQueue = () => {
+        setActiveTab("queue");
+        setQueueFilter("REJECTED");
+        setRejectedAlertCount(0);
+    };
+
+    const handleRegradeRejectedScript = (item: RejectedCloudScriptRecord) => {
+        const exam =
+            exams.find((e) => e.id === item.examId) ||
+            exams.find((e) => e.examCode.toUpperCase() === item.examCode.toUpperCase());
+        if (!exam) {
+            setBannerMsg({
+                text: `Sync exam ${item.examCode} first before re-grading ${item.studentName}.`,
+                tone: "warn",
+            });
+            return;
+        }
+        openExamForScanning(exam);
+        setSelectedStudentId(item.studentId || "");
+        setStudentIdentifier(item.studentIdentifier);
+        setStudentName(item.studentName);
+        if (item.sheetBarcode) {
+            setSheetBarcodeInput(item.sheetBarcode);
+            setVerifiedBarcode(item.sheetBarcode);
+        }
+        setRejectedAlertCount(0);
+        setShowCamera(true);
+        setBannerMsg({
+            text: `Re-grading rejected script for ${item.studentName} (${item.studentIdentifier}). Align paper & proceed when ready.`,
+            tone: "info",
+        });
+    };
+
     const handleConfirmReviewSave = async (params: {
         studentId?: string;
         studentIdentifier: string;
@@ -324,15 +409,25 @@ export function Dashboard({
             scannedAt: new Date().toISOString(),
         };
 
-        const updated = await recordOfflineGradedSheet(examiner.schoolId, newSheet);
+        const [updated, remainingRejected] = await Promise.all([
+            recordOfflineGradedSheet(examiner.schoolId, newSheet),
+            getLocalRejectedScripts(examiner.schoolId),
+        ]);
         setSheets(updated);
+        setRejectedSheets(remainingRejected);
+        prevRejectedIdsRef.current = new Set(remainingRejected.map((r) => r.id));
         setLastGradedSheet(newSheet);
         setPendingReviewScan(null);
 
         if (isOnline) {
             const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
-            const refreshed = await getLocalGradedSheets(examiner.schoolId);
+            const [refreshed, postPushRejected] = await Promise.all([
+                getLocalGradedSheets(examiner.schoolId),
+                getLocalRejectedScripts(examiner.schoolId),
+            ]);
             setSheets(refreshed);
+            setRejectedSheets(postPushRejected);
+            prevRejectedIdsRef.current = new Set(postPushRejected.map((r) => r.id));
             const latestSaved = refreshed.find((r) => r.id === newSheet.id);
             if (latestSaved) setLastGradedSheet(latestSaved);
 
@@ -429,9 +524,11 @@ export function Dashboard({
                             className="h-9 w-9 object-contain rounded-xl border border-slate-100 shrink-0"
                         />
                     ) : (
-                        <div className="h-9 w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0">
-                            <ScanLine className="h-5 w-5" />
-                        </div>
+                        <img
+                            src="/icon.png"
+                            alt="GenAlpha OMR"
+                            className="h-9 w-9 rounded-xl object-contain border border-slate-100 shrink-0"
+                        />
                     )}
                     <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -464,6 +561,28 @@ export function Dashboard({
                         {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
                         {isOnline ? "Online" : "Offline"}
                     </span>
+
+                    <button
+                        type="button"
+                        onClick={openRejectedQueue}
+                        aria-label="Rejected script notifications"
+                        title={
+                            rejectedSheets.length > 0
+                                ? `${rejectedSheets.length} rejected script(s) waiting for re-grade`
+                                : "No rejected script notifications"
+                        }
+                        className={`relative h-9 w-9 rounded-xl border flex items-center justify-center transition-colors ${rejectedSheets.length > 0
+                            ? "bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100"
+                            : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                            }`}
+                    >
+                        <Bell className={`h-4 w-4 ${rejectedAlertCount > 0 ? "animate-bounce" : ""}`} />
+                        {rejectedSheets.length > 0 && (
+                            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center shadow-xs">
+                                {rejectedSheets.length}
+                            </span>
+                        )}
+                    </button>
 
                     <button
                         type="button"
@@ -504,6 +623,27 @@ export function Dashboard({
                         ✕
                     </button>
                 </div>
+            )}
+
+            {/* Persistent Rejected Scripts Alert Strip */}
+            {rejectedSheets.length > 0 && (
+                <button
+                    type="button"
+                    onClick={openRejectedQueue}
+                    className="w-full px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-between gap-3 shrink-0 transition-colors text-left"
+                >
+                    <span className="flex items-center gap-2 min-w-0">
+                        <Bell className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                            {rejectedAlertCount > 0 ? "New notification: " : ""}
+                            {rejectedSheets.length} rejected script
+                            {rejectedSheets.length === 1 ? "" : "s"} flagged by Admin for re-grade
+                        </span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-white/20 text-[10px] font-black uppercase shrink-0">
+                        Review Rejected →
+                    </span>
+                </button>
             )}
 
             {/* Main Scrollable Content */}
@@ -972,20 +1112,28 @@ export function Dashboard({
                     {activeTab === "queue" && (
                         <>
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1">
+                                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1 flex-wrap">
                                     {(
                                         [
                                             ["PENDING", `Pending (${pendingSheets.length})`],
                                             ["SYNCED", `Synced (${syncedSheets.length})`],
+                                            ["REJECTED", `Rejected (${rejectedSheets.length})`],
                                             ["CLOUD", `Batches (${cloudHistory.length})`],
                                         ] as const
                                     ).map(([k, label]) => (
                                         <button
                                             key={k}
                                             type="button"
-                                            onClick={() => setQueueFilter(k)}
-                                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${queueFilter === k
-                                                ? "bg-primary text-white"
+                                            onClick={() => {
+                                                setQueueFilter(k);
+                                                if (k === "REJECTED") setRejectedAlertCount(0);
+                                            }}
+                                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${queueFilter === k
+                                                ? k === "REJECTED"
+                                                    ? "bg-rose-600 text-white"
+                                                    : "bg-primary text-white"
+                                                : k === "REJECTED" && rejectedSheets.length > 0
+                                                ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
                                                 : "text-slate-600 hover:bg-slate-100"
                                                 }`}
                                         >
@@ -1007,7 +1155,120 @@ export function Dashboard({
                                 )}
                             </div>
 
-                            {queueFilter === "CLOUD" ? (
+                            {queueFilter === "REJECTED" ? (
+                                rejectedSheets.length === 0 ? (
+                                    <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                                        No rejected scripts awaiting re-grade. Tap Sync when online to check for updates from the Admin portal.
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        {rejectedSheets.map((r) => {
+                                            const matchingExam = exams.find(
+                                                (e) => e.id === r.examId
+                                            );
+                                            const isExpanded = expandedRejectedId === r.id;
+                                            return (
+                                                <div
+                                                    key={r.id}
+                                                    className="bg-white rounded-2xl border border-rose-200 p-4 space-y-2.5 shadow-xs"
+                                                >
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div>
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black uppercase">
+                                                                    Rejected • Re-Grade Required
+                                                                </span>
+                                                                <span className="text-[11px] font-mono font-bold text-primary">
+                                                                    {r.examCode}
+                                                                </span>
+                                                            </div>
+                                                            <div className="text-xs font-black text-slate-900 mt-1">
+                                                                {r.studentName}
+                                                            </div>
+                                                            <div className="text-[11px] font-mono text-slate-500">
+                                                                {r.studentIdentifier}
+                                                                {r.sheetBarcode
+                                                                    ? ` • ${r.sheetBarcode}`
+                                                                    : ""}
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="text-right shrink-0">
+                                                            <div className="text-sm font-black text-slate-900">
+                                                                {r.rawScore}/{r.totalMarks} (
+                                                                {r.percentage}%)
+                                                            </div>
+                                                            <div className="text-[10px] font-mono text-slate-500">
+                                                                {r.correctCount}C / {r.wrongCount}W /{" "}
+                                                                {r.blankCount}B • {r.grade || "-"}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-900">
+                                                        <div className="font-black text-[10px] uppercase tracking-wider text-rose-700 mb-0.5">
+                                                            Admin Rejection Note
+                                                            {r.rejectedByName
+                                                                ? ` • ${r.rejectedByName}`
+                                                                : ""}
+                                                        </div>
+                                                        <p className="font-semibold leading-snug">
+                                                            {r.rejectionReason ||
+                                                                "Please re-scan and verify this candidate sheet."}
+                                                        </p>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                                                        {matchingExam ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setExpandedRejectedId(
+                                                                        isExpanded ? null : r.id
+                                                                    )
+                                                                }
+                                                                className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
+                                                            >
+                                                                {isExpanded
+                                                                    ? "Hide Previous Q&A"
+                                                                    : "Inspect Previous Q&A"}
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-[10px] text-slate-400 font-semibold">
+                                                                Sync exam package to inspect answers
+                                                            </span>
+                                                        )}
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                handleRegradeRejectedScript(r)
+                                                            }
+                                                            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase flex items-center gap-1.5 shadow-xs"
+                                                        >
+                                                            <RotateCcw className="h-3.5 w-3.5" />
+                                                            Re-Grade Script Now
+                                                        </button>
+                                                    </div>
+
+                                                    {isExpanded && matchingExam && (
+                                                        <div className="pt-2 border-t border-rose-100">
+                                                            <QuestionAnalysisGrid
+                                                                answers={r.answers}
+                                                                exam={matchingExam}
+                                                                correctCount={r.correctCount}
+                                                                wrongCount={r.wrongCount}
+                                                                blankCount={r.blankCount}
+                                                                invalidCount={r.invalidCount}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )
+                            ) : queueFilter === "CLOUD" ? (
                                 cloudHistory.length === 0 ? (
                                     <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                                         Tap Sync when online to refresh your server ResultPackage history.
@@ -1297,7 +1558,12 @@ export function Dashboard({
                     [
                         { id: "exams", label: "Exams", icon: FileCheck2, badge: exams.length },
                         { id: "scan", label: "Scan", icon: Camera, badge: 0 },
-                        { id: "queue", label: "Queue", icon: History, badge: pendingSheets.length },
+                        {
+                            id: "queue",
+                            label: "Queue",
+                            icon: History,
+                            badge: pendingSheets.length + rejectedSheets.length,
+                        },
                         { id: "profile", label: "Profile", icon: User, badge: 0 },
                     ] as const
                 ).map((item) => {
@@ -1318,7 +1584,9 @@ export function Dashboard({
                                 {item.badge > 0 && (
                                     <span
                                         className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center ${item.id === "queue"
-                                            ? "bg-amber-400 text-slate-950"
+                                            ? rejectedSheets.length > 0
+                                                ? "bg-rose-600 text-white"
+                                                : "bg-amber-400 text-slate-950"
                                             : "bg-primary text-white"
                                             }`}
                                     >

@@ -8,6 +8,7 @@ const rootNodeModules = path.resolve(__dirname, "../../node_modules");
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  poweredByHeader: false,
   turbopack: {
     root: path.resolve(__dirname, "../../"),
     resolveAlias: {
@@ -15,6 +16,8 @@ const nextConfig = {
       "tailwind-merge": "../../node_modules/tailwind-merge/dist/bundle-cjs.js",
       "tslib": "../../node_modules/tslib/tslib.es6.js",
       "@supabase/supabase-js": "../../node_modules/@supabase/supabase-js/dist/index.cjs",
+      "fflate": "../../node_modules/fflate/esm/browser.js",
+      "jspdf": "../../node_modules/jspdf/dist/jspdf.es.min.js",
     },
   },
   webpack: (config) => {
@@ -39,7 +42,27 @@ const nextConfig = {
     return config;
   },
   serverExternalPackages: ["@prisma/client", "mammoth", "@react-pdf/renderer", "xlsx", "jszip", "docx"],
-  transpilePackages: ["jspdf", "fflate"],
+  outputFileTracingExcludes: {
+    "*": [
+      "public/downloads/*.apk",
+      "public/downloads/*.ipa",
+      "../../apps/omr-app/**",
+      "../../.tmp*/**",
+    ],
+  },
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
+        ],
+      },
+    ];
+  },
   experimental: {
     serverActions: {
       bodySizeLimit: "55mb",

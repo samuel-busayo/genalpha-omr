@@ -30,10 +30,7 @@ export default async function ExaminerExamDetailPage({
     );
   }
 
-  const initialTab =
-    resolvedQuery?.tab === "sheets" || resolvedQuery?.tab === "sync"
-      ? resolvedQuery.tab
-      : "roster";
+  const initialTab = resolvedQuery?.tab === "sync" ? "sync" : "roster";
 
   return (
     <ExaminerExamDetailClient

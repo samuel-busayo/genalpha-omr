@@ -5,14 +5,7 @@ import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  exportOmrBatchStudentSheetsPdf,
-  exportOmrSheetPdf,
-  formatOmrDuration,
-  type OmrSheetCandidate,
-} from "@/lib/omr-sheet-pdf";
-import { encodeCode128B } from "@/lib/omr-barcode";
-import { getHtmlOmrGridVisualSpec } from "@/lib/omr-grid-layout";
+import { formatOmrDuration } from "@/lib/omr-sheet-pdf";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -21,19 +14,16 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  Download,
-  FileDown,
   FileSpreadsheet,
   KeyRound,
   PackageCheck,
-  Printer,
   Search,
   UploadCloud,
   UserCheck,
   Users,
 } from "lucide-react";
 
-type DetailTab = "roster" | "sync" | "sheets";
+type DetailTab = "roster" | "sync";
 type RosterFilter = "ALL" | "GRADED" | "PENDING" | "FLAGGED";
 
 interface ExaminerExamDetailClientProps {
@@ -151,14 +141,12 @@ interface ExaminerExamDetailClientProps {
   initialTab?: DetailTab;
 }
 
-const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F"];
-
-function formatStudentFullName(s: {
+const formatStudentFullName = (s: {
   fullName?: string | null;
   admissionNumber?: string | null;
-}): string {
+}): string => {
   return (s.fullName || "").trim() || s.admissionNumber || "Candidate";
-}
+};
 
 export function ExaminerExamDetailClient({
   exam,
@@ -166,19 +154,13 @@ export function ExaminerExamDetailClient({
   studentSheets,
   syncBatches,
   conflicts,
-  schoolName,
   schoolInfo,
   initialTab = "roster",
 }: ExaminerExamDetailClientProps) {
-  const schoolThemeColor = schoolInfo.themePrimary || "#141f52";
+  const schoolThemeColor = schoolInfo?.themePrimary || "#141f52";
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string>(
-    students[0]?.id || ""
-  );
-  const [exportingPdf, setExportingPdf] = useState(false);
-  const [exportStatusMsg, setExportStatusMsg] = useState<string | null>(null);
 
   const latestPackage = exam.packages[0] || null;
   const openConflictsCount = conflicts.filter((c) => c.status === "OPEN").length;
@@ -275,72 +257,6 @@ export function ExaminerExamDetailClient({
   const denom = Math.max(1, rosterRows.length);
   const completionPct = Math.min(100, Math.round((gradedRosterCount / denom) * 100));
 
-  const selectedCandidateSheet: OmrSheetCandidate | null = useMemo(() => {
-    if (exam.markingMode !== "AUTOMATIC") return null;
-    const targetStudent =
-      students.find((s) => s.id === selectedCandidateId) || students[0] || null;
-    if (!targetStudent) return null;
-    const sheet = sheetByStudentId.get(targetStudent.id);
-    if (!sheet) return null;
-    return {
-      fullName: sheet.studentName || formatStudentFullName(targetStudent),
-      admissionNumber: sheet.studentIdentifier || targetStudent.admissionNumber,
-      barcode: sheet.barcode,
-    };
-  }, [exam.markingMode, students, selectedCandidateId, sheetByStudentId]);
-
-  const allCandidatesForBatch: OmrSheetCandidate[] = useMemo(() => {
-    if (exam.markingMode !== "AUTOMATIC") return [];
-    return students
-      .map((s) => {
-        const sh = sheetByStudentId.get(s.id);
-        if (!sh?.barcode) return null;
-        return {
-          fullName: sh.studentName || formatStudentFullName(s),
-          admissionNumber: sh.studentIdentifier || s.admissionNumber,
-          barcode: sh.barcode,
-        };
-      })
-      .filter((x): x is OmrSheetCandidate => Boolean(x));
-  }, [exam.markingMode, students, sheetByStudentId]);
-
-  const handleExportSinglePdf = async () => {
-    setExportingPdf(true);
-    setExportStatusMsg(null);
-    try {
-      const fileName = await exportOmrSheetPdf({
-        exam,
-        schoolName,
-        schoolInfo,
-        candidate: selectedCandidateSheet,
-      });
-      setExportStatusMsg(`Exported ${fileName}`);
-    } catch (err: any) {
-      setExportStatusMsg(err?.message || "Failed to export printable OMR PDF.");
-    } finally {
-      setExportingPdf(false);
-    }
-  };
-
-  const handleExportBatchPdf = async () => {
-    if (allCandidatesForBatch.length === 0) return;
-    setExportingPdf(true);
-    setExportStatusMsg(null);
-    try {
-      const fileName = await exportOmrBatchStudentSheetsPdf(
-        { exam, schoolName, schoolInfo },
-        allCandidatesForBatch
-      );
-      setExportStatusMsg(
-        `Exported ${fileName} (${allCandidatesForBatch.length} dedicated candidate sheets)`
-      );
-    } catch (err: any) {
-      setExportStatusMsg(err?.message || "Failed to export batch PDF.");
-    } finally {
-      setExportingPdf(false);
-    }
-  };
-
   const handleDownloadOmrPkg = () => {
     if (!latestPackage) return;
     const bundle = {
@@ -362,14 +278,6 @@ export function ExaminerExamDetailClient({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
-
-  const previewQuestionCount = Math.min(exam.totalQuestions, 100);
-  const gridSpec = getHtmlOmrGridVisualSpec(previewQuestionCount);
-  const options = OPTION_LETTERS.slice(0, exam.optionsCount || 4);
-  const barcodeBars = useMemo(
-    () => (selectedCandidateSheet ? encodeCode128B(selectedCandidateSheet.barcode) : null),
-    [selectedCandidateSheet]
-  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -465,17 +373,6 @@ export function ExaminerExamDetailClient({
                 <span>Offline Package (v{latestPackage.version})</span>
               </Button>
             )}
-            <Button
-              type="button"
-              size="sm"
-              className="rounded-xl font-bold h-10 px-5 text-white shadow-md hover:opacity-95"
-              style={{ backgroundColor: schoolThemeColor }}
-              onClick={handleExportSinglePdf}
-              disabled={exportingPdf}
-            >
-              <FileDown className="w-4 h-4 mr-1.5" />
-              <span>{exportingPdf ? "Generating PDF..." : "Export Printable Sheet PDF"}</span>
-            </Button>
           </div>
         </div>
       </div>
@@ -571,10 +468,6 @@ export function ExaminerExamDetailClient({
           {
             id: "sync" as const,
             label: `Uploaded Sync Batches & Conflicts (${syncBatches.length})`,
-          },
-          {
-            id: "sheets" as const,
-            label: "Printable OMR Bubble Sheets",
           },
         ].map((tab) => (
           <button
@@ -875,252 +768,6 @@ export function ExaminerExamDetailClient({
               )}
             </CardContent>
           </Card>
-        </div>
-      )}
-
-      {/* Tab 3: Printable OMR Bubble Sheets & Exam Package */}
-      {activeTab === "sheets" && (
-        <div className="space-y-6">
-          <Card className="rounded-3xl border-slate-200 bg-white shadow-xs">
-            <CardContent className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                  <Printer className="w-4 h-4 text-primary" />
-                  Printable A4 OMR Bubble Sheets &amp; Offline Package Export
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600">
-                  {exam.markingMode === "AUTOMATIC"
-                    ? "Automatic Marking Mode generates individual dedicated barcode sheets pre-filled with each student's Name and Admission/Exam ID."
-                    : "Manual Marking Mode prints standardized reusable sheets for candidates to shade/fill their Admission ID."}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                {exam.markingMode === "AUTOMATIC" && students.length > 0 && (
-                  <select
-                    value={selectedCandidateId}
-                    onChange={(e) => setSelectedCandidateId(e.target.value)}
-                    aria-label="Select candidate for single sheet export"
-                    className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800"
-                  >
-                    {students.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {formatStudentFullName(s)} ({s.admissionNumber})
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <Button
-                  type="button"
-                  size="sm"
-                  className="rounded-xl font-bold text-white"
-                  style={{ backgroundColor: schoolThemeColor }}
-                  onClick={handleExportSinglePdf}
-                  disabled={exportingPdf}
-                >
-                  <FileDown className="w-4 h-4 mr-1.5" />
-                  <span>
-                    {exam.markingMode === "AUTOMATIC"
-                      ? "Export Selected Sheet PDF"
-                      : "Export Printable PDF"}
-                  </span>
-                </Button>
-
-                {exam.markingMode === "AUTOMATIC" && allCandidatesForBatch.length > 0 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-xl font-bold"
-                    onClick={handleExportBatchPdf}
-                    disabled={exportingPdf}
-                  >
-                    <Download className="w-4 h-4 mr-1.5" />
-                    <span>Export All ({allCandidatesForBatch.length}) Student Sheets PDF</span>
-                  </Button>
-                )}
-
-                {latestPackage && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-xl font-bold"
-                    onClick={handleDownloadOmrPkg}
-                  >
-                    <PackageCheck className="w-4 h-4 mr-1.5" />
-                    <span>Offline Package</span>
-                  </Button>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {exportStatusMsg && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
-              {exportStatusMsg}
-            </div>
-          )}
-
-          {/* Adaptive Sheet Preview */}
-          <div className="flex justify-center">
-            <div className="w-full max-w-[820px] rounded-2xl border-2 border-slate-300 bg-white shadow-xl p-6 sm:p-8 space-y-5">
-              {/* Top School Header */}
-              <div
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b-2 pb-4"
-                style={{ borderColor: schoolInfo.themePrimary || "#141f52" }}
-              >
-                <div className="flex items-center gap-3">
-                  {schoolInfo.logoUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={schoolInfo.logoUrl}
-                      alt={schoolName}
-                      className="h-12 w-12 object-contain rounded border border-slate-200 p-1 bg-white"
-                    />
-                  )}
-                  <div>
-                    <h2
-                      className="text-lg font-extrabold uppercase tracking-tight"
-                      style={{ color: schoolInfo.themePrimary || "#141f52" }}
-                    >
-                      {schoolName}
-                    </h2>
-                    {schoolInfo.slogan && (
-                      <p className="text-[11px] italic text-slate-500">{schoolInfo.slogan}</p>
-                    )}
-                    <p className="text-xs font-semibold text-slate-700 mt-0.5">
-                      {exam.title} &bull; {exam.subject?.name} &bull; {exam.sessionName} (
-                      {exam.termName})
-                    </p>
-                  </div>
-                </div>
-
-                <div className="text-left sm:text-right space-y-0.5 text-xs">
-                  <div
-                    className="inline-block rounded px-2 py-0.5 font-mono font-bold text-white text-[11px]"
-                    style={{ backgroundColor: schoolInfo.themePrimary || "#141f52" }}
-                  >
-                    {exam.examCode}
-                  </div>
-                  <p className="text-slate-600 font-medium">
-                    Duration: {formatOmrDuration(exam.durationMinutes)}
-                  </p>
-                  <p className="text-slate-500 text-[11px]">
-                    {exam.totalQuestions} Questions &bull; {exam.totalMarks} Marks
-                  </p>
-                </div>
-              </div>
-
-              {/* Candidate Strip */}
-              {selectedCandidateSheet && barcodeBars ? (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Dedicated Automatic Candidate Identification
-                    </p>
-                    <p className="text-sm font-extrabold text-slate-900">
-                      {selectedCandidateSheet.fullName}
-                    </p>
-                    <p className="text-xs font-mono text-slate-600">
-                      ID: {selectedCandidateSheet.admissionNumber}
-                    </p>
-                  </div>
-                  <div className="flex flex-col items-start sm:items-end">
-                    <svg
-                      width={Math.min(220, barcodeBars.totalModules * 1.5)}
-                      height={36}
-                      viewBox={`0 0 ${barcodeBars.totalModules} 30`}
-                      preserveAspectRatio="none"
-                      className="bg-white p-1 border border-slate-200 rounded"
-                    >
-                      {barcodeBars.bars.map((bar, idx) => (
-                        <rect
-                          key={idx}
-                          x={bar.x}
-                          y={0}
-                          width={bar.w}
-                          height={30}
-                          fill="#0f172a"
-                        />
-                      ))}
-                    </svg>
-                    <span className="text-[10px] font-mono font-bold text-slate-700 mt-1">
-                      {selectedCandidateSheet.barcode}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-slate-400 font-semibold uppercase text-[10px]">
-                      Candidate Full Name
-                    </span>
-                    <div className="border-b border-dashed border-slate-400 h-6 mt-1" />
-                  </div>
-                  <div>
-                    <span className="text-slate-400 font-semibold uppercase text-[10px]">
-                      Admission / Exam Number
-                    </span>
-                    <div className="border-b border-dashed border-slate-400 h-6 mt-1" />
-                  </div>
-                </div>
-              )}
-
-              {/* Adaptive Bubble Grid Preview */}
-              <div className="space-y-2">
-                <div
-                  className="flex items-center justify-between px-3 py-1.5 rounded text-xs font-bold"
-                  style={{
-                    backgroundColor: schoolInfo.themePrimary || "#141f52",
-                    color: "#ffffff",
-                  }}
-                >
-                  <span>
-                    ANSWER RESPONSE GRID (Q1–Q{previewQuestionCount}
-                    {exam.totalQuestions > 100 ? ` of ${exam.totalQuestions}` : ""})
-                  </span>
-                  <span style={{ color: schoolInfo.themeSecondary || "#FFD700" }}>
-                    Adaptive {gridSpec.columns}-Column Layout
-                  </span>
-                </div>
-
-                <div
-                  className={`grid ${gridSpec.gridGapClass}`}
-                  style={{
-                    gridTemplateColumns: `repeat(${gridSpec.columns}, minmax(0, 1fr))`,
-                  }}
-                >
-                  {Array.from({ length: previewQuestionCount }, (_, idx) => {
-                    const qNum = idx + 1;
-                    return (
-                      <div
-                        key={qNum}
-                        className={`flex items-center justify-between rounded border border-slate-200/80 ${gridSpec.cellPaddingClass}`}
-                      >
-                        <span
-                          className={`font-mono font-bold text-slate-700 shrink-0 ${gridSpec.questionTextClass}`}
-                        >
-                          {qNum}.
-                        </span>
-                        <div className={`flex items-center ${gridSpec.bubbleGroupGapClass}`}>
-                          {options.map((opt) => (
-                            <span
-                              key={opt}
-                              className={`inline-flex items-center justify-center rounded-full border border-slate-500 font-bold text-slate-600 ${gridSpec.bubbleClass}`}
-                            >
-                              {opt}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       )}
     </div>

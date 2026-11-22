@@ -1,3 +1,4 @@
+import jsQR from "jsqr";
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 import wasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
 import {
@@ -17,6 +18,8 @@ import {
     SheetCorners,
     computeBarcodeMidbandLuma,
     detectSheetFiducials,
+    extractCandidateQrCropFromCanonical,
+    extractCandidateQrCropsFromSource,
     extractQrCropsFromCanonical,
     extractQrCropsFromSource,
     extractSheetBubblesFromWarpedLuma,
@@ -32,6 +35,28 @@ import {
 } from "./VisionGeometryEngine";
 
 let zxingInitPromise: Promise<void> | null = null;
+let zxingLoadError: string | null = null;
+
+async function fetchWasmBinary(): Promise<ArrayBuffer | undefined> {
+    if (typeof fetch !== "function" || typeof wasmUrl !== "string" || !wasmUrl) {
+        return undefined;
+    }
+    const candidates = [
+        typeof self !== "undefined" && self.location?.href
+            ? new URL(wasmUrl, self.location.href).href
+            : wasmUrl,
+        wasmUrl,
+    ];
+    for (const url of Array.from(new Set(candidates))) {
+        try {
+            const res = await fetch(url, { credentials: "same-origin" });
+            if (res.ok) return await res.arrayBuffer();
+        } catch {
+            // Try next candidate URL
+        }
+    }
+    return undefined;
+}
 
 async function ensureZxingReady() {
     if (zxingInitPromise) return zxingInitPromise;
@@ -48,18 +73,24 @@ async function ensureZxingReady() {
             ? new URL(wasmUrl, self.location.href).href
             : wasmUrl;
 
-    zxingInitPromise = prepareZXingModule({
-        overrides: {
-            locateFile: (path: string, prefix: string) =>
-                path.endsWith(".wasm") ? resolvedWasmUrl : prefix + path,
-        },
-        fireImmediately: true,
-    })
-        .then(() => undefined)
-        .catch((err) => {
+    zxingInitPromise = (async () => {
+        try {
+            const wasmBinary = await fetchWasmBinary();
+            await prepareZXingModule({
+                overrides: {
+                    ...(wasmBinary ? { wasmBinary } : {}),
+                    locateFile: (path: string, prefix: string) =>
+                        path.endsWith(".wasm") ? resolvedWasmUrl : prefix + path,
+                },
+                fireImmediately: true,
+            });
+            zxingLoadError = null;
+        } catch (err: any) {
+            zxingLoadError = err?.message || String(err);
             console.warn("[OMR-Vision] ZXing WASM init warning:", err);
             zxingInitPromise = null;
-        });
+        }
+    })();
 
     return zxingInitPromise;
 }
@@ -77,7 +108,21 @@ function cropToImageData(crop: ImageCropBuffer): ImageData {
     } as ImageData;
 }
 
-async function decodeQrFromCrop(crop: ImageCropBuffer): Promise<OmrSheetQrMetadata | null> {
+function decodeQrWithJsQr(crop: ImageCropBuffer): OmrSheetQrMetadata | null {
+    try {
+        const jsQrRes = jsQR(crop.data, crop.width, crop.height, {
+            inversionAttempts: "attemptBoth",
+        });
+        if (jsQrRes?.data) {
+            return decodeOmrSheetQrPayload(jsQrRes.data);
+        }
+    } catch {
+        // Ignore pure-JS QR error and allow ZXing fallback
+    }
+    return null;
+}
+
+async function decodeQrWithZxing(crop: ImageCropBuffer): Promise<OmrSheetQrMetadata | null> {
     try {
         await ensureZxingReady();
         const img = cropToImageData(crop);
@@ -94,7 +139,8 @@ async function decodeQrFromCrop(crop: ImageCropBuffer): Promise<OmrSheetQrMetada
             const parsed = decodeOmrSheetQrPayload(r.text || "");
             if (parsed) return parsed;
         }
-    } catch (err) {
+    } catch (err: any) {
+        if (!zxingLoadError) zxingLoadError = err?.message || String(err);
         console.warn("[OMR-Vision] QR decode exception:", err);
     }
     return null;
@@ -228,8 +274,11 @@ export interface ProcessedOmrSheetResult {
     blur: BlurReport;
     isUpsideDownFixed: boolean;
     qrPayload: OmrSheetQrMetadata | null;
+    candidateQrPayload?: OmrSheetQrMetadata | null;
     qrExamMismatch: string | null;
     detectedBarcode: string | null;
+    detectedStudentIdentifier?: string | null;
+    decoderWarning?: string;
     markingMode: "MANUAL" | "AUTOMATIC";
     readings: ScannedQuestionReading[];
     answers: Record<string, string[]>;
@@ -348,12 +397,35 @@ export async function processOmrSheetFrame(
     const warpedRgba = warpSheetToCanonicalA4(rgba, width, height, fiducials.corners);
     let mmToSrcH = solveSheetMmToSourceHomography(fiducials.corners);
 
-    async function tryDecodeQrFromCandidates(crops: ImageCropBuffer[]) {
+    async function tryDecodeQrFromCandidates(
+        crops: ImageCropBuffer[],
+        maxZxingFallbacks = 3
+    ) {
+        // Pass 1: Fast pure-JS jsQR across every crop first (~2ms/crop)
         for (const crop of crops) {
-            const parsed = await decodeQrFromCrop(crop);
+            const parsed = decodeQrWithJsQr(crop);
+            if (parsed) return parsed;
+        }
+        // Pass 2: Heavy ZXing WASM only on up to maxZxingFallbacks key crops when jsQR missed
+        const zxingLimit = Math.min(maxZxingFallbacks, crops.length);
+        for (let i = 0; i < zxingLimit; i++) {
+            const parsed = await decodeQrWithZxing(crops[i]!);
             if (parsed) return parsed;
         }
         return null;
+    }
+
+    function buildCandidateInfoYs(knownY?: number, exactOnly = false): number[] {
+        if (typeof knownY === "number" && exactOnly) {
+            return [knownY];
+        }
+        const list: number[] = [];
+        for (const y of [knownY, 56.7, 59.7, 62.7, 65.7, 68.7, 71.7, 74.7, 77.7]) {
+            if (typeof y === "number" && !list.some((c) => Math.abs(c - y) < 1.8)) {
+                list.push(y);
+            }
+        }
+        return list;
     }
 
     let isUpsideDownFixed = false;
@@ -363,12 +435,38 @@ export async function processOmrSheetFrame(
         qrCropsCanonical.normal,
     ]);
 
-    if (!qrPayload) {
-        const upsideDownQr = await tryDecodeQrFromCandidates([
+    const hintInfoYs = buildCandidateInfoYs(
+        qrPayload?.infoYMm ?? expectedExam?.infoYMm,
+        typeof qrPayload?.infoYMm === "number"
+    );
+    let candidateQrPayload = await tryDecodeQrFromCandidates([
+        ...extractCandidateQrCropsFromSource(rgba, width, height, mmToSrcH, hintInfoYs, false),
+        extractCandidateQrCropFromCanonical(warpedRgba, hintInfoYs[0], false),
+    ], 2);
+
+    if (!qrPayload && !candidateQrPayload) {
+        const upsideDownHeaderQr = await tryDecodeQrFromCandidates([
             ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, true),
             qrCropsCanonical.rotated180,
         ]);
-        if (upsideDownQr) {
+        const upsideDownCandQr = !upsideDownHeaderQr
+            ? await tryDecodeQrFromCandidates(
+                  [
+                      ...extractCandidateQrCropsFromSource(
+                          rgba,
+                          width,
+                          height,
+                          mmToSrcH,
+                          hintInfoYs,
+                          true
+                      ),
+                      extractCandidateQrCropFromCanonical(warpedRgba, hintInfoYs[0], true),
+                  ],
+                  2
+              )
+            : null;
+
+        if (upsideDownHeaderQr || upsideDownCandQr) {
             rotateRgba180InPlace(
                 warpedRgba,
                 OMR_CANONICAL_WIDTH_PX,
@@ -380,22 +478,43 @@ export async function processOmrSheetFrame(
                 bottomRight: fiducials.corners.topLeft,
                 bottomLeft: fiducials.corners.topRight,
             });
-            qrPayload = upsideDownQr;
+            qrPayload = upsideDownHeaderQr;
+            candidateQrPayload = upsideDownCandQr;
             isUpsideDownFixed = true;
+
+            if (qrPayload && !candidateQrPayload) {
+                const postFlipYs = buildCandidateInfoYs(
+                    qrPayload.infoYMm ?? expectedExam?.infoYMm
+                );
+                candidateQrPayload = await tryDecodeQrFromCandidates(
+                    extractCandidateQrCropsFromSource(
+                        rgba,
+                        width,
+                        height,
+                        mmToSrcH,
+                        postFlipYs,
+                        false
+                    )
+                );
+            }
         }
     }
 
+    const activeQrExamCode =
+        qrPayload?.examCode || candidateQrPayload?.examCode || null;
     const qrExamMismatch =
-        qrPayload &&
+        activeQrExamCode &&
         expectedExam &&
-        qrPayload.examCode.toUpperCase() !== expectedExam.examCode.toUpperCase()
-            ? `Scanned sheet belongs to exam "${qrPayload.examCode}", not "${expectedExam.examCode}".`
+        activeQrExamCode.toUpperCase() !== expectedExam.examCode.toUpperCase()
+            ? `Scanned sheet belongs to exam "${activeQrExamCode}", not "${expectedExam.examCode}".`
             : null;
 
     const totalQuestions = qrPayload?.totalQuestions || expectedExam?.totalQuestions || 50;
     const optionsCount = qrPayload?.optionsCount || expectedExam?.optionsCount || 4;
     const markingMode = normalizeMarkingMode(
-        qrPayload?.markingMode || expectedExam?.markingMode
+        qrPayload?.markingMode ||
+            candidateQrPayload?.markingMode ||
+            expectedExam?.markingMode
     );
 
     const resolvedSpec = resolveLayoutSpec({
@@ -409,16 +528,14 @@ export async function processOmrSheetFrame(
         markingMode,
     });
 
-    let detectedBarcode: string | null = null;
-    if (markingMode === "AUTOMATIC" || qrPayload?.studentBarcode) {
-        const knownInfoY = qrPayload?.infoYMm ?? expectedExam?.infoYMm;
-        const candidateInfoYs: number[] = [];
-        for (const y of [knownInfoY, 63.7, 57.0, 70.5, 73.7]) {
-            if (typeof y === "number" && !candidateInfoYs.some((c) => Math.abs(c - y) < 2.2)) {
-                candidateInfoYs.push(y);
-            }
-        }
+    const detectedStudentIdentifier = candidateQrPayload?.studentIdentifier || null;
+    let detectedBarcode: string | null =
+        candidateQrPayload?.studentBarcode || qrPayload?.studentBarcode || null;
 
+    if (markingMode === "AUTOMATIC" && !detectedBarcode && !detectedStudentIdentifier) {
+        const candidateInfoYs = buildCandidateInfoYs(
+            qrPayload?.infoYMm ?? expectedExam?.infoYMm
+        );
         for (const candidateY of candidateInfoYs) {
             const hiResCrop = extractStudentBarcodeCropFromSource(
                 rgba,
@@ -435,10 +552,6 @@ export async function processOmrSheetFrame(
         if (!detectedBarcode) {
             const bcCrop = extractStudentBarcodeCrop(warpedRgba, resolvedSpec.infoYMm);
             detectedBarcode = await decodeCode128FromCrop(bcCrop);
-        }
-
-        if (!detectedBarcode && qrPayload?.studentBarcode) {
-            detectedBarcode = qrPayload.studentBarcode;
         }
     }
 
@@ -457,9 +570,12 @@ export async function processOmrSheetFrame(
         lighting,
         blur,
         isUpsideDownFixed,
-        qrPayload,
+        qrPayload: qrPayload || candidateQrPayload,
+        candidateQrPayload,
         qrExamMismatch,
         detectedBarcode,
+        detectedStudentIdentifier,
+        ...(zxingLoadError ? { decoderWarning: zxingLoadError } : {}),
         markingMode,
         readings: bubbles.readings,
         answers: bubbles.answers,

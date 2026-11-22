@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export default async function ExaminerSyncPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ examId?: string }>;
+  searchParams?: Promise<{ examId?: string; filter?: string }>;
 }) {
   const resolvedParams = searchParams ? await searchParams : {};
   const overview = await getExaminerPortalOverview();
@@ -41,6 +41,7 @@ export default async function ExaminerSyncPage({
       recentSyncedItems={overview.recentSyncedItems}
       conflicts={overview.conflicts}
       initialExamId={resolvedParams?.examId || ""}
+      initialRejectedOnly={resolvedParams?.filter === "REJECTED"}
     />
   );
 }

@@ -82,11 +82,11 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
     const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         if (!e.target.files?.[0]) return;
         const file = e.target.files[0];
-        
+
         setIsUploadingLogo(true);
         setError(null);
         const res = await uploadSchoolLogo(file);
-        
+
         if (res.error) {
             setError(res.error);
         } else if (res.url) {
@@ -124,10 +124,10 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                     </div>
                     <div className="flex-1 space-y-2">
                         <div className="relative inline-block">
-                            <input 
-                                type="file" 
-                                accept="image/png, image/jpeg" 
-                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed" 
+                            <input
+                                type="file"
+                                accept="image/png, image/jpeg"
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
                                 onChange={handleLogoUpload}
                                 disabled={isUploadingLogo || isPending}
                             />
@@ -144,13 +144,13 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
             <div className="grid sm:grid-cols-2 gap-6">
                 <div className="space-y-2">
                     <Label htmlFor="schoolName" className="font-semibold text-slate-700">Official School Name</Label>
-                    <Input 
-                        id="schoolName" 
-                        name="schoolName" 
-                        defaultValue={school.name} 
+                    <Input
+                        id="schoolName"
+                        name="schoolName"
+                        defaultValue={school.name}
                         required
                         minLength={3}
-                        className="h-11 bg-white border-slate-200 focus-visible:ring-primary" 
+                        className="h-11 bg-white border-slate-200 focus-visible:ring-primary"
                     />
                 </div>
                 <div className="space-y-2">
@@ -159,20 +159,20 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                         <div className="flex items-center justify-center px-4 border border-r-0 border-slate-200 bg-slate-100 rounded-l-md text-slate-500 font-medium text-sm">
                             https://
                         </div>
-                        <Input 
-                            id="subdomain" 
-                            disabled 
-                            defaultValue={school.subdomain} 
-                            className="h-11 rounded-l-none rounded-r-none bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed" 
+                        <Input
+                            id="subdomain"
+                            disabled
+                            defaultValue={school.subdomain}
+                            className="h-11 rounded-l-none rounded-r-none bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed"
                         />
                         <div className="flex items-center justify-center px-4 border border-l-0 border-slate-200 bg-slate-100 rounded-r-md text-slate-500 font-medium text-sm">
-                            .schmgtportal.org
+                            .{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}
                         </div>
                     </div>
                     <p className="text-[11px] text-slate-500 font-medium mt-1">Subdomains cannot be changed once registered.</p>
                 </div>
             </div>
-            
+
             <div className="pt-6 border-t border-slate-100">
                 <div className="flex items-center gap-2 mb-4">
                     <Palette className="h-5 w-5 text-slate-400" />
@@ -207,12 +207,11 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                                     title="Choose Custom Color"
                                     className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                                 />
-                                <Pipette 
-                                    className={`h-6 w-6 transition-all ${
-                                        !PRIMARY_COLORS.some(c => c.value === themePrimary) 
-                                            ? 'scale-110 drop-shadow-sm' 
+                                <Pipette
+                                    className={`h-6 w-6 transition-all ${!PRIMARY_COLORS.some(c => c.value === themePrimary)
+                                            ? 'scale-110 drop-shadow-sm'
                                             : 'text-slate-400 hover:text-slate-600'
-                                    }`} 
+                                        }`}
                                     style={{
                                         color: !PRIMARY_COLORS.some(c => c.value === themePrimary) ? themePrimary : undefined
                                     }}
@@ -220,7 +219,7 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                             </div>
                         </div>
                     </div>
-                    
+
                     <div className="space-y-3">
                         <div className="flex items-center justify-between">
                             <Label className="font-semibold text-slate-700">Secondary Color</Label>
@@ -245,12 +244,11 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                                     title="Choose Custom Color"
                                     className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                                 />
-                                <Pipette 
-                                    className={`h-6 w-6 transition-all ${
-                                        !SECONDARY_COLORS.some(c => c.value === themeSecondary) 
-                                            ? 'scale-110 drop-shadow-sm' 
+                                <Pipette
+                                    className={`h-6 w-6 transition-all ${!SECONDARY_COLORS.some(c => c.value === themeSecondary)
+                                            ? 'scale-110 drop-shadow-sm'
                                             : 'text-slate-400 hover:text-slate-600'
-                                    }`} 
+                                        }`}
                                     style={{
                                         color: !SECONDARY_COLORS.some(c => c.value === themeSecondary) ? themeSecondary : undefined
                                     }}
@@ -260,7 +258,7 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                     </div>
                 </div>
             </div>
-            
+
             <div className="pt-4 border-t border-slate-100 flex justify-end">
                 <Button type="submit" disabled={isPending} className="font-bold px-8">
                     {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Saving...</> : "Save Profile Changes"}

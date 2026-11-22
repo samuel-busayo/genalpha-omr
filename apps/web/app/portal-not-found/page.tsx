@@ -6,7 +6,7 @@ export default function PortalNotFound() {
         <div className="h-screen w-full bg-slate-50 flex flex-col items-center justify-center px-6 text-center">
             <div className="max-w-md w-full space-y-8">
                 {/* Logo */}
-                <Link href="https://genalphaomr.com" className="inline-flex items-center gap-3 justify-center">
+                <Link href="https://genalphaedtech.com" className="inline-flex items-center gap-3 justify-center">
                     <img src="/icon.png" alt="GenAlpha OMR Logo" className="h-10 w-auto object-contain" />
                     <span className="text-xl font-bold tracking-tight text-primary">GenAlpha OMR</span>
                 </Link>
@@ -34,13 +34,13 @@ export default function PortalNotFound() {
                 {/* Actions */}
                 <div className="flex flex-col sm:flex-row gap-3 justify-center">
                     <Link
-                        href="https://genalphaomr.com/register"
+                        href="https://genalphaedtech.com/register"
                         className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl bg-primary text-white text-sm font-bold shadow-lg shadow-primary/20 hover:bg-primary/90 transition-all hover:-translate-y-0.5"
                     >
                         Register Your School
                     </Link>
                     <Link
-                        href="https://genalphaomr.com"
+                        href="https://genalphaedtech.com"
                         className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl bg-white text-slate-700 text-sm font-semibold border border-slate-200 hover:bg-slate-50 transition-all hover:-translate-y-0.5"
                     >
                         Go to Homepage

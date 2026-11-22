@@ -137,7 +137,7 @@ export function ExaminerExamsClient({ school, exams }: ExaminerExamsClientProps)
             Assigned &amp; Available Examinations
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
-            Monitor answer-key readiness, grading completion, printable OMR bubble sheets, and
+            Monitor answer-key readiness, grading completion, offline exam packages, and
             uploaded result batches for {school.name}.
           </p>
         </div>

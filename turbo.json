@@ -7,17 +7,28 @@
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"],
       "env": [
+        "NODE_ENV",
         "DATABASE_URL",
         "NEXTAUTH_SECRET",
         "NEXTAUTH_URL",
         "NEXT_PUBLIC_ROOT_DOMAIN",
+        "NEXT_PUBLIC_PORTAL_URL",
         "NEXT_PUBLIC_BACKEND_URL",
         "INTERNAL_API_SECRET",
         "NEXT_PUBLIC_SUPABASE_URL",
         "SUPABASE_SERVICE_ROLE_KEY",
         "RESEND_API_KEY",
+        "EMAIL_FROM",
+        "CRON_SECRET",
         "PASSWORD_VAULT_SECRET",
-        "PACKAGE_SIGNING_SECRET"
+        "PACKAGE_SIGNING_SECRET",
+        "OMR_PACKAGE_SIGNING_KEY",
+        "OMR_APP_AUTH_SECRET",
+        "OMR_APP_VERSION",
+        "OMR_APP_RELEASE_NOTES",
+        "OMR_INSTALLER_ANDROID_URL",
+        "OMR_INSTALLER_IOS_URL",
+        "OMR_IOS_APP_STORE_URL"
       ]
     },
     "lint": {

@@ -13,18 +13,18 @@ export default function SuperAdminLoginPage() {
                 <div className="mx-auto w-full max-w-sm lg:w-[400px]">
                     <div className="flex flex-col">
                         <Link href="/" className="flex items-center gap-2 font-bold text-2xl tracking-tight text-white mb-2">
-                            <Image src="/schmgt_logo.png" alt="SchMgtPortal Logo" width={40} height={40} className="object-contain" style={{ height: '40px', width: 'auto' }} />
-                            <span>SchMgtPortal</span>
+                            <Image src="/icon.png" alt="GenAlpha OMR Logo" width={40} height={40} className="object-contain" style={{ height: '40px', width: 'auto' }} />
+                            <span>GenAlpha OMR</span>
                         </Link>
-                        <h2 className="mt-8 text-3xl font-bold tracking-tight text-slate-900">SchMgtPortal Staff</h2>
-                        <p className="mt-2 text-sm text-slate-400">Restricted SchMgtPortal Staff Portal</p>
+                        <h2 className="mt-8 text-3xl font-bold tracking-tight text-slate-900">GenAlpha OMR Staff</h2>
+                        <p className="mt-2 text-sm text-slate-400">Restricted GenAlpha OMR Staff Portal</p>
                     </div>
 
                     <form className="mt-8 space-y-6">
                         <div className="space-y-5">
                             <div className="space-y-2">
                                 <Label htmlFor="email" className="text-slate-300">Staff Email</Label>
-                                <Input id="email" type="email" required placeholder="staff@schmgtportal.com" className="h-11 bg-slate-50 border-slate-700 text-white placeholder:text-slate-600" />
+                                <Input id="email" type="email" required placeholder="staff@genalphaedtech.com" className="h-11 bg-slate-50 border-slate-700 text-white placeholder:text-slate-600" />
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="password" className="text-slate-300">Password</Label>

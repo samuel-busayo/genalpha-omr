@@ -58,7 +58,7 @@ export default async function DirectorDashboardPage() {
                             Executive Governance
                         </span>
                         <span className="text-xs text-muted-foreground font-mono">
-                            {group.subdomain}.genalphaomr.com
+                            {group.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}
                         </span>
                     </div>
                     <h1 className="text-3xl font-extrabold tracking-tight mt-1.5 text-foreground">

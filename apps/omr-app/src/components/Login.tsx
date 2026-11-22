@@ -7,7 +7,6 @@ import {
     ArrowRight,
     Building2,
     RefreshCw,
-    ScanLine,
     RotateCcw,
     Server,
 } from "lucide-react";
@@ -148,9 +147,11 @@ export function Login({ onLoginSuccess }: LoginProps) {
                             />
                         ) : (
                             <div className="flex items-center gap-2.5">
-                                <div className="h-10 w-10 rounded-xl bg-primary text-white flex items-center justify-center shadow-md">
-                                    <ScanLine className="h-5 w-5" />
-                                </div>
+                                <img
+                                    src="/icon.png"
+                                    alt="GenAlpha OMR"
+                                    className="h-11 w-11 rounded-xl object-contain shadow-md"
+                                />
                                 <span className="text-lg sm:text-xl font-black tracking-tight text-primary">
                                     GenAlpha OMR
                                 </span>
@@ -317,7 +318,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                     <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-slate-100 w-full flex flex-col items-center gap-2 sm:gap-3">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Mobile v0.0.3
+                            GenAlpha OMR Mobile v0.0.4
                         </p>
 
                         <div className="flex items-center justify-center gap-3 flex-wrap">

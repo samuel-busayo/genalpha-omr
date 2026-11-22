@@ -3,6 +3,7 @@ import type { MarkingMode } from "./types.js";
 
 export interface OmrSheetQrMetadata {
     version: 1;
+    kind?: "manifest" | "candidate";
     examCode: string;
     markingMode: MarkingMode;
     totalQuestions?: number;
@@ -11,6 +12,7 @@ export interface OmrSheetQrMetadata {
     availHeightPage1Mm?: number;
     infoYMm?: number;
     studentBarcode?: string;
+    studentIdentifier?: string;
 }
 
 /**
@@ -31,11 +33,44 @@ export function encodeOmrSheetQrPayload(meta: Omit<OmrSheetQrMetadata, "version"
 }
 
 /**
- * Parses either structured `GA1|...` metadata QR payloads or legacy `EXAM:BARCODE` seed strings.
+ * Encodes a compact high-legibility candidate identity payload (`GA2|...`) for the large
+ * square QR printed inside the Candidate Identification box on Automatic Marking sheets.
+ */
+export function encodeOmrCandidateQrPayload(meta: {
+    examCode: string;
+    studentIdentifier: string;
+    studentBarcode?: string;
+}): string {
+    const examCode = (meta.examCode || "OMR").trim().toUpperCase().replace(/\|/g, "-");
+    const studentId = (meta.studentIdentifier || "").trim().replace(/\|/g, "-");
+    const bc = (meta.studentBarcode || "").trim().toUpperCase().replace(/\|/g, "");
+    return `GA2|${examCode}|${studentId}|${bc}`;
+}
+
+/**
+ * Parses header manifest `GA1|...`, candidate square `GA2|...`, or legacy `EXAM:BARCODE` QR strings.
  */
 export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null {
     const trimmed = (raw || "").trim();
     if (!trimmed) return null;
+
+    if (trimmed.startsWith("GA2|")) {
+        const parts = trimmed.split("|");
+        if (parts.length < 3) return null;
+        const examCode = parts[1]?.trim().toUpperCase() || "";
+        const studentIdentifier = parts[2]?.trim() || undefined;
+        const studentBarcode = parts[3]?.trim().toUpperCase() || undefined;
+        if (!examCode || (!studentIdentifier && !studentBarcode)) return null;
+
+        return {
+            version: 1,
+            kind: "candidate",
+            examCode,
+            markingMode: "AUTOMATIC",
+            studentIdentifier,
+            studentBarcode,
+        };
+    }
 
     if (trimmed.startsWith("GA1|")) {
         const parts = trimmed.split("|");
@@ -53,6 +88,7 @@ export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null 
 
         return {
             version: 1,
+            kind: "manifest",
             examCode,
             markingMode,
             totalQuestions,

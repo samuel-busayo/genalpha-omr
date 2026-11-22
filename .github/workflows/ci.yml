@@ -1,4 +1,4 @@
-name: OMR Mobile Foundation CI
+name: GenAlpha OMR CI
 
 on:
   push:
@@ -7,10 +7,10 @@ on:
     branches: [ main, master ]
 
 jobs:
-  lint-and-typecheck:
-    name: Lint & Typecheck
+  typecheck-test-build:
+    name: Typecheck, Test & Production Build
     runs-on: ubuntu-latest
-    
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -18,45 +18,37 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 20
           cache: 'npm'
-          cache-dependency-path: mobile/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install Dependencies
-        working-directory: mobile
-        run: npm ci --legacy-peer-deps --ignore-scripts
+      - name: Install Monorepo Dependencies
+        run: npm ci --no-audit --no-fund
 
-      - name: Lint Verification
-        working-directory: mobile
-        run: npm run lint
+      - name: Generate Prisma Client
+        run: npx prisma@6.19.3 generate --schema=packages/db/prisma/schema.prisma
 
-      - name: TypeScript Compiler Verification
-        working-directory: mobile
-        run: npm run type-check
+      - name: Build @repo/omr-core
+        run: npm run build --workspace=@repo/omr-core
 
-  unit-tests:
-    name: Unit Tests
-    runs-on: ubuntu-latest
-    
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - name: Build Companion API (apps/api)
+        run: npm run build --workspace=api
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 18
-          cache: 'npm'
-          cache-dependency-path: mobile/package-lock.json
+      - name: Verify Mobile App (apps/omr-app) Types, Unit Tests & Bundle
+        run: |
+          npm run check-types --workspace=omr-app
+          npx --workspace=omr-app vitest run
+          npm run build --workspace=omr-app
 
-      - name: Install Dependencies
-        working-directory: mobile
-        run: npm ci --legacy-peer-deps --ignore-scripts
-
-      - name: Run Test Suite
-        working-directory: mobile
-        run: npm run test
-
-      - name: Expo Doctor Diagnostic Check
-        working-directory: mobile
-        run: npm run doctor
+      - name: Verify Web Portal (apps/web) Types & Next.js Build
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/genalpha_omr
+          NEXTAUTH_SECRET: ci-build-placeholder-secret-at-least-32-chars
+          NEXTAUTH_URL: http://localhost:3000
+          NEXT_PUBLIC_ROOT_DOMAIN: genalphaedtech.com
+          OMR_APP_AUTH_SECRET: ci-build-placeholder-secret-at-least-32-chars
+          OMR_PACKAGE_SIGNING_KEY: ci-build-placeholder-secret-at-least-32-chars
+          PASSWORD_VAULT_SECRET: ci-build-placeholder-secret-at-least-32-chars
+        run: |
+          npx --workspace=web tsc --noEmit
+          npm run build --workspace=web

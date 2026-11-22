@@ -454,7 +454,11 @@ model ResultItem {
   flagReasons        Json             @default("[]")
   scanImageUrl       String?
   scanMetadata       Json             @default("{}")
-  status             String           @default("REVIEWED") // DRAFT | REVIEWED | VERIFIED | PUBLISHED
+  status             String           @default("REVIEWED") // DRAFT | REVIEWED | VERIFIED | PUBLISHED | REJECTED
+  rejectionReason    String?
+  rejectedAt         DateTime?
+  rejectedById       String?
+  rejectedByName     String?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
   school             School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)

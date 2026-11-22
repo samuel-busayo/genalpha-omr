@@ -1130,6 +1130,55 @@ export function extractStudentBarcodeCrop(
 }
 
 /**
+ * Canonical crop around the 25x25mm Square Candidate Exam QR in the Candidate Identification card.
+ */
+export function extractCandidateQrCropFromCanonical(
+    warpedRgba: Uint8ClampedArray,
+    infoYMm = 63.7,
+    rotate180 = false
+): ImageCropBuffer {
+    const baseX = 83.2;
+    const baseY = infoYMm + 6.8;
+    const wMm = 29.1;
+    const hMm = 29.2;
+    const xMm = rotate180 ? A4_WIDTH_MM - (baseX + wMm) : baseX;
+    const yMm = rotate180 ? A4_HEIGHT_MM - (baseY + hMm) : baseY;
+    return cropCanonicalRegionMm(warpedRgba, xMm, yMm, wMm, hMm, rotate180);
+}
+
+/**
+ * Direct-from-source high-resolution crops around the 25x25mm Square Candidate Exam QR
+ * (x=85.25..110.25, y=infoY+8.0..infoY+33.0), sweeping candidate header heights cleanly.
+ */
+export function extractCandidateQrCropsFromSource(
+    srcRgba: Uint8ClampedArray,
+    srcWidth: number,
+    srcHeight: number,
+    mmToSrcH: Float64Array,
+    candidateInfoYs: number[],
+    rotate180 = false
+): ImageCropBuffer[] {
+    return candidateInfoYs.map((infoY) => {
+        const baseX = 83.2;
+        const baseY = infoY + 6.8;
+        const wMm = 29.1;
+        const hMm = 29.2;
+        const xMm = rotate180 ? A4_WIDTH_MM - (baseX + wMm) : baseX;
+        const yMm = rotate180 ? A4_HEIGHT_MM - (baseY + hMm) : baseY;
+        return warpRegionMmFromSource(srcRgba, srcWidth, srcHeight, mmToSrcH, {
+            xMm,
+            yMm,
+            wMm,
+            hMm,
+            pxPerMm: 11,
+            rotate180,
+            quietZonePx: 24,
+            normalizeContrast: true,
+        });
+    });
+}
+
+/**
  * Direct-from-source high-resolution Code-128 barcode crop isolating the black bar tray
  * (x=22.5..110.5, y=infoY+19.3..infoY+31.4) while avoiding surrounding borders & human text.
  */

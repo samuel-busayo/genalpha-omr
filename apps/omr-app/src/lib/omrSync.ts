@@ -2,18 +2,22 @@ import { fetch } from "@tauri-apps/plugin-http";
 import { ENDPOINTS, deduplicateEndpointUrls } from "./config";
 import { getStoredAuth } from "./auth";
 import {
+    RejectedCloudScriptRecord,
     appendLocalAuditLog,
     deleteGradedSheetRecord,
     loadExamPackages,
     loadGradedSheets,
+    loadRejectedScripts,
     markSheetsSyncOutcome,
+    removeRejectedScriptForCandidate,
     saveGradedSheetRecord,
+    saveRejectedScripts,
     sha256Hex,
     upsertExamPackages,
 } from "./db";
 import type { LocalGradedSheetRecord, OmrExamPackage } from "./omr/ScoringEngine";
 
-export type { LocalGradedSheetRecord };
+export type { LocalGradedSheetRecord, RejectedCloudScriptRecord };
 
 export interface SyncPushOutcome {
     syncedCount: number;
@@ -194,11 +198,24 @@ export async function getLocalGradedSheets(
     return loadGradedSheets(schoolId);
 }
 
+export async function getLocalRejectedScripts(
+    schoolId: string
+): Promise<RejectedCloudScriptRecord[]> {
+    return loadRejectedScripts(schoolId);
+}
+
 export async function recordOfflineGradedSheet(
     schoolId: string,
     sheet: LocalGradedSheetRecord
 ): Promise<LocalGradedSheetRecord[]> {
-    return saveGradedSheetRecord(schoolId, sheet);
+    const saved = await saveGradedSheetRecord(schoolId, sheet);
+    await removeRejectedScriptForCandidate(
+        schoolId,
+        sheet.examId,
+        sheet.studentIdentifier,
+        sheet.sheetBarcode
+    );
+    return saved;
 }
 
 export async function deleteLocalGradedSheet(
@@ -348,14 +365,19 @@ export async function pushPendingOmrResults(
 }
 
 /**
- * Fetch examiner's server-side upload batches (ResultPackage history) via authenticated API.
+ * Fetch examiner's server-side upload batches & admin-rejected scripts needing re-grading.
  */
-export async function fetchCloudExaminerHistory(
+export async function fetchCloudExaminerState(
     schoolId: string,
     examinerId: string
-): Promise<CloudHistoryPackageSummary[]> {
+): Promise<{
+    packages: CloudHistoryPackageSummary[];
+    rejectedItems: RejectedCloudScriptRecord[];
+}> {
     const { headers, hasToken } = await buildAuthHeaders();
-    if (!hasToken) return [];
+    if (!hasToken) {
+        return { packages: [], rejectedItems: await loadRejectedScripts(schoolId) };
+    }
 
     const urls = deduplicateEndpointUrls([
         ENDPOINTS.examinerHistory(examinerId, schoolId),
@@ -371,10 +393,44 @@ export async function fetchCloudExaminerHistory(
             } as any);
             if (!res.ok) continue;
             const data = await res.json();
-            return Array.isArray(data.packages) ? data.packages : [];
+            const packages: CloudHistoryPackageSummary[] = Array.isArray(data.packages)
+                ? data.packages
+                : [];
+            const rejectedItems: RejectedCloudScriptRecord[] = Array.isArray(
+                data.rejectedItems
+            )
+                ? data.rejectedItems
+                : [];
+
+            // Do not restore a rejected script that already has a newer local unsynced regrade queued
+            const localPending = (await loadGradedSheets(schoolId)).filter((s) => !s.synced);
+            const activeRejected = rejectedItems.filter((rej) => {
+                const rIdent = rej.studentIdentifier.trim().toLowerCase();
+                const rBc = (rej.sheetBarcode || "").trim().toUpperCase();
+                return !localPending.some(
+                    (p) =>
+                        p.examId === rej.examId &&
+                        (p.studentIdentifier.trim().toLowerCase() === rIdent ||
+                            (rBc && (p.sheetBarcode || "").trim().toUpperCase() === rBc))
+                );
+            });
+
+            await saveRejectedScripts(schoolId, activeRejected);
+            return { packages, rejectedItems: activeRejected };
         } catch {
             // Try fallback
         }
     }
-    return [];
+    return { packages: [], rejectedItems: await loadRejectedScripts(schoolId) };
+}
+
+/**
+ * Fetch examiner's server-side upload batches (ResultPackage history) via authenticated API.
+ */
+export async function fetchCloudExaminerHistory(
+    schoolId: string,
+    examinerId: string
+): Promise<CloudHistoryPackageSummary[]> {
+    const state = await fetchCloudExaminerState(schoolId, examinerId);
+    return state.packages;
 }

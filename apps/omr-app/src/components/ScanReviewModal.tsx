@@ -57,9 +57,16 @@ export function ScanReviewModal({
 
     // Candidate Identity Binding
     const initialAutoBarcode =
-        scanResult.detectedBarcode || scanResult.qrPayload?.studentBarcode || "";
+        scanResult.detectedBarcode ||
+        scanResult.candidateQrPayload?.studentBarcode ||
+        scanResult.qrPayload?.studentBarcode ||
+        "";
+    const initialAutoStudentIdent =
+        scanResult.detectedStudentIdentifier ||
+        scanResult.candidateQrPayload?.studentIdentifier ||
+        "";
     const [selectedStudentId, setSelectedStudentId] = useState("");
-    const [studentIdentifier, setStudentIdentifier] = useState("");
+    const [studentIdentifier, setStudentIdentifier] = useState(initialAutoStudentIdent);
     const [studentName, setStudentName] = useState("");
     const [barcodeText, setBarcodeText] = useState(initialAutoBarcode);
     const [bindingError, setBindingError] = useState<string | null>(null);
@@ -73,32 +80,60 @@ export function ScanReviewModal({
         [exam.optionsCount]
     );
 
-    // Resolve initial candidate automatically from barcode when in AUTOMATIC mode
+    // Resolve candidate automatically from scanned sheet barcode or candidate QR Exam ID
     useEffect(() => {
-        if (!barcodeText) {
+        const cleanBarcode = barcodeText.trim().toUpperCase();
+        const cleanIdent = initialAutoStudentIdent.trim().toUpperCase();
+
+        if (!cleanBarcode && !cleanIdent) {
             if (isAutomatic) {
                 setBindingError(
-                    "Could not automatically read student barcode/QR from this capture. Retake closer in bright light, or select the candidate manually below."
+                    `Could not automatically read candidate QR or barcode from this capture.${
+                        scanResult.decoderWarning
+                            ? ` (${scanResult.decoderWarning})`
+                            : ""
+                    } Retake closer in bright light, or select the candidate manually below.`
                 );
             }
             return;
         }
-        const clean = barcodeText.trim().toUpperCase();
-        const match = (exam.students || []).find(
-            (s) => String(s.sheetBarcode || "").trim().toUpperCase() === clean
-        );
+
+        const students = exam.students || [];
+        const match =
+            (cleanBarcode
+                ? students.find(
+                      (s) => String(s.sheetBarcode || "").trim().toUpperCase() === cleanBarcode
+                  )
+                : undefined) ||
+            (cleanIdent
+                ? students.find(
+                      (s) => String(s.admissionNumber || "").trim().toUpperCase() === cleanIdent
+                  )
+                : undefined);
+
         if (match) {
             setSelectedStudentId(match.id);
             setStudentIdentifier(match.admissionNumber);
             setStudentName(match.fullName);
+            if (!cleanBarcode && match.sheetBarcode) {
+                setBarcodeText(match.sheetBarcode);
+            }
             setBindingError(null);
         } else if (isAutomatic) {
             setSelectedStudentId("");
+            const tokenLabel = cleanBarcode || cleanIdent;
             setBindingError(
-                `Detected barcode "${clean}" did not match any candidate sheet in ${exam.examCode}. Pick candidate manually or retake.`
+                `Detected identifier "${tokenLabel}" did not match any candidate sheet in ${exam.examCode}. Pick candidate manually or retake.`
             );
         }
-    }, [barcodeText, exam.examCode, exam.students, isAutomatic]);
+    }, [
+        barcodeText,
+        exam.examCode,
+        exam.students,
+        initialAutoStudentIdent,
+        isAutomatic,
+        scanResult.decoderWarning,
+    ]);
 
     // Check duplicate local grading warning
     const alreadyGradedEntry = useMemo(() => {
@@ -211,8 +246,10 @@ export function ScanReviewModal({
             setBindingError("Select a student or enter their Admission Number before saving.");
             return;
         }
-        if (isAutomatic && !barcodeText.trim()) {
-            setBindingError("Automatic mode requires the student's sheet barcode.");
+        if (isAutomatic && !barcodeText.trim() && !selectedStudentId) {
+            setBindingError(
+                "Automatic mode requires a recognized candidate barcode/QR or roster match."
+            );
             return;
         }
         setIsSaving(true);
@@ -372,9 +409,12 @@ export function ScanReviewModal({
                             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
                                 <div className="min-w-0">
                                     <div className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
-                                        {initialAutoBarcode &&
-                                        barcodeText.trim().toUpperCase() ===
-                                            initialAutoBarcode.trim().toUpperCase()
+                                        {(initialAutoBarcode &&
+                                            barcodeText.trim().toUpperCase() ===
+                                                initialAutoBarcode.trim().toUpperCase()) ||
+                                        (initialAutoStudentIdent &&
+                                            studentIdentifier.trim().toUpperCase() ===
+                                                initialAutoStudentIdent.trim().toUpperCase())
                                             ? "Auto-Matched Candidate"
                                             : "Matched Candidate"}
                                     </div>

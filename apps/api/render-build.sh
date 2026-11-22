@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# exit on error
+# Render build script when executed from apps/api
 set -o errexit
 
-echo "Installing npm dependencies..."
-npm install
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$ROOT_DIR"
 
-echo "Installing Playwright browsers inside node_modules so Render persists it..."
-export PLAYWRIGHT_BROWSERS_PATH=0
-npx playwright install chromium
-
-npm run build
+exec bash ./.render-build.sh

@@ -1,5 +1,4 @@
-# Rust artifacts
-backend/target/
+# Rust / Tauri artifacts
 **/target/
 **/*.rs.bk
 
@@ -13,38 +12,51 @@ pnpm-debug.log*
 .tsbuildinfo
 **/*.tsbuildinfo
 
-# Build outputs
-frontend/dist/
-frontend/dist-ssr/
-mobile/dist/
-mobile/web-build/
+# Next.js & Build outputs
+.next/
+**/.next/
+out/
+dist/
 **/dist/
+.turbo/
+**/.turbo/
 
-# Android build outputs & local properties
-mobile/android/.gradle/
-mobile/android/build/
-mobile/android/app/build/
-mobile/android/.cxx/
-mobile/android/local.properties
-mobile/android/.idea/
+# Android / Mobile build outputs, keystores & binaries
+apps/omr-app/src-tauri/gen/android/.gradle/
+apps/omr-app/src-tauri/gen/android/build/
+apps/omr-app/src-tauri/gen/android/buildSrc/build/
+apps/omr-app/src-tauri/gen/android/app/build/
+apps/omr-app/src-tauri/gen/android/local.properties
+apps/omr-app/src-tauri/gen/android/key.properties
 *.apk
 *.aab
+*.ipa
+*.jks
+*.keystore
 
-# Expo
-mobile/.expo/
-.expo/
+# Prisma temporary lock binaries (keep generated client portable)
+packages/db/prisma/client/query_engine-*.tmp*
 
 # Environment files (never commit secrets)
 .env
 .env.*
 !.env.example
-*.env
-backend/.env
-frontend/.env.local
-frontend/.env.production
+**/.env
+**/.env.*
+!**/.env.example
+!.env.development
+!.env.production
+apps/omr-app/.env*.local
 
-# SQLx query cache (commit this for CI offline verification)
-# backend/.sqlx/  ← intentionally NOT ignored
+# Cloud sync temp folders (Google Drive)
+.tmp.driveupload/
+.tmp.drivedownload/
+tmp.driveupload/
+tmp.drivedownload/
+**/.tmp.driveupload/
+**/.tmp.drivedownload/
+**/tmp.driveupload/
+**/tmp.drivedownload/
 
 # OS artifacts
 .DS_Store

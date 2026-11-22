@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_ROOT_DOMAIN
       ? `https://${process.env.NEXT_PUBLIC_ROOT_DOMAIN}`
-      : "https://genalphaomr.com"
+      : "https://genalphaedtech.com"
   ),
   title: {
     default: "GenAlpha OMR | High-Precision Optical Mark Recognition Platform",

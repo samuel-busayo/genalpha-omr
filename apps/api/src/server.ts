@@ -15,27 +15,63 @@ import {
 dotenv.config();
 
 const app = express();
+app.disable("x-powered-by");
 const PORT = process.env.PORT || 3001;
-const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.2";
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.4";
 
-app.use(cors());
+const allowedCorsOrigins = (process.env.CORS_ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+app.use(
+    cors({
+        origin: (origin, callback) => {
+            if (!origin) return callback(null, true);
+            if (
+                origin.startsWith("tauri://") ||
+                origin === "http://tauri.localhost" ||
+                origin === "https://tauri.localhost" ||
+                origin.startsWith("http://localhost:") ||
+                origin.startsWith("http://127.0.0.1:")
+            ) {
+                return callback(null, true);
+            }
+            if (allowedCorsOrigins.length === 0 || allowedCorsOrigins.includes(origin)) {
+                return callback(null, true);
+            }
+            return callback(new Error("Not allowed by CORS policy"));
+        },
+    })
+);
+app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    next();
+});
 app.use(express.json({ limit: "50mb" }));
 
-app.get("/health", (_req: Request, res: Response) => {
-    res.json({
-        status: "ok",
-        service: "GenAlpha-OMR-Companion-API",
-        version: APP_VERSION,
-    });
-});
+const handleHealthCheck = async (_req: Request, res: Response) => {
+    try {
+        await (prisma as any).$queryRaw`SELECT 1`;
+        return res.json({
+            status: "ok",
+            database: "connected",
+            service: "GenAlpha-OMR-Companion-API",
+            version: APP_VERSION,
+        });
+    } catch {
+        return res.status(503).json({
+            status: "degraded",
+            database: "disconnected",
+            service: "GenAlpha-OMR-Companion-API",
+            version: APP_VERSION,
+        });
+    }
+};
 
-app.get("/api/v1/health", (_req: Request, res: Response) => {
-    res.json({
-        status: "ok",
-        service: "GenAlpha-OMR-Companion-API",
-        version: APP_VERSION,
-    });
-});
+app.get("/health", handleHealthCheck);
+app.get("/api/v1/health", handleHealthCheck);
 
 /**
  * 1. OMR EXAMINER APP: Provisioning Endpoint
@@ -592,7 +628,7 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
                 },
             });
 
-            if (existingItem) {
+            if (existingItem && existingItem.status !== "REJECTED") {
                 const existingAnswersStr = JSON.stringify(existingItem.answers || {});
                 const incomingAnswersStr = JSON.stringify(item.answers || {});
 
@@ -676,6 +712,11 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
                     answers: item.answers || {},
                     extractedAnswers: item.extractedAnswers || item.answers || {},
                     scanMetadata,
+                    status: "REVIEWED",
+                    rejectionReason: null,
+                    rejectedAt: null,
+                    rejectedById: null,
+                    rejectedByName: null,
                     resultPackageId: resultPkg.id,
                 },
                 create: {
@@ -699,6 +740,11 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
                     answers: item.answers || {},
                     extractedAnswers: item.extractedAnswers || item.answers || {},
                     scanMetadata,
+                    status: "REVIEWED",
+                    rejectionReason: null,
+                    rejectedAt: null,
+                    rejectedById: null,
+                    rejectedByName: null,
                     resultPackageId: resultPkg.id,
                     examId: String(examId),
                     schoolId,
@@ -761,13 +807,15 @@ app.get("/api/omr/examiners/:examinerId/history", async (req: Request, res: Resp
         const examinerId = String(req.params.examinerId || "").trim();
 
         let targetUserId = auth.context.user.id;
+        let targetExaminerProfileId = auth.context.user.examinerProfileId || null;
+
         if (examinerId && examinerId !== "me") {
             const prof = await (prisma as any).examinerProfile.findFirst({
                 where: {
                     schoolId,
                     OR: [{ id: examinerId }, { userId: examinerId }],
                 },
-                select: { userId: true },
+                select: { id: true, userId: true },
             });
             const resolved = prof?.userId || examinerId;
             if (auth.context.user.role !== "ADMIN" && resolved !== auth.context.user.id) {
@@ -776,41 +824,174 @@ app.get("/api/omr/examiners/:examinerId/history", async (req: Request, res: Resp
                 });
             }
             targetUserId = resolved;
+            targetExaminerProfileId = prof?.id || targetExaminerProfileId;
         }
 
-        const items = await (prisma as any).resultItem.findMany({
-            where: {
-                schoolId,
-                resultPackage: { examinerId: targetUserId },
-            },
-            orderBy: { updatedAt: "desc" },
-            take: 100,
-            include: {
-                exam: {
-                    select: {
-                        id: true,
-                        title: true,
-                        examCode: true,
-                        subject: { select: { name: true } },
+        const [resultPackages, items, rejectedRaw] = await Promise.all([
+            (prisma as any).resultPackage.findMany({
+                where: {
+                    schoolId,
+                    examinerId: targetUserId,
+                },
+                orderBy: { syncedAt: "desc" },
+                take: 30,
+                include: {
+                    exam: {
+                        select: {
+                            title: true,
+                            examCode: true,
+                        },
+                    },
+                    _count: {
+                        select: {
+                            items: true,
+                            conflicts: true,
+                        },
                     },
                 },
-                student: {
-                    select: {
-                        fullName: true,
+            }),
+            (prisma as any).resultItem.findMany({
+                where: {
+                    schoolId,
+                    resultPackage: { examinerId: targetUserId },
+                },
+                orderBy: { updatedAt: "desc" },
+                take: 100,
+                include: {
+                    exam: {
+                        select: {
+                            id: true,
+                            title: true,
+                            examCode: true,
+                            subject: { select: { name: true } },
+                        },
+                    },
+                    student: {
+                        select: {
+                            fullName: true,
+                        },
                     },
                 },
-            },
-        });
+            }),
+            (prisma as any).resultItem.findMany({
+                where: {
+                    schoolId,
+                    status: "REJECTED",
+                    OR: [
+                        { resultPackage: { examinerId: targetUserId } },
+                        ...(targetExaminerProfileId
+                            ? [{ exam: { examinerId: targetExaminerProfileId } }]
+                            : []),
+                        { exam: { examinerId: null } },
+                    ],
+                },
+                orderBy: [{ rejectedAt: "desc" }, { updatedAt: "desc" }],
+                take: 100,
+                include: {
+                    exam: {
+                        select: {
+                            id: true,
+                            title: true,
+                            examCode: true,
+                            subject: { select: { name: true } },
+                        },
+                    },
+                    student: {
+                        select: {
+                            id: true,
+                            fullName: true,
+                            admissionNumber: true,
+                        },
+                    },
+                },
+            }),
+        ]);
 
-        return res.json(
-            items.map((ri: any) => ({
+        const studentSheets = rejectedRaw.length
+            ? await (prisma as any).omrStudentSheet.findMany({
+                  where: {
+                      schoolId,
+                      examId: { in: rejectedRaw.map((r: any) => r.examId) },
+                  },
+                  select: {
+                      examId: true,
+                      studentId: true,
+                      studentIdentifier: true,
+                      barcode: true,
+                  },
+              })
+            : [];
+
+        const sheetBarcodeMap = new Map<string, string>();
+        for (const sh of studentSheets) {
+            if (sh.studentId) {
+                sheetBarcodeMap.set(`${sh.examId}:${sh.studentId}`, sh.barcode);
+            }
+            if (sh.studentIdentifier) {
+                sheetBarcodeMap.set(`${sh.examId}:${sh.studentIdentifier}`, sh.barcode);
+            }
+        }
+
+        const packages = resultPackages.map((rp: any) => ({
+            id: rp.id,
+            batchId: rp.batchId,
+            examTitle: rp.exam?.title || "OMR Examination",
+            examCode: rp.exam?.examCode || "OMR",
+            totalSheets: rp.totalSheets,
+            processedSheets: rp.processedSheets,
+            flaggedSheets: rp.flaggedSheets,
+            status: rp.status,
+            syncedAt: rp.syncedAt.toISOString(),
+        }));
+
+        const mappedItems = items.map((ri: any) => ({
+            id: ri.id,
+            examId: ri.examId,
+            examCode: ri.exam?.examCode || "OMR",
+            examTitle: ri.exam?.title || "OMR Examination",
+            subjectName: ri.exam?.subject?.name || "Subject",
+            studentId: ri.studentId || undefined,
+            studentIdentifier: ri.studentIdentifier,
+            studentName: ri.student?.fullName || ri.studentIdentifier,
+            sheetBarcode: (ri.scanMetadata as any)?.sheetBarcode || undefined,
+            answers: ri.answers || {},
+            rawScore: ri.rawScore,
+            totalMarks: ri.totalMarks,
+            percentage: ri.percentage,
+            grade: ri.grade,
+            correctCount: ri.correctCount,
+            wrongCount: ri.wrongCount,
+            blankCount: ri.blankCount,
+            invalidCount: ri.invalidCount,
+            flaggedForReview: ri.flaggedForReview,
+            status: ri.status,
+            rejectionReason: ri.rejectionReason || null,
+            rejectedAt: ri.rejectedAt ? ri.rejectedAt.toISOString() : null,
+            rejectedByName: ri.rejectedByName || null,
+            syncedAt: ri.updatedAt.toISOString(),
+        }));
+
+        const rejectedItems = rejectedRaw.map((ri: any) => {
+            const lookupById = ri.studentId
+                ? sheetBarcodeMap.get(`${ri.examId}:${ri.studentId}`)
+                : undefined;
+            const lookupByIdent = sheetBarcodeMap.get(
+                `${ri.examId}:${ri.studentIdentifier}`
+            );
+            const barcode =
+                (ri.scanMetadata as any)?.sheetBarcode || lookupById || lookupByIdent;
+
+            return {
                 id: ri.id,
                 examId: ri.examId,
                 examCode: ri.exam?.examCode || "OMR",
                 examTitle: ri.exam?.title || "OMR Examination",
                 subjectName: ri.exam?.subject?.name || "Subject",
-                studentIdentifier: ri.studentIdentifier,
+                studentId: ri.studentId || undefined,
+                studentIdentifier: ri.student?.admissionNumber || ri.studentIdentifier,
                 studentName: ri.student?.fullName || ri.studentIdentifier,
+                ...(barcode ? { sheetBarcode: barcode } : {}),
+                answers: ri.answers || {},
                 rawScore: ri.rawScore,
                 totalMarks: ri.totalMarks,
                 percentage: ri.percentage,
@@ -819,10 +1000,19 @@ app.get("/api/omr/examiners/:examinerId/history", async (req: Request, res: Resp
                 wrongCount: ri.wrongCount,
                 blankCount: ri.blankCount,
                 invalidCount: ri.invalidCount,
-                flaggedForReview: ri.flaggedForReview,
+                rejectionReason:
+                    ri.rejectionReason || "Rejected by administrator — please re-grade script.",
+                rejectedAt: (ri.rejectedAt || ri.updatedAt).toISOString(),
+                rejectedByName: ri.rejectedByName || "Administrator",
                 syncedAt: ri.updatedAt.toISOString(),
-            }))
-        );
+            };
+        });
+
+        return res.json({
+            packages,
+            items: mappedItems,
+            rejectedItems,
+        });
     } catch (error) {
         console.error("[OMR-API] Examiner history error:", error);
         return res.status(500).json({ error: "Failed to fetch examiner history." });
@@ -847,10 +1037,13 @@ app.post("/api/omr/logs", async (req: Request, res: Response) => {
 });
 
 app.get("/api/omr/version", (_req: Request, res: Response) => {
-    const portalBase = (process.env.PORTAL_BASE_URL || "https://genalphaomr.com").replace(/\/+$/, "");
+    const portalBase = (process.env.PORTAL_BASE_URL || "https://genalphaedtech.com").replace(/\/+$/, "");
     res.json({
         version: APP_VERSION,
-        releaseNotes: `GenAlpha OMR Mobile App v${APP_VERSION}: Available exclusively on Android and iOS for camera bubble-sheet scanning, automatic barcode recognition, and sync.`,
+        appName: "GenAlpha OMR Mobile App",
+        releaseNotes:
+            process.env.OMR_APP_RELEASE_NOTES ||
+            `GenAlpha OMR Mobile App v${APP_VERSION}: Square Candidate Exam QR (GA2) & pure-JS jsQR dual decoding, Rejected Scripts alerts & re-grade workflow, and portal sync.`,
         pubDate: new Date().toISOString(),
         downloads: {
             android: `${portalBase}/api/omr/download/android`,

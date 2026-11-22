@@ -2,14 +2,14 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { 
-    Building2, 
-    Users, 
-    GraduationCap, 
-    Activity, 
-    MoreHorizontal, 
-    Ban, 
-    Trash2, 
+import {
+    Building2,
+    Users,
+    GraduationCap,
+    Activity,
+    MoreHorizontal,
+    Ban,
+    Trash2,
     CheckCircle2,
     ShieldAlert,
     Clock,
@@ -28,11 +28,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { 
-    suspendSchool, 
-    unsuspendSchool, 
-    softDeleteSchool, 
-    purgeSchool, 
+import {
+    suspendSchool,
+    unsuspendSchool,
+    softDeleteSchool,
+    purgeSchool,
     sendBulkEmail,
     upgradeSchoolToMultiCampus,
     updateGroupQuota
@@ -365,7 +365,7 @@ export function DashboardClient({ schools, metrics }: DashboardClientProps) {
                                                     </span>
                                                 )}
                                             </div>
-                                            <span className="text-[11px] font-mono text-slate-500 lowercase mt-0.5">{school.subdomain}.schmgtportal.com</span>
+                                            <span className="text-[11px] font-mono text-slate-500 lowercase mt-0.5">{school.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</span>
                                         </div>
                                     </TableCell>
                                     <TableCell className="py-4">
@@ -547,7 +547,7 @@ export function DashboardClient({ schools, metrics }: DashboardClientProps) {
             </Dialog>
 
             {/* ── Purge Confirmation Modal ──────────────────────────────────────────── */}
-            <Dialog open={purgeModalOpen} onOpenChange={(open) => { if (!isProcessing) setPurgeModalOpen(open); }}>
+            <Dialog open={purgeModalOpen} onOpenChange={(open: boolean) => { if (!isProcessing) setPurgeModalOpen(open); }}>
                 <DialogContent className="sm:max-w-[480px]">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-xl font-black text-rose-700">

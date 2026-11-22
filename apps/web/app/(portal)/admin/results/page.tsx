@@ -7,18 +7,87 @@ import {
     AlertTriangle,
     CheckCircle2,
     Download,
-    Edit3,
+    Eye,
     Loader2,
     Search,
+    XCircle,
+    Check,
+    X as XIcon,
+    Minus,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
     getOmrResultsOverview,
-    overrideOmrResultItem,
+    rejectOmrResultItem,
+    verifyOmrResultItem,
     resolveOmrConflict,
 } from "@/app/actions/omr";
+
+interface ResultQuestionRow {
+    qNum: number;
+    selectedOptions: string[];
+    keyOptions: string[];
+    outcome: "correct" | "wrong" | "blank" | "invalid";
+}
+
+function buildAdminResultBreakdown(item: any): ResultQuestionRow[] {
+    const exam = item?.exam || {};
+    const totalQuestions = Math.max(1, Number(exam.totalQuestions) || 50);
+    const answerKey = (exam.answerKey || {}) as Record<string, string[]>;
+    const answers = (item?.answers || {}) as Record<string, string[]>;
+    const isMultiSelectExam =
+        String(exam.scoringType || "").toUpperCase() === "MULTI_SELECT";
+    const multiRule = String(exam.multipleBubbleRule || "INVALIDATE").toUpperCase();
+
+    const rows: ResultQuestionRow[] = [];
+    for (let q = 1; q <= totalQuestions; q++) {
+        const key = String(q);
+        const keyOptions = Array.from(
+            new Set(
+                (answerKey[key] || [])
+                    .map((s) => String(s).trim().toUpperCase())
+                    .filter(Boolean)
+            )
+        ).sort();
+        const rawActual = (answers[key] || [])
+            .map((s) => String(s).trim().toUpperCase())
+            .filter(Boolean);
+        const selectedOptions = Array.from(new Set(rawActual)).sort();
+
+        let outcome: ResultQuestionRow["outcome"];
+        if (selectedOptions.length === 0) {
+            outcome = "blank";
+        } else if (!isMultiSelectExam && selectedOptions.length > 1) {
+            if (multiRule === "FIRST" && rawActual[0]) {
+                outcome =
+                    keyOptions.length === 1 && keyOptions[0] === rawActual[0]
+                        ? "correct"
+                        : "wrong";
+            } else if (multiRule === "ZERO") {
+                outcome = "wrong";
+            } else {
+                outcome = "invalid";
+            }
+        } else {
+            const isExactMatch =
+                keyOptions.length > 0 &&
+                selectedOptions.length === keyOptions.length &&
+                selectedOptions.every((val, idx) => val === keyOptions[idx]);
+            outcome = isExactMatch ? "correct" : "wrong";
+        }
+
+        rows.push({ qNum: q, selectedOptions, keyOptions, outcome });
+    }
+    return rows;
+}
+
+const REJECTION_QUICK_REASONS = [
+    "Shaded bubble alignment or smudge misread — please rescan script.",
+    "Wrong candidate matched — verify Candidate Exam ID / QR and re-grade.",
+    "Blank or cropped sheet capture — re-grade with clearer lighting.",
+];
 
 export default function AdminOmrResultsPage() {
     const searchParams = useSearchParams();
@@ -28,14 +97,16 @@ export default function AdminOmrResultsPage() {
     const [isPending, startTransition] = useTransition();
     const [selectedExamId, setSelectedExamId] = useState(initialExamId);
     const [search, setSearch] = useState("");
-    const [onlyFlagged, setOnlyFlagged] = useState(false);
+    const [statusFilter, setStatusFilter] = useState<"ALL" | "FLAGGED" | "REJECTED">("ALL");
 
     const [resultItems, setResultItems] = useState<any[]>([]);
     const [conflicts, setConflicts] = useState<any[]>([]);
     const [exams, setExams] = useState<any[]>([]);
 
-    const [editingItem, setEditingItem] = useState<any | null>(null);
-    const [editAnswers, setEditAnswers] = useState<Record<string, string[]>>({});
+    const [inspectingItem, setInspectingItem] = useState<any | null>(null);
+    const [analysisFilter, setAnalysisFilter] = useState<"all" | "wrong" | "correct" | "blank">("all");
+    const [rejectionReason, setRejectionReason] = useState("");
+    const [actionError, setActionError] = useState<string | null>(null);
 
     const loadData = async (examFilter?: string) => {
         setLoading(true);
@@ -55,7 +126,8 @@ export default function AdminOmrResultsPage() {
     const openConflicts = conflicts.filter((c) => c.status === "OPEN");
 
     const filteredItems = resultItems.filter((item) => {
-        if (onlyFlagged && !item.flaggedForReview) return false;
+        if (statusFilter === "FLAGGED" && !item.flaggedForReview) return false;
+        if (statusFilter === "REJECTED" && item.status !== "REJECTED") return false;
         const q = search.toLowerCase();
         if (!q) return true;
         const studentName = item.student
@@ -81,13 +153,37 @@ export default function AdminOmrResultsPage() {
         });
     };
 
-    const handleSaveOverride = () => {
-        if (!editingItem) return;
+    const handleRejectForRegrade = () => {
+        if (!inspectingItem) return;
+        setActionError(null);
+        const clean = rejectionReason.trim();
+        if (!clean) {
+            setActionError("Enter a rejection reason so the examiner can re-grade this script.");
+            return;
+        }
         startTransition(async () => {
-            const res = await overrideOmrResultItem(editingItem.id, editAnswers);
+            const res = await rejectOmrResultItem(inspectingItem.id, clean);
             if (res.success) {
-                setEditingItem(null);
+                setInspectingItem(null);
+                setRejectionReason("");
                 await loadData(selectedExamId);
+            } else {
+                setActionError(res.error || "Failed to reject result.");
+            }
+        });
+    };
+
+    const handleVerifyResult = () => {
+        if (!inspectingItem) return;
+        setActionError(null);
+        startTransition(async () => {
+            const res = await verifyOmrResultItem(inspectingItem.id);
+            if (res.success) {
+                setInspectingItem(null);
+                setRejectionReason("");
+                await loadData(selectedExamId);
+            } else {
+                setActionError(res.error || "Failed to verify result.");
             }
         });
     };
@@ -240,15 +336,16 @@ export default function AdminOmrResultsPage() {
                     </select>
                 </div>
                 <div className="sm:col-span-3 flex items-center justify-end">
-                    <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer bg-white px-3.5 py-2.5 rounded-xl border border-slate-200">
-                        <input
-                            type="checkbox"
-                            checked={onlyFlagged}
-                            onChange={(e) => setOnlyFlagged(e.target.checked)}
-                            className="rounded text-primary"
-                        />
-                        Flagged Sheets Only
-                    </label>
+                    <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value as any)}
+                        aria-label="Filter sheet status"
+                        className="w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+                    >
+                        <option value="ALL">All Statuses</option>
+                        <option value="FLAGGED">Flagged Sheets Only</option>
+                        <option value="REJECTED">Rejected (Awaiting Regrade)</option>
+                    </select>
                 </div>
             </div>
 
@@ -334,7 +431,18 @@ export default function AdminOmrResultsPage() {
                                                     </span>
                                                 </td>
                                                 <td className="py-4 px-4">
-                                                    {item.flaggedForReview ? (
+                                                    {item.status === "REJECTED" ? (
+                                                        <div className="space-y-1">
+                                                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800">
+                                                                <XCircle className="h-3 w-3" /> Rejected (Regrade)
+                                                            </span>
+                                                            {item.rejectionReason && (
+                                                                <div className="text-[10px] text-rose-700 font-semibold max-w-[190px] truncate">
+                                                                    {item.rejectionReason}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ) : item.flaggedForReview ? (
                                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800">
                                                             <AlertTriangle className="h-3 w-3" /> Flagged
                                                         </span>
@@ -349,12 +457,14 @@ export default function AdminOmrResultsPage() {
                                                         size="sm"
                                                         variant="outline"
                                                         onClick={() => {
-                                                            setEditingItem(item);
-                                                            setEditAnswers(item.answers || {});
+                                                            setInspectingItem(item);
+                                                            setAnalysisFilter("all");
+                                                            setRejectionReason(item.rejectionReason || "");
+                                                            setActionError(null);
                                                         }}
                                                         className="h-8 rounded-lg text-xs font-bold"
                                                     >
-                                                        <Edit3 className="h-3.5 w-3.5 mr-1" /> Inspect / Override
+                                                        <Eye className="h-3.5 w-3.5 mr-1" /> Inspect Analysis
                                                     </Button>
                                                 </td>
                                             </tr>
@@ -367,92 +477,222 @@ export default function AdminOmrResultsPage() {
                 </CardContent>
             </Card>
 
-            {/* Manual Override Modal */}
-            {editingItem && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
-                    <div className="w-full max-w-3xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-8">
-                        <div className="p-6 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-                            <div>
-                                <h2 className="text-base font-black text-slate-900">
-                                    Inspect & Override Scanned Sheet — {editingItem.studentIdentifier}
-                                </h2>
-                                <p className="text-xs text-slate-500">
-                                    {editingItem.exam?.title} ({editingItem.exam?.examCode})
-                                </p>
+            {/* Graded Sheet Analysis & Reject-for-Regrade Modal */}
+            {inspectingItem && (() => {
+                const breakdown = buildAdminResultBreakdown(inspectingItem);
+                const filteredRows = breakdown.filter((r) => {
+                    if (analysisFilter === "all") return true;
+                    if (analysisFilter === "blank") {
+                        return r.outcome === "blank" || r.outcome === "invalid";
+                    }
+                    return r.outcome === analysisFilter;
+                });
+
+                return (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
+                        <div className="w-full max-w-4xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-6">
+                            <div className="p-5 sm:p-6 border-b border-slate-100 bg-slate-50 flex items-start justify-between gap-3">
+                                <div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h2 className="text-base font-black text-slate-900">
+                                            Graded Script Analysis — {inspectingItem.student?.fullName || inspectingItem.studentIdentifier}
+                                        </h2>
+                                        <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-mono text-[11px] font-bold">
+                                            {inspectingItem.studentIdentifier}
+                                        </span>
+                                        {inspectingItem.status === "REJECTED" && (
+                                            <span className="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black uppercase">
+                                                Rejected • Awaiting Regrade
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-xs text-slate-500 mt-1">
+                                        {inspectingItem.exam?.title} ({inspectingItem.exam?.examCode}) • Score:{" "}
+                                        <strong className="text-slate-900">
+                                            {inspectingItem.rawScore}/{inspectingItem.totalMarks} ({inspectingItem.percentage}%)
+                                        </strong>
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setInspectingItem(null)}
+                                    className="text-slate-400 hover:text-slate-700 font-bold"
+                                >
+                                    ✕
+                                </button>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setEditingItem(null)}
-                                className="text-slate-400 hover:text-slate-700 font-bold"
-                            >
-                                ✕
-                            </button>
-                        </div>
-                        <div className="p-6 max-h-[65vh] overflow-y-auto">
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                                {Array.from(
-                                    { length: editingItem.exam?.totalQuestions || 50 },
-                                    (_, i) => i + 1
-                                ).map((qNum) => {
-                                    const opts =
-                                        editingItem.exam?.optionsCount === 5
-                                            ? ["A", "B", "C", "D", "E"]
-                                            : ["A", "B", "C", "D"];
-                                    const current = editAnswers[String(qNum)] || [];
-                                    return (
-                                        <div
-                                            key={qNum}
-                                            className="flex items-center justify-between p-2 rounded-xl border border-slate-200 bg-slate-50"
-                                        >
-                                            <span className="text-xs font-bold w-6">{qNum}.</span>
-                                            <div className="flex items-center gap-1">
-                                                {opts.map((opt) => {
-                                                    const active = current.includes(opt);
-                                                    return (
-                                                        <button
-                                                            key={opt}
-                                                            type="button"
-                                                            onClick={() =>
-                                                                setEditAnswers((prev) => ({
-                                                                    ...prev,
-                                                                    [String(qNum)]: [opt],
-                                                                }))
-                                                            }
-                                                            className={`h-6 w-6 rounded-full text-[10px] font-black border ${
-                                                                active
-                                                                    ? "bg-slate-900 text-white border-slate-900"
-                                                                    : "bg-white text-slate-600 border-slate-300"
-                                                            }`}
-                                                        >
-                                                            {opt}
-                                                        </button>
-                                                    );
-                                                })}
-                                            </div>
+
+                            <div className="p-5 sm:p-6 space-y-4 max-h-[72vh] overflow-y-auto">
+                                {/* Breakdown KPIs & Filters */}
+                                <div className="grid grid-cols-4 gap-2 text-center">
+                                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2">
+                                        <div className="text-[10px] font-bold uppercase text-emerald-700">Correct</div>
+                                        <div className="text-base font-black text-emerald-900">{inspectingItem.correctCount}</div>
+                                    </div>
+                                    <div className="rounded-xl bg-rose-50 border border-rose-200 p-2">
+                                        <div className="text-[10px] font-bold uppercase text-rose-700">Wrong</div>
+                                        <div className="text-base font-black text-rose-900">{inspectingItem.wrongCount}</div>
+                                    </div>
+                                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-2">
+                                        <div className="text-[10px] font-bold uppercase text-amber-700">Blank / Multi</div>
+                                        <div className="text-base font-black text-amber-900">
+                                            {(inspectingItem.blankCount || 0) + (inspectingItem.invalidCount || 0)}
                                         </div>
-                                    );
-                                })}
+                                    </div>
+                                    <div className="rounded-xl bg-slate-100 border border-slate-200 p-2">
+                                        <div className="text-[10px] font-bold uppercase text-slate-600">Grade</div>
+                                        <div className="text-base font-black text-slate-900">{inspectingItem.grade || "-"}</div>
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-wrap gap-1.5">
+                                    {(
+                                        [
+                                            { id: "all", label: `All (${breakdown.length})` },
+                                            { id: "wrong", label: `Wrong (${inspectingItem.wrongCount})` },
+                                            { id: "correct", label: `Correct (${inspectingItem.correctCount})` },
+                                            {
+                                                id: "blank",
+                                                label: `Blank/Multi (${(inspectingItem.blankCount || 0) + (inspectingItem.invalidCount || 0)})`,
+                                            },
+                                        ] as const
+                                    ).map((tab) => (
+                                        <button
+                                            key={tab.id}
+                                            type="button"
+                                            onClick={() => setAnalysisFilter(tab.id)}
+                                            className={`px-3 py-1 rounded-lg text-[11px] font-black uppercase ${
+                                                analysisFilter === tab.id
+                                                    ? "bg-slate-900 text-white"
+                                                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                            }`}
+                                        >
+                                            {tab.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {/* Read-Only Per-Question Cross-Check Grid */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                                    {filteredRows.map((row) => {
+                                        const chosen = row.selectedOptions.join(",") || "—";
+                                        const keyText = row.keyOptions.join(",") || "?";
+                                        const cardTone =
+                                            row.outcome === "correct"
+                                                ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                                                : row.outcome === "wrong"
+                                                ? "bg-rose-50 border-rose-200 text-rose-900"
+                                                : "bg-amber-50/80 border-amber-200 text-amber-950";
+
+                                        return (
+                                            <div
+                                                key={row.qNum}
+                                                className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-1 text-xs font-mono ${cardTone}`}
+                                            >
+                                                <span className="font-black">Q{row.qNum}</span>
+                                                <span className="flex items-center gap-1 font-bold">
+                                                    {row.outcome === "correct" ? (
+                                                        <>
+                                                            <span>{chosen}</span>
+                                                            <Check className="h-3.5 w-3.5 text-emerald-700" />
+                                                        </>
+                                                    ) : row.outcome === "wrong" ? (
+                                                        <>
+                                                            <span>{chosen}</span>
+                                                            <XIcon className="h-3.5 w-3.5 text-rose-600" />
+                                                            <span className="text-[10px] text-emerald-800">
+                                                                ({keyText})
+                                                            </span>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Minus className="h-3.5 w-3.5 text-amber-700" />
+                                                            <span className="text-[10px] text-slate-700">
+                                                                {chosen === "—" ? "" : `${chosen} `}({keyText})
+                                                            </span>
+                                                        </>
+                                                    )}
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* Reject & Send Back to Examiner for Re-Grading */}
+                                <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 space-y-3">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <div>
+                                            <h3 className="text-xs font-black uppercase tracking-wider text-rose-900">
+                                                Reject &amp; Regrade Script
+                                            </h3>
+                                            <p className="text-[11px] text-rose-800">
+                                                Direct score override is disabled. Reject this script to notify the examiner in the app to re-scan and remark it.
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {REJECTION_QUICK_REASONS.map((preset) => (
+                                            <button
+                                                key={preset}
+                                                type="button"
+                                                onClick={() => setRejectionReason(preset)}
+                                                className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 hover:bg-rose-100 text-[10px] font-bold text-rose-900 text-left"
+                                            >
+                                                {preset}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <textarea
+                                        rows={2}
+                                        value={rejectionReason}
+                                        onChange={(e) => {
+                                            setRejectionReason(e.target.value);
+                                            setActionError(null);
+                                        }}
+                                        placeholder="Enter exact reason for rejecting this candidate's graded sheet..."
+                                        className="w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-slate-800"
+                                    />
+
+                                    {actionError && (
+                                        <p className="text-xs font-bold text-rose-700">{actionError}</p>
+                                    )}
+                                </div>
                             </div>
-                        </div>
-                        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
-                            <Button
-                                variant="outline"
-                                onClick={() => setEditingItem(null)}
-                                className="rounded-xl text-xs font-bold"
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                onClick={handleSaveOverride}
-                                disabled={isPending}
-                                className="rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
-                            >
-                                {isPending ? "Recalculating..." : "Save Override & Recalculate Score"}
-                            </Button>
+
+                            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setInspectingItem(null)}
+                                    className="rounded-xl text-xs font-bold"
+                                >
+                                    Close
+                                </Button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Button
+                                        variant="outline"
+                                        onClick={handleVerifyResult}
+                                        disabled={isPending}
+                                        className="rounded-xl text-xs font-bold border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                                    >
+                                        <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                                        Approve &amp; Verify Script
+                                    </Button>
+                                    <Button
+                                        onClick={handleRejectForRegrade}
+                                        disabled={isPending}
+                                        className="rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
+                                    >
+                                        <XCircle className="h-3.5 w-3.5 mr-1.5" />
+                                        {isPending ? "Rejecting..." : "Reject & Send for Regrade"}
+                                    </Button>
+                                </div>
+                            </div>
                         </div>
                     </div>
-                </div>
-            )}
+                );
+            })()}
         </div>
     );
 }

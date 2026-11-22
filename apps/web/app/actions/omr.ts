@@ -17,6 +17,10 @@ import {
 } from "@/lib/omr-sheets";
 import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
 import {
+    sendExaminerWelcomeEmail,
+    sendOmrScriptRejectedEmail,
+} from "@/lib/email";
+import {
     buildStandardSheetGeometry,
     chooseOmrGridColumns,
     gradeOmrAnswers,
@@ -208,6 +212,23 @@ export async function createExaminer(data: {
             return { user: newUser, profile: newProfile };
         });
 
+        const school = await (db as any).school.findUnique({
+            where: { id: schoolId },
+            select: { name: true, subdomain: true },
+        });
+        if (school?.subdomain) {
+            await sendExaminerWelcomeEmail({
+                examinerName: fullName,
+                examinerEmail: email,
+                examinerCode,
+                schoolName: school.name,
+                subdomain: school.subdomain,
+                tempPassword: rawPassword,
+            }).catch((err) => {
+                console.error("[OMR] Failed to send examiner welcome email:", err);
+            });
+        }
+
         revalidatePath("/admin/examiners");
         revalidatePath("/admin");
 
@@ -293,7 +314,12 @@ export async function getOmrExams() {
 
         const [exams, classes, subjects, examiners, activeSession, sessions] = await Promise.all([
             (db as any).omrExam.findMany({
-                where: { schoolId },
+                where: {
+                    schoolId,
+                    ...(role === "EXAMINER"
+                        ? { status: { in: ["PUBLISHED", "ACTIVE"] } }
+                        : {}),
+                },
                 orderBy: { createdAt: "desc" },
                 include: {
                     subject: { select: { id: true, name: true, code: true } },
@@ -1456,6 +1482,7 @@ export async function publishOmrExamAndGeneratePackage(examId: string) {
         const packageHash = crypto.createHash("sha256").update(canonicalString).digest("hex");
         const signingSecret =
             process.env.OMR_PACKAGE_SIGNING_KEY?.trim() ||
+            process.env.PACKAGE_SIGNING_SECRET?.trim() ||
             process.env.NEXTAUTH_SECRET?.trim() ||
             (process.env.NODE_ENV === "production"
                 ? (() => {
@@ -1518,6 +1545,52 @@ export async function publishOmrExamAndGeneratePackage(examId: string) {
         return {
             success: false,
             error: error.message || "Failed to publish OMR exam and generate package",
+        };
+    }
+}
+
+export async function toggleOmrExamPublishStatus(
+    examId: string,
+    publish: boolean
+): Promise<{
+    success: boolean;
+    status?: string;
+    packageId?: string;
+    version?: number;
+    packageHash?: string;
+    error?: string;
+}> {
+    if (publish) {
+        return publishOmrExamAndGeneratePackage(examId);
+    }
+    try {
+        const { schoolId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const exam = await (db as any).omrExam.findFirst({
+            where: { id: examId, schoolId },
+            select: { id: true },
+        });
+        if (!exam) {
+            return { success: false, error: "Exam not found." };
+        }
+
+        await (db as any).omrExam.update({
+            where: { id: examId },
+            data: { status: "UNPUBLISHED" },
+        });
+
+        revalidatePath(`/admin/exams/${examId}`);
+        revalidatePath("/admin/exams");
+        revalidatePath("/admin/packages");
+        revalidatePath("/examiner");
+        revalidatePath("/examiner/exams");
+        revalidatePath(`/examiner/exams/${examId}`);
+        revalidatePath("/admin");
+
+        return { success: true, status: "UNPUBLISHED" as const };
+    } catch (error: any) {
+        return {
+            success: false,
+            error: error.message || "Failed to unpublish OMR exam",
         };
     }
 }
@@ -1606,6 +1679,10 @@ export async function getOmrResultsOverview(examId?: string) {
                             optionsCount: true,
                             totalMarks: true,
                             passingScore: true,
+                            scoringType: true,
+                            multipleBubbleRule: true,
+                            unansweredRule: true,
+                            negativeMarkValue: true,
                             answerKey: true,
                             subject: { select: { name: true } },
                             class: { select: { name: true } },
@@ -1623,6 +1700,8 @@ export async function getOmrResultsOverview(examId?: string) {
                             id: true,
                             batchId: true,
                             deviceId: true,
+                            examinerId: true,
+                            examiner: { select: { id: true, name: true } },
                             syncedAt: true,
                         },
                     },
@@ -1660,6 +1739,9 @@ export async function getOmrResultsOverview(examId?: string) {
                 ...ri,
                 createdAt: ri.createdAt.toISOString(),
                 updatedAt: ri.updatedAt.toISOString(),
+                rejectedAt: ri.rejectedAt ? ri.rejectedAt.toISOString() : null,
+                rejectionReason: ri.rejectionReason || null,
+                rejectedByName: ri.rejectedByName || null,
                 resultPackage: ri.resultPackage
                     ? {
                           ...ri.resultPackage,
@@ -1690,54 +1772,141 @@ export async function getOmrResultsOverview(examId?: string) {
     }
 }
 
-export async function overrideOmrResultItem(
-    itemId: string,
-    updatedAnswers: Record<string, string[]>
-) {
+export async function rejectOmrResultItem(itemId: string, reason: string) {
     try {
-        const { schoolId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const { schoolId, userId, userName } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const cleanReason = String(reason || "").trim();
+        if (!cleanReason) {
+            return {
+                success: false,
+                error: "Provide a rejection reason so the examiner knows why to re-grade this script.",
+            };
+        }
 
         const item = await (db as any).resultItem.findFirst({
             where: { id: itemId, schoolId },
-            include: { exam: true },
+            select: {
+                id: true,
+                examId: true,
+                studentId: true,
+                studentIdentifier: true,
+                school: { select: { name: true, subdomain: true } },
+                exam: { select: { title: true, examCode: true } },
+                student: { select: { firstName: true, lastName: true, middleName: true } },
+                resultPackage: {
+                    select: {
+                        examiner: { select: { name: true, email: true } },
+                    },
+                },
+            },
         });
-        if (!item || !item.exam) {
-            return { success: false, error: "Result item not found" };
+        if (!item) {
+            return { success: false, error: "Result item not found." };
         }
 
-        const exam = item.exam;
-        const scored = scoreOmrAnswers(
-            updatedAnswers,
-            (exam.answerKey || {}) as Record<string, string[]>,
-            {
-                totalQuestions: exam.totalQuestions,
-                totalMarks: exam.totalMarks,
-                negativeMarkValue: exam.negativeMarkValue,
-                multipleBubbleRule: exam.multipleBubbleRule,
-                unansweredRule: exam.unansweredRule,
-            }
-        );
+        const rejectedByName = userName || "Administrator";
+
+        await (db as any).$transaction(async (tx: any) => {
+            await tx.resultItem.update({
+                where: { id: itemId },
+                data: {
+                    status: "REJECTED",
+                    rejectionReason: cleanReason,
+                    rejectedAt: new Date(),
+                    rejectedById: userId,
+                    rejectedByName,
+                    flaggedForReview: true,
+                },
+            });
+
+            await tx.omrStudentSheet.updateMany({
+                where: {
+                    examId: item.examId,
+                    schoolId,
+                    OR: [
+                        ...(item.studentId ? [{ studentId: item.studentId }] : []),
+                        ...(item.studentIdentifier
+                            ? [{ studentIdentifier: item.studentIdentifier }]
+                            : []),
+                    ],
+                },
+                data: {
+                    status: "REJECTED",
+                    gradedAt: null,
+                },
+            });
+        });
+
+        const examinerEmail = item.resultPackage?.examiner?.email;
+        if (examinerEmail && item.school?.subdomain) {
+            const studentFullName = item.student
+                ? [item.student.firstName, item.student.middleName, item.student.lastName]
+                      .filter(Boolean)
+                      .join(" ")
+                : item.studentIdentifier || "Candidate";
+            await sendOmrScriptRejectedEmail({
+                examinerName: item.resultPackage?.examiner?.name || "Examiner",
+                examinerEmail,
+                schoolName: item.school.name,
+                subdomain: item.school.subdomain,
+                examTitle: item.exam?.title || "OMR Examination",
+                examCode: item.exam?.examCode || item.examId,
+                studentName: studentFullName,
+                studentIdentifier: item.studentIdentifier || "—",
+                reason: cleanReason,
+                rejectedByName,
+            }).catch((err) => {
+                console.error("[OMR] Failed to send rejected script email:", err);
+            });
+        }
+
+        revalidatePath("/admin/results");
+        revalidatePath(`/admin/exams/${item.examId}`);
+        revalidatePath("/examiner");
+        revalidatePath("/examiner/sync");
+        revalidatePath(`/examiner/exams/${item.examId}`);
+        return { success: true };
+    } catch (error: any) {
+        return {
+            success: false,
+            error: error.message || "Failed to reject OMR result for re-grading",
+        };
+    }
+}
+
+export async function verifyOmrResultItem(itemId: string) {
+    try {
+        const { schoolId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const item = await (db as any).resultItem.findFirst({
+            where: { id: itemId, schoolId },
+            select: { id: true, examId: true },
+        });
+        if (!item) {
+            return { success: false, error: "Result item not found." };
+        }
 
         await (db as any).resultItem.update({
             where: { id: itemId },
             data: {
-                answers: updatedAnswers,
-                rawScore: scored.rawScore,
-                totalMarks: scored.totalMarks,
-                percentage: scored.percentage,
-                correctCount: scored.correctCount,
-                wrongCount: scored.wrongCount,
-                blankCount: scored.blankCount,
-                invalidCount: scored.invalidCount,
+                status: "VERIFIED",
                 flaggedForReview: false,
+                rejectionReason: null,
+                rejectedAt: null,
+                rejectedById: null,
+                rejectedByName: null,
             },
         });
 
         revalidatePath("/admin/results");
-        revalidatePath(`/admin/exams/${exam.id}`);
-        return { success: true, scored };
+        revalidatePath(`/admin/exams/${item.examId}`);
+        revalidatePath("/examiner");
+        revalidatePath("/examiner/sync");
+        return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to override OMR result" };
+        return {
+            success: false,
+            error: error.message || "Failed to verify OMR result",
+        };
     }
 }
 
@@ -2090,7 +2259,10 @@ export async function getExaminerPortalOverview() {
                 include: { group: true },
             }),
             (db as any).omrExam.findMany({
-                where: { schoolId },
+                where: {
+                    schoolId,
+                    status: { in: ["PUBLISHED", "ACTIVE"] },
+                },
                 orderBy: { createdAt: "desc" },
                 include: {
                     subject: { select: { id: true, name: true, code: true } },
@@ -2446,6 +2618,10 @@ export async function getExaminerPortalOverview() {
                     blankCount: ri.blankCount,
                     invalidCount: ri.invalidCount,
                     flaggedForReview: Boolean(ri.flaggedForReview),
+                    status: ri.status || "REVIEWED",
+                    rejectionReason: ri.rejectionReason || null,
+                    rejectedAt: ri.rejectedAt ? ri.rejectedAt.toISOString() : null,
+                    rejectedByName: ri.rejectedByName || null,
                     markingMode: meta?.markingMode || "MANUAL",
                     sheetBarcode: meta?.sheetBarcode || null,
                     deviceId: ri.resultPackage?.deviceId || "TAURI-OMR-APP",
@@ -2501,7 +2677,13 @@ export async function getExaminerExamDetail(examId: string) {
                 include: { user: { select: { name: true, email: true } } },
             }),
             (db as any).omrExam.findFirst({
-                where: { id: examId, schoolId },
+                where: {
+                    id: examId,
+                    schoolId,
+                    ...(role === "EXAMINER"
+                        ? { status: { in: ["PUBLISHED", "ACTIVE"] } }
+                        : {}),
+                },
                 include: {
                     subject: true,
                     class: { include: { arms: true } },

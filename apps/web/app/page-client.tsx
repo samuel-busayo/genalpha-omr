@@ -119,7 +119,7 @@ export default function MarketingPageClient() {
       const port = window.location.port ? `:${window.location.port}` : "";
       window.location.href = `${protocol}//${cleaned}.localhost${port}/login`;
     } else {
-      const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaomr.com";
+      const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
       window.location.href = `https://${cleaned}.${rootDomain}/login`;
     }
   };
@@ -276,8 +276,8 @@ export default function MarketingPageClient() {
                   "@type": "Organization",
                   "@id": "#organization",
                   name: "GenAlpha EdTech Solution LTD",
-                  url: "https://genalphaomr.com",
-                  logo: "https://genalphaomr.com/icon.png",
+                  url: "https://genalphaedtech.com",
+                  logo: "https://genalphaedtech.com/icon.png",
                 },
               ],
             }),
@@ -352,7 +352,7 @@ export default function MarketingPageClient() {
                   </button>
                 </form>
                 <p className="text-[11px] text-slate-300/75 mt-1.5 pl-1 break-words">
-                  Example: <span className="text-secondary font-mono">kings-college.genalphaomr.com</span> • Supports
+                  Example: <span className="text-secondary font-mono">kings-college.genalphaedtech.com</span> • Supports
                   Single & Multi-Campus groups
                 </p>
               </div>
@@ -691,7 +691,7 @@ export default function MarketingPageClient() {
                 <p className="text-slate-600 leading-relaxed text-sm sm:text-base">
                   Register your school and claim your dedicated subdomain (e.g.{" "}
                   <span className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded break-all sm:break-normal">
-                    school.genalphaomr.com
+                    school.genalphaedtech.com
                   </span>
                   ) immediately with zero technical setup.
                 </p>
@@ -784,7 +784,7 @@ export default function MarketingPageClient() {
                 {
                   step: "1",
                   title: "Register Your School in 1 Minute",
-                  desc: "Choose Single School or Multi-Campus Group and get your dedicated school portal (.genalphaomr.com) provisioned immediately.",
+                  desc: "Choose Single School or Multi-Campus Group and get your dedicated school portal (.genalphaedtech.com) provisioned immediately.",
                 },
                 {
                   step: "2",
@@ -878,7 +878,7 @@ export default function MarketingPageClient() {
                         <div className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-emerald-400" />
                       </div>
                       <div className="text-[10px] sm:text-[11px] font-mono text-slate-500 min-w-0 truncate text-center">
-                        admin.kings-college.genalphaomr.com
+                        admin.kings-college.genalphaedtech.com
                       </div>
                       <div className="flex gap-1.5 shrink-0">
                         {ADMIN_PREVIEW_SLIDES.map((_, idx) => (
@@ -1114,7 +1114,7 @@ export default function MarketingPageClient() {
                         <div className="min-w-0">
                           <div className="text-xs font-bold truncate">GenAlpha OMR Examiner App v2.0</div>
                           <div className="text-[10px] text-slate-400 truncate">
-                            Provisioned: kings-college.genalphaomr.com
+                            Provisioned: kings-college.genalphaedtech.com
                           </div>
                         </div>
                       </div>
@@ -1176,7 +1176,7 @@ export default function MarketingPageClient() {
                   <ul className="space-y-2.5 text-sm text-slate-700 pt-2">
                     <li className="flex items-start sm:items-center gap-2.5">
                       <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
-                      <span className="break-words">Dedicated school subdomain (e.g. myschool.genalphaomr.com)</span>
+                      <span className="break-words">Dedicated school subdomain (e.g. myschool.genalphaedtech.com)</span>
                     </li>
                     <li className="flex items-start sm:items-center gap-2.5">
                       <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
@@ -1316,8 +1316,8 @@ export default function MarketingPageClient() {
             <h4 className="text-white font-semibold">Contact</h4>
             <ul className="space-y-3 text-sm">
               <li>
-                <a href="mailto:support@genalphaomr.com" className="hover:text-white transition-colors break-all sm:break-normal">
-                  support@genalphaomr.com
+                <a href="mailto:support@genalphaedtech.com" className="hover:text-white transition-colors break-all sm:break-normal">
+                  support@genalphaedtech.com
                 </a>
               </li>
               <li className="flex items-center gap-2">Lagos, Nigeria</li>

@@ -6,7 +6,7 @@ import crypto from "crypto";
 import { sendPasswordResetEmail } from "@/lib/email";
 import { encryptPassword, hashUserPassword } from "@/lib/password-vault";
 
-const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaomr.com";
+const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
 const APP_URL = process.env.NEXTAUTH_URL || `https://${ROOT_DOMAIN}`;
 
 /**

@@ -85,7 +85,7 @@ export default function RegisterPage() {
     const [error, setError] = useState<string | null>(null);
     const [successData, setSuccessData] = useState<{ portalUrl: string; adminEmail: string; campusType?: "SINGLE" | "MULTI" } | null>(null);
 
-    const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaomr.com";
+    const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();

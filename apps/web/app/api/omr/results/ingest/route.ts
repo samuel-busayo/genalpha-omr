@@ -145,7 +145,7 @@ export async function POST(req: Request) {
                 },
             });
 
-            if (existingItem) {
+            if (existingItem && existingItem.status !== "REJECTED") {
                 const existingAnswersStr = JSON.stringify(existingItem.answers || {});
                 const incomingAnswersStr = JSON.stringify(item.answers || {});
 
@@ -229,6 +229,11 @@ export async function POST(req: Request) {
                     answers: item.answers || {},
                     extractedAnswers: item.extractedAnswers || item.answers || {},
                     scanMetadata,
+                    status: "REVIEWED",
+                    rejectionReason: null,
+                    rejectedAt: null,
+                    rejectedById: null,
+                    rejectedByName: null,
                     resultPackageId: resultPkg.id,
                 },
                 create: {
@@ -252,6 +257,11 @@ export async function POST(req: Request) {
                     answers: item.answers || {},
                     extractedAnswers: item.extractedAnswers || item.answers || {},
                     scanMetadata,
+                    status: "REVIEWED",
+                    rejectionReason: null,
+                    rejectedAt: null,
+                    rejectedById: null,
+                    rejectedByName: null,
                     resultPackageId: resultPkg.id,
                     examId: String(examId),
                     schoolId,
@@ -262,13 +272,13 @@ export async function POST(req: Request) {
                 where: matchedSheetId
                     ? { id: matchedSheetId, schoolId }
                     : {
-                          examId: String(examId),
-                          schoolId,
-                          OR: [
-                              ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
-                              { studentIdentifier: resolvedStudentIdentifier },
-                          ],
-                      },
+                        examId: String(examId),
+                        schoolId,
+                        OR: [
+                            ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
+                            { studentIdentifier: resolvedStudentIdentifier },
+                        ],
+                    },
                 data: {
                     status: "GRADED",
                     gradedAt: new Date(),

@@ -12,7 +12,7 @@ const DEFAULT_LAN_HOST_IP =
 const DEV_PORTAL = `http://${DEFAULT_LAN_HOST_IP}:3000`;
 const DEV_API = `http://${DEFAULT_LAN_HOST_IP}:3000`;
 
-const PROD_PORTAL = "https://genalphaomr.com";
+const PROD_PORTAL = "https://genalphaedtech.com";
 const PROD_API = "https://genalpha-omr-api.onrender.com";
 
 export const IS_DEV_BUILD: boolean =

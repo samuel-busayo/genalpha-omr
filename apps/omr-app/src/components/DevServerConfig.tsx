@@ -91,7 +91,7 @@ export function DevServerConfig({ onServerChanged, compact = false }: DevServerC
                 });
                 onServerChanged?.(targetPortal);
                 setStatusMsg({
-                    text: `Connected! ${data.appName || "Portal"} v${data.version || "0.0.3"}`,
+                    text: `Connected! ${data.appName || "Portal"} v${data.version || "0.0.4"}`,
                     tone: "ok",
                 });
             }

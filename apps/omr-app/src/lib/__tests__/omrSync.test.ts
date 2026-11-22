@@ -7,6 +7,10 @@ const {
     mockLoadExamPackages,
     mockLoadGradedSheets,
     mockMarkSheetsSyncOutcome,
+    mockSaveGradedSheetRecord,
+    mockLoadRejectedScripts,
+    mockSaveRejectedScripts,
+    mockRemoveRejectedScriptForCandidate,
 } = vi.hoisted(() => ({
     mockFetch: vi.fn(),
     mockGetStoredAuth: vi.fn(),
@@ -14,6 +18,10 @@ const {
     mockLoadExamPackages: vi.fn(),
     mockLoadGradedSheets: vi.fn(),
     mockMarkSheetsSyncOutcome: vi.fn(),
+    mockSaveGradedSheetRecord: vi.fn(),
+    mockLoadRejectedScripts: vi.fn(),
+    mockSaveRejectedScripts: vi.fn(),
+    mockRemoveRejectedScriptForCandidate: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/plugin-http", () => ({
@@ -36,11 +44,20 @@ vi.mock("../db", async (importOriginal) => {
         loadExamPackages: mockLoadExamPackages,
         loadGradedSheets: mockLoadGradedSheets,
         markSheetsSyncOutcome: mockMarkSheetsSyncOutcome,
+        saveGradedSheetRecord: mockSaveGradedSheetRecord,
+        loadRejectedScripts: mockLoadRejectedScripts,
+        saveRejectedScripts: mockSaveRejectedScripts,
+        removeRejectedScriptForCandidate: mockRemoveRejectedScriptForCandidate,
         appendLocalAuditLog: vi.fn().mockResolvedValue(undefined),
     };
 });
 
-import { pushPendingOmrResults, syncOmrPackages } from "../omrSync";
+import {
+    fetchCloudExaminerState,
+    pushPendingOmrResults,
+    recordOfflineGradedSheet,
+    syncOmrPackages,
+} from "../omrSync";
 
 const SAMPLE_PUBLISHED_EXAM = {
     id: "exam_001",
@@ -183,6 +200,122 @@ describe("syncOmrPackages", () => {
         expect(parsedBody.items).toHaveLength(1);
         expect(parsedBody.items[0].totalMarks).toBe(20);
         expect(parsedBody.items[0].flaggedForReview).toBe(false);
+    });
+
+    it("syncs rejected scripts via fetchCloudExaminerState, filters out already re-graded local drafts, and clears on save", async () => {
+        mockLoadRejectedScripts.mockResolvedValue([]);
+        mockSaveRejectedScripts.mockResolvedValue(undefined);
+        mockLoadGradedSheets.mockResolvedValueOnce([
+            {
+                id: "local_regrade_1",
+                examId: "exam_001",
+                examCode: "OMR-2026-1001",
+                examTitle: "Midterm Mathematics",
+                studentIdentifier: "ADM002",
+                studentName: "Bola Ade",
+                sheetBarcode: "GA-OMR202-REGRADED",
+                answers: { "1": ["B"] },
+                extractedAnswers: { "1": ["B"] },
+                rawScore: 20,
+                totalMarks: 20,
+                maxScore: 20,
+                percentage: 100,
+                correctCount: 1,
+                wrongCount: 0,
+                blankCount: 0,
+                invalidCount: 0,
+                confidence: 0.99,
+                flaggedForReview: false,
+                synced: false,
+                scannedAt: "2026-11-16T02:00:00.000Z",
+            },
+        ]);
+
+        const rejPendingOnServer = {
+            id: "item_rej_1",
+            examId: "exam_001",
+            examCode: "OMR-2026-1001",
+            examTitle: "Midterm Mathematics",
+            studentIdentifier: "ADM001",
+            studentName: "Ada Obi",
+            sheetBarcode: "GA-OMR202-8D64E952",
+            answers: { "1": ["C"] },
+            rawScore: 0,
+            totalMarks: 20,
+            percentage: 0,
+            correctCount: 0,
+            wrongCount: 1,
+            blankCount: 0,
+            invalidCount: 0,
+            rejectionReason: "Blurry sheet capture — please re-scan Q1-Q10.",
+            rejectedAt: "2026-11-16T01:30:00.000Z",
+        };
+        const rejAlreadyRegradedLocally = {
+            ...rejPendingOnServer,
+            id: "item_rej_2",
+            studentIdentifier: "ADM002",
+            studentName: "Bola Ade",
+            sheetBarcode: "GA-OMR202-REGRADED",
+        };
+
+        mockFetch.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                packages: [
+                    {
+                        id: "pkg_1",
+                        examId: "exam_001",
+                        examCode: "OMR-2026-1001",
+                        examTitle: "Midterm Mathematics",
+                        totalSheets: 10,
+                        processedSheets: 9,
+                        status: "PARTIAL",
+                        uploadedAt: "2026-11-16T01:00:00.000Z",
+                    },
+                ],
+                rejectedItems: [rejPendingOnServer, rejAlreadyRegradedLocally],
+            }),
+        });
+
+        const state = await fetchCloudExaminerState("sch_1", "usr_1");
+        expect(state.packages).toHaveLength(1);
+        expect(state.rejectedItems).toHaveLength(1);
+        expect(state.rejectedItems[0]?.id).toBe("item_rej_1");
+        expect(mockSaveRejectedScripts).toHaveBeenCalledWith("sch_1", [rejPendingOnServer]);
+
+        mockSaveGradedSheetRecord.mockResolvedValueOnce([]);
+        mockRemoveRejectedScriptForCandidate.mockResolvedValueOnce([]);
+        await recordOfflineGradedSheet("sch_1", {
+            id: "local_new",
+            examId: "exam_001",
+            examCode: "OMR-2026-1001",
+            examTitle: "Midterm Mathematics",
+            studentIdentifier: "ADM001",
+            studentName: "Ada Obi",
+            sheetBarcode: "GA-OMR202-8D64E952",
+            answers: { "1": ["A"] },
+            extractedAnswers: { "1": ["A"] },
+            rawScore: 20,
+            totalMarks: 20,
+            maxScore: 20,
+            percentage: 100,
+            correctCount: 1,
+            wrongCount: 0,
+            blankCount: 0,
+            invalidCount: 0,
+            confidence: 0.99,
+            flaggedForReview: false,
+            synced: false,
+            scannedAt: "2026-11-16T02:10:00.000Z",
+        });
+
+        expect(mockRemoveRejectedScriptForCandidate).toHaveBeenCalledWith(
+            "sch_1",
+            "exam_001",
+            "ADM001",
+            "GA-OMR202-8D64E952"
+        );
     });
 });
 

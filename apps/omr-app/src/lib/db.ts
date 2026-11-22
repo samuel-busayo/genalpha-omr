@@ -174,6 +174,34 @@ async function initSchema(db: SqlDbHandle) {
             created_at TEXT NOT NULL
         );
     `);
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS rejected_scripts (
+            id TEXT PRIMARY KEY,
+            school_id TEXT NOT NULL,
+            exam_id TEXT NOT NULL,
+            exam_code TEXT NOT NULL,
+            exam_title TEXT NOT NULL,
+            subject_name TEXT,
+            student_id TEXT,
+            student_identifier TEXT NOT NULL,
+            student_name TEXT NOT NULL,
+            sheet_barcode TEXT,
+            answers_json TEXT,
+            raw_score REAL NOT NULL,
+            total_marks REAL NOT NULL,
+            percentage REAL NOT NULL,
+            grade TEXT,
+            correct_count INTEGER DEFAULT 0,
+            wrong_count INTEGER DEFAULT 0,
+            blank_count INTEGER DEFAULT 0,
+            invalid_count INTEGER DEFAULT 0,
+            rejection_reason TEXT NOT NULL,
+            rejected_by_name TEXT,
+            rejected_at TEXT NOT NULL,
+            synced_at TEXT
+        );
+    `);
 }
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
@@ -896,6 +924,168 @@ export async function deleteGradedSheetRecord(
         schoolId,
     ]);
     return loadGradedSheets(schoolId);
+}
+
+export interface RejectedCloudScriptRecord {
+    id: string;
+    examId: string;
+    examCode: string;
+    examTitle: string;
+    subjectName?: string;
+    studentId?: string;
+    studentIdentifier: string;
+    studentName: string;
+    sheetBarcode?: string;
+    answers: Record<string, string[]>;
+    rawScore: number;
+    totalMarks: number;
+    percentage: number;
+    grade?: string;
+    correctCount: number;
+    wrongCount: number;
+    blankCount: number;
+    invalidCount: number;
+    rejectionReason: string;
+    rejectedByName?: string;
+    rejectedAt: string;
+    syncedAt?: string;
+}
+
+export async function loadRejectedScripts(
+    schoolId: string
+): Promise<RejectedCloudScriptRecord[]> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            const raw = await store.get<RejectedCloudScriptRecord[]>(
+                `rejected_scripts_${schoolId}`
+            );
+            return Array.isArray(raw) ? raw : [];
+        } catch {
+            return safeJsonParse<RejectedCloudScriptRecord[]>(
+                typeof localStorage !== "undefined"
+                    ? localStorage.getItem(`omr_rejected_scripts_${schoolId}`)
+                    : null,
+                []
+            );
+        }
+    }
+
+    const rows = await db.select<any>(
+        `SELECT * FROM rejected_scripts WHERE school_id = ? ORDER BY rejected_at DESC`,
+        [schoolId]
+    );
+    return rows.map((r) => ({
+        id: String(r.id),
+        examId: String(r.exam_id),
+        examCode: String(r.exam_code),
+        examTitle: String(r.exam_title),
+        subjectName: r.subject_name ? String(r.subject_name) : undefined,
+        studentId: r.student_id ? String(r.student_id) : undefined,
+        studentIdentifier: String(r.student_identifier),
+        studentName: String(r.student_name),
+        sheetBarcode: r.sheet_barcode ? String(r.sheet_barcode) : undefined,
+        answers: safeJsonParse<Record<string, string[]>>(r.answers_json, {}),
+        rawScore: Number(r.raw_score || 0),
+        totalMarks: Number(r.total_marks || 100),
+        percentage: Number(r.percentage || 0),
+        grade: r.grade ? String(r.grade) : undefined,
+        correctCount: Number(r.correct_count || 0),
+        wrongCount: Number(r.wrong_count || 0),
+        blankCount: Number(r.blank_count || 0),
+        invalidCount: Number(r.invalid_count || 0),
+        rejectionReason: String(r.rejection_reason || ""),
+        rejectedByName: r.rejected_by_name ? String(r.rejected_by_name) : undefined,
+        rejectedAt: String(r.rejected_at),
+        syncedAt: r.synced_at ? String(r.synced_at) : undefined,
+    }));
+}
+
+export async function saveRejectedScripts(
+    schoolId: string,
+    items: RejectedCloudScriptRecord[]
+): Promise<RejectedCloudScriptRecord[]> {
+    const db = await getSqliteDb();
+    if (!db) {
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.set(`rejected_scripts_${schoolId}`, items);
+            await store.save();
+        } catch {
+            if (typeof localStorage !== "undefined") {
+                localStorage.setItem(
+                    `omr_rejected_scripts_${schoolId}`,
+                    JSON.stringify(items)
+                );
+            }
+        }
+        return items;
+    }
+
+    await db.execute(`DELETE FROM rejected_scripts WHERE school_id = ?`, [schoolId]);
+    for (const r of items) {
+        await db.execute(
+            `INSERT INTO rejected_scripts (
+                id, school_id, exam_id, exam_code, exam_title, subject_name,
+                student_id, student_identifier, student_name, sheet_barcode,
+                answers_json, raw_score, total_marks, percentage, grade,
+                correct_count, wrong_count, blank_count, invalid_count,
+                rejection_reason, rejected_by_name, rejected_at, synced_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                r.id,
+                schoolId,
+                r.examId,
+                r.examCode,
+                r.examTitle,
+                r.subjectName || null,
+                r.studentId || null,
+                r.studentIdentifier,
+                r.studentName,
+                r.sheetBarcode || null,
+                JSON.stringify(r.answers || {}),
+                r.rawScore,
+                r.totalMarks,
+                r.percentage,
+                r.grade || null,
+                r.correctCount,
+                r.wrongCount,
+                r.blankCount,
+                r.invalidCount,
+                r.rejectionReason,
+                r.rejectedByName || null,
+                r.rejectedAt,
+                r.syncedAt || null,
+            ]
+        );
+    }
+    return loadRejectedScripts(schoolId);
+}
+
+export async function removeRejectedScriptForCandidate(
+    schoolId: string,
+    examId: string,
+    studentIdentifier: string,
+    sheetBarcode?: string
+): Promise<RejectedCloudScriptRecord[]> {
+    const current = await loadRejectedScripts(schoolId);
+    const cleanIdent = studentIdentifier.trim().toLowerCase();
+    const cleanBc = (sheetBarcode || "").trim().toUpperCase();
+    const filtered = current.filter((r) => {
+        if (r.examId !== examId) return true;
+        if (cleanIdent && r.studentIdentifier.trim().toLowerCase() === cleanIdent) {
+            return false;
+        }
+        if (cleanBc && (r.sheetBarcode || "").trim().toUpperCase() === cleanBc) {
+            return false;
+        }
+        return true;
+    });
+    if (filtered.length === current.length) return current;
+    return saveRejectedScripts(schoolId, filtered);
 }
 
 export async function appendLocalAuditLog(

@@ -51,6 +51,10 @@ interface SyncedItemRow {
   blankCount: number;
   invalidCount: number;
   flaggedForReview: boolean;
+  status?: string;
+  rejectionReason?: string | null;
+  rejectedAt?: string | null;
+  rejectedByName?: string | null;
   markingMode: string;
   sheetBarcode: string | null;
   deviceId: string;
@@ -89,6 +93,7 @@ interface ExaminerSyncClientProps {
   recentSyncedItems: SyncedItemRow[];
   conflicts: ConflictRow[];
   initialExamId?: string;
+  initialRejectedOnly?: boolean;
 }
 
 export function ExaminerSyncClient({
@@ -98,9 +103,11 @@ export function ExaminerSyncClient({
   recentSyncedItems,
   conflicts,
   initialExamId = "",
+  initialRejectedOnly = false,
 }: ExaminerSyncClientProps) {
   const [selectedExamId, setSelectedExamId] = useState(initialExamId);
   const [myUploadsOnly, setMyUploadsOnly] = useState(false);
+  const [rejectedOnly, setRejectedOnly] = useState(initialRejectedOnly);
   const [query, setQuery] = useState("");
   const schoolThemeColor = school.themePrimary || "#141f52";
 
@@ -122,6 +129,7 @@ export function ExaminerSyncClient({
     return recentSyncedItems.filter((item) => {
       if (selectedExamId && item.examId !== selectedExamId) return false;
       if (myUploadsOnly && !item.uploadedByMe) return false;
+      if (rejectedOnly && item.status !== "REJECTED") return false;
       if (!q) return true;
       return [
         item.studentName,
@@ -129,6 +137,7 @@ export function ExaminerSyncClient({
         item.examTitle,
         item.examCode,
         item.sheetBarcode || "",
+        item.rejectionReason || "",
         item.deviceId,
         item.batchId || "",
       ]
@@ -136,7 +145,12 @@ export function ExaminerSyncClient({
         .toLowerCase()
         .includes(q);
     });
-  }, [recentSyncedItems, selectedExamId, myUploadsOnly, q]);
+  }, [recentSyncedItems, selectedExamId, myUploadsOnly, rejectedOnly, q]);
+
+  const totalRejectedCount = useMemo(
+    () => recentSyncedItems.filter((i) => i.status === "REJECTED").length,
+    [recentSyncedItems]
+  );
 
   const filteredConflicts = useMemo(() => {
     return conflicts.filter((c) => {
@@ -238,8 +252,44 @@ export function ExaminerSyncClient({
             <UserCheck className="w-4 h-4" />
             <span>My Uploads Only</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setRejectedOnly((v) => !v)}
+            className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 h-10 text-xs font-bold transition shrink-0 ${
+              rejectedOnly
+                ? "bg-rose-600 text-white border-rose-600 shadow-sm"
+                : "bg-white text-rose-700 border-rose-200 hover:bg-rose-50"
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4" />
+            <span>Rejected ({totalRejectedCount})</span>
+          </button>
         </CardContent>
       </Card>
+
+      {totalRejectedCount > 0 && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="font-black">
+                {totalRejectedCount} Script(s) Rejected by Administrator for Re-Grading:
+              </strong>{" "}
+              Open the GenAlpha OMR Mobile App and go to <strong>Queue &rarr; Rejected</strong> to re-scan and remark those candidate sheets.
+            </div>
+          </div>
+          {!rejectedOnly && (
+            <button
+              type="button"
+              onClick={() => setRejectedOnly(true)}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold shrink-0 self-start sm:self-center"
+            >
+              Show Rejected
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 4 Admin-Aligned KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -477,7 +527,12 @@ export function ExaminerSyncClient({
                       </td>
                       <td className="py-3 pr-4">
                         <div className="flex flex-wrap items-center gap-1">
-                          {item.flaggedForReview ? (
+                          {item.status === "REJECTED" ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              <AlertTriangle className="w-3 h-3" />
+                              Rejected
+                            </span>
+                          ) : item.flaggedForReview ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                               <AlertTriangle className="w-3 h-3" />
                               Flagged
@@ -494,6 +549,11 @@ export function ExaminerSyncClient({
                             </span>
                           )}
                         </div>
+                        {item.status === "REJECTED" && item.rejectionReason && (
+                          <div className="text-[10px] font-semibold text-rose-700 mt-1 max-w-[200px]">
+                            Reason: {item.rejectionReason}
+                          </div>
+                        )}
                         <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                           {item.deviceId}
                         </div>

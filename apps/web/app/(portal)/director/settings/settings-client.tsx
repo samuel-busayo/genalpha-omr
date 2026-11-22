@@ -145,12 +145,11 @@ export function SettingsClient({ group }: SettingsClientProps) {
 
             {/* Notification Alert */}
             {message && (
-                <div 
-                    className={`p-4 rounded-xl text-xs flex items-center gap-2.5 border ${
-                        message.type === "success" 
+                <div
+                    className={`p-4 rounded-xl text-xs flex items-center gap-2.5 border ${message.type === "success"
                             ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-300"
                             : "bg-rose-500/10 border-rose-500/20 text-rose-700 dark:text-rose-300"
-                    }`}
+                        }`}
                 >
                     {message.type === "success" ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -199,7 +198,7 @@ export function SettingsClient({ group }: SettingsClientProps) {
                                 <Globe className="w-4 h-4 text-primary" />
                                 <span>https://</span>
                                 <strong className="text-primary">{group.subdomain}</strong>
-                                <span>.schmgtportal.com</span>
+                                <span>.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</span>
                             </div>
                             <p className="text-[11px] text-muted-foreground">
                                 This single subdomain serves as the unified entry point for all campuses in your group.
@@ -282,8 +281,8 @@ export function SettingsClient({ group }: SettingsClientProps) {
                             <div className="flex items-center justify-between">
                                 <Label className="text-xs font-semibold">Primary Color (Headers & Sidebar)</Label>
                                 <div className="flex items-center gap-2">
-                                    <div 
-                                        className="w-5 h-5 rounded-full border border-border" 
+                                    <div
+                                        className="w-5 h-5 rounded-full border border-border"
                                         style={{ backgroundColor: themePrimary }}
                                     />
                                     <span className="text-xs font-mono text-muted-foreground">{themePrimary}</span>
@@ -295,11 +294,10 @@ export function SettingsClient({ group }: SettingsClientProps) {
                                         key={col.value}
                                         type="button"
                                         onClick={() => setThemePrimary(col.value)}
-                                        className={`w-7 h-7 rounded-full border-2 transition-transform hover:scale-110 ${
-                                            themePrimary.toLowerCase() === col.value.toLowerCase()
+                                        className={`w-7 h-7 rounded-full border-2 transition-transform hover:scale-110 ${themePrimary.toLowerCase() === col.value.toLowerCase()
                                                 ? "border-primary scale-110 ring-2 ring-primary/30"
                                                 : "border-transparent"
-                                        }`}
+                                            }`}
                                         style={{ backgroundColor: col.value }}
                                         title={col.name}
                                     />
@@ -312,8 +310,8 @@ export function SettingsClient({ group }: SettingsClientProps) {
                             <div className="flex items-center justify-between">
                                 <Label className="text-xs font-semibold">Secondary Accent (Badges & Highlights)</Label>
                                 <div className="flex items-center gap-2">
-                                    <div 
-                                        className="w-5 h-5 rounded-full border border-border" 
+                                    <div
+                                        className="w-5 h-5 rounded-full border border-border"
                                         style={{ backgroundColor: themeSecondary }}
                                     />
                                     <span className="text-xs font-mono text-muted-foreground">{themeSecondary}</span>
@@ -325,11 +323,10 @@ export function SettingsClient({ group }: SettingsClientProps) {
                                         key={col.value}
                                         type="button"
                                         onClick={() => setThemeSecondary(col.value)}
-                                        className={`w-7 h-7 rounded-full border-2 transition-transform hover:scale-110 ${
-                                            themeSecondary.toLowerCase() === col.value.toLowerCase()
+                                        className={`w-7 h-7 rounded-full border-2 transition-transform hover:scale-110 ${themeSecondary.toLowerCase() === col.value.toLowerCase()
                                                 ? "border-primary scale-110 ring-2 ring-primary/30"
                                                 : "border-transparent"
-                                        }`}
+                                            }`}
                                         style={{ backgroundColor: col.value }}
                                         title={col.name}
                                     />
