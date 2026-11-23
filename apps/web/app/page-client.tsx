@@ -374,11 +374,10 @@ export default function MarketingPageClient() {
                     <button
                       type="button"
                       onClick={() => setHeroTab("scanner")}
-                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${
-                        heroTab === "scanner"
+                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${heroTab === "scanner"
                           ? "bg-secondary text-slate-950 shadow-sm"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       <span className="sm:hidden">1. Scanner</span>
                       <span className="hidden sm:inline">1. Vision Scanner</span>
@@ -386,11 +385,10 @@ export default function MarketingPageClient() {
                     <button
                       type="button"
                       onClick={() => setHeroTab("key")}
-                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${
-                        heroTab === "key"
+                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${heroTab === "key"
                           ? "bg-secondary text-slate-950 shadow-sm"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       <span className="sm:hidden">2. Key</span>
                       <span className="hidden sm:inline">2. Answer Key</span>
@@ -398,11 +396,10 @@ export default function MarketingPageClient() {
                     <button
                       type="button"
                       onClick={() => setHeroTab("analytics")}
-                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${
-                        heroTab === "analytics"
+                      className={`px-1.5 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-all text-center whitespace-nowrap ${heroTab === "analytics"
                           ? "bg-secondary text-slate-950 shadow-sm"
                           : "text-slate-300 hover:text-white"
-                      }`}
+                        }`}
                     >
                       <span className="sm:hidden">3. Results</span>
                       <span className="hidden sm:inline">3. Batch Results</span>
@@ -469,13 +466,12 @@ export default function MarketingPageClient() {
                                   return (
                                     <span
                                       key={opt}
-                                      className={`w-4 h-4 lg:w-3.5 lg:h-3.5 xl:w-4 xl:h-4 rounded-full flex items-center justify-center text-[8px] lg:text-[7.5px] xl:text-[8px] font-bold border ${
-                                        isFilled
+                                      className={`w-4 h-4 lg:w-3.5 lg:h-3.5 xl:w-4 xl:h-4 rounded-full flex items-center justify-center text-[8px] lg:text-[7.5px] xl:text-[8px] font-bold border ${isFilled
                                           ? isCorrect
                                             ? "bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-200"
                                             : "bg-rose-600 text-white border-rose-600 ring-2 ring-rose-200"
                                           : "border-slate-300 text-slate-400"
-                                      }`}
+                                        }`}
                                     >
                                       {opt}
                                     </span>
@@ -571,11 +567,10 @@ export default function MarketingPageClient() {
                             {["A", "B", "C", "D"].map((opt) => (
                               <span
                                 key={opt}
-                                className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center ${
-                                  item.ans === opt
+                                className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center ${item.ans === opt
                                     ? "bg-secondary text-slate-950"
                                     : "bg-slate-800 text-slate-400"
-                                }`}
+                                  }`}
                               >
                                 {opt}
                               </span>
@@ -852,11 +847,10 @@ export default function MarketingPageClient() {
                         key={s.title}
                         type="button"
                         onClick={() => setActiveSlide(idx)}
-                        className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${
-                          activeSlide === idx
+                        className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${activeSlide === idx
                             ? "border-primary bg-primary/5 text-primary font-bold shadow-sm"
                             : "border-slate-200 hover:border-slate-300 text-slate-600"
-                        }`}
+                          }`}
                       >
                         <span className="text-xs sm:text-sm min-w-0">{s.title}</span>
                         <ChevronRight className="h-4 w-4 shrink-0" />
@@ -886,9 +880,8 @@ export default function MarketingPageClient() {
                             key={idx}
                             type="button"
                             onClick={() => setActiveSlide(idx)}
-                            className={`h-2 rounded-full transition-all ${
-                              activeSlide === idx ? "w-5 sm:w-6 bg-primary" : "w-2 bg-slate-300"
-                            }`}
+                            className={`h-2 rounded-full transition-all ${activeSlide === idx ? "w-5 sm:w-6 bg-primary" : "w-2 bg-slate-300"
+                              }`}
                             aria-label={`View slide ${idx + 1}`}
                           />
                         ))}
@@ -933,11 +926,10 @@ export default function MarketingPageClient() {
                               <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                                 <span className="text-slate-500 hidden sm:inline">{r.weight}</span>
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
-                                    r.dist.includes("Needs")
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${r.dist.includes("Needs")
                                       ? "bg-amber-100 text-amber-800"
                                       : "bg-emerald-100 text-emerald-800"
-                                  }`}
+                                    }`}
                                 >
                                   {r.dist}
                                 </span>
@@ -968,11 +960,10 @@ export default function MarketingPageClient() {
                             key={cnt}
                             type="button"
                             onClick={() => setSheetQuestionCount(cnt)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                              sheetQuestionCount === cnt
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${sheetQuestionCount === cnt
                                 ? "bg-primary text-white"
                                 : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                            }`}
+                              }`}
                           >
                             {cnt} Qs
                           </button>
@@ -982,11 +973,10 @@ export default function MarketingPageClient() {
                             key={opts}
                             type="button"
                             onClick={() => setSheetOptionsCount(opts)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                              sheetOptionsCount === opts
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${sheetOptionsCount === opts
                                 ? "bg-secondary text-slate-950"
                                 : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                            }`}
+                              }`}
                           >
                             A–{opts === 5 ? "E" : "D"}
                           </button>
@@ -1023,11 +1013,10 @@ export default function MarketingPageClient() {
                                 {optionLetters.map((letter, optIdx) => (
                                   <span
                                     key={letter}
-                                    className={`w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold border ${
-                                      (qNum + optIdx) % 4 === 0
+                                    className={`w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold border ${(qNum + optIdx) % 4 === 0
                                         ? "bg-slate-900 text-white border-slate-900"
                                         : "border-slate-400 text-slate-500"
-                                    }`}
+                                      }`}
                                   >
                                     {letter}
                                   </span>
