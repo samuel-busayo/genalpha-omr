@@ -13,6 +13,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Password", type: "password" },
         subdomain: { label: "Subdomain", type: "text" },
         campusId: { label: "Campus ID", type: "text" },
+        loginMode: { label: "Login Mode", type: "text" },
         isControlRoom: { label: "Is Control Room", type: "text" },
       },
       async authorize(credentials) {
@@ -23,6 +24,7 @@ export const authOptions: NextAuthOptions = {
         const identifier = credentials.email.trim();
         const subdomain = credentials.subdomain?.trim() || null;
         const requestedCampusId = (credentials as any).campusId?.trim() || null;
+        const requestedLoginMode = String((credentials as any).loginMode || "").trim().toUpperCase();
         const isControlRoomLogin = String((credentials as any).isControlRoom || "") === "true";
 
         let user: any = null;
@@ -38,10 +40,11 @@ export const authOptions: NextAuthOptions = {
           if (tenant.type === "GROUP") {
             const groupId = tenant.group.id;
             const isEmail = identifier.includes("@");
+            const campusIds = tenant.campuses.map((c) => c.id);
 
-            // 1. Check if user is a School Director for this group
-            if (isEmail) {
-              const directorUser = await prisma.user.findFirst({
+            const findDirectorForGroup = async () => {
+              if (!isEmail) return null;
+              return prisma.user.findFirst({
                 where: {
                   email: { equals: identifier, mode: "insensitive" },
                   role: "DIRECTOR",
@@ -52,33 +55,11 @@ export const authOptions: NextAuthOptions = {
                   school: true,
                 },
               });
+            };
 
-              if (directorUser) {
-                user = directorUser;
-              }
-            }
-
-            // 2. If not a director, user must be a campus-scoped user (Admin or Examiner)
-            if (!user) {
-              let targetCampusId = requestedCampusId;
-
-              if (!targetCampusId) {
-                if (tenant.campuses.length === 1 && tenant.campuses[0]) {
-                  targetCampusId = tenant.campuses[0].id;
-                } else if (tenant.campuses.length > 1) {
-                  throw new Error("Please select your campus to sign in.");
-                } else {
-                  throw new Error("This institution has not yet provisioned an active campus.");
-                }
-              }
-
-              const validCampus = tenant.campuses.find((c) => c.id === targetCampusId);
-              if (!validCampus) {
-                throw new Error("Invalid campus selection for this institution.");
-              }
-
+            const findCampusUser = async (targetCampusId: string) => {
               if (isEmail) {
-                user = await prisma.user.findFirst({
+                return prisma.user.findFirst({
                   where: {
                     email: { equals: identifier, mode: "insensitive" },
                     schoolId: targetCampusId,
@@ -89,26 +70,129 @@ export const authOptions: NextAuthOptions = {
                     examinerProfile: true,
                   },
                 });
-              } else {
-                // Check ExaminerCode within target campus
-                const examinerProfile = await prisma.examinerProfile.findFirst({
-                  where: {
-                    examinerCode: { equals: identifier, mode: "insensitive" },
-                    schoolId: targetCampusId,
-                  },
-                  include: {
-                    user: {
-                      include: {
-                        school: true,
-                        adminProfile: true,
-                        examinerProfile: true,
-                      },
+              }
+
+              const examinerProfile = await prisma.examinerProfile.findFirst({
+                where: {
+                  examinerCode: { equals: identifier, mode: "insensitive" },
+                  schoolId: targetCampusId,
+                },
+                include: {
+                  user: {
+                    include: {
+                      school: true,
+                      adminProfile: true,
+                      examinerProfile: true,
                     },
                   },
-                });
+                },
+              });
+              return examinerProfile?.user ?? null;
+            };
 
-                if (examinerProfile) {
-                  user = examinerProfile.user;
+            // Explicit School Director mode
+            if (requestedLoginMode === "DIRECTOR") {
+              const directorUser = await findDirectorForGroup();
+              if (directorUser) {
+                user = directorUser;
+              } else {
+                // Check if user is actually a campus-level account in this group to show a clear message
+                const campusUser = campusIds.length
+                  ? isEmail
+                    ? await prisma.user.findFirst({
+                        where: {
+                          email: { equals: identifier, mode: "insensitive" },
+                          schoolId: { in: campusIds },
+                        },
+                        select: { id: true, school: { select: { campusName: true, name: true } } },
+                      })
+                    : await prisma.examinerProfile.findFirst({
+                        where: {
+                          examinerCode: { equals: identifier, mode: "insensitive" },
+                          schoolId: { in: campusIds },
+                        },
+                        select: { id: true, school: { select: { campusName: true, name: true } } },
+                      })
+                  : null;
+
+                if (campusUser) {
+                  const campusLabel =
+                    campusUser.school?.campusName?.trim() || campusUser.school?.name || "your assigned campus";
+                  throw new Error(
+                    `This account belongs to Campus Portal (${campusLabel}), not School Director. Switch to "Campus Portal" and select ${campusLabel}.`
+                  );
+                }
+                throw new Error("Invalid School Director credentials for this institution.");
+              }
+            } else {
+              // Campus Portal mode (or legacy fallback when loginMode not specified)
+              let targetCampusId = requestedCampusId;
+
+              if (!targetCampusId) {
+                // Legacy fallback: allow Director if loginMode wasn't explicitly set to CAMPUS
+                if (requestedLoginMode !== "CAMPUS") {
+                  const directorUser = await findDirectorForGroup();
+                  if (directorUser) {
+                    user = directorUser;
+                  }
+                }
+
+                if (!user) {
+                  if (tenant.campuses.length === 1 && tenant.campuses[0]) {
+                    targetCampusId = tenant.campuses[0].id;
+                  } else if (tenant.campuses.length > 1) {
+                    throw new Error("Please select your campus to sign in.");
+                  } else {
+                    throw new Error(
+                      "No active campuses have been provisioned yet. Switch to School Director to create your first campus."
+                    );
+                  }
+                }
+              }
+
+              if (!user && targetCampusId) {
+                const validCampus = tenant.campuses.find((c) => c.id === targetCampusId);
+                if (!validCampus) {
+                  throw new Error("Invalid campus selection for this institution.");
+                }
+
+                user = await findCampusUser(targetCampusId);
+
+                if (!user) {
+                  // Helpfully inform Director if they forgot to switch to School Director mode
+                  const directorMatch = await findDirectorForGroup();
+                  if (directorMatch) {
+                    throw new Error(
+                      'This is a School Director account. Switch to "School Director" mode above to sign in.'
+                    );
+                  }
+
+                  // Helpfully inform Campus Staff if they selected the wrong campus
+                  if (campusIds.length > 1) {
+                    const otherCampusUser = isEmail
+                      ? await prisma.user.findFirst({
+                          where: {
+                            email: { equals: identifier, mode: "insensitive" },
+                            schoolId: { in: campusIds },
+                          },
+                          select: { school: { select: { campusName: true, name: true } } },
+                        })
+                      : await prisma.examinerProfile.findFirst({
+                          where: {
+                            examinerCode: { equals: identifier, mode: "insensitive" },
+                            schoolId: { in: campusIds },
+                          },
+                          select: { school: { select: { campusName: true, name: true } } },
+                        });
+
+                    if (otherCampusUser?.school) {
+                      const rightCampus =
+                        otherCampusUser.school.campusName?.trim() || otherCampusUser.school.name;
+                      throw new Error(
+                        `Your account belongs to ${rightCampus}. Please select ${rightCampus} from the campus list.`
+                      );
+                    }
+                  }
                 }
               }
             }

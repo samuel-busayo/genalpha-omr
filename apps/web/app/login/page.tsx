@@ -27,6 +27,8 @@ export default async function LoginPage() {
     let themeSecondary: string | null = null;
     let campuses: Array<{ id: string; name: string; campusName: string | null }> = [];
     let fixedCampusId: string | null = null;
+    let isMultiCampusGroup = false;
+    let activeCampusLabel: string | null = null;
 
     if (subdomain) {
         const tenant = await resolveTenant(subdomain);
@@ -36,9 +38,10 @@ export default async function LoginPage() {
         }
 
         if (tenant.type === "GROUP") {
+            isMultiCampusGroup = true;
             schoolName = tenant.group.name;
             title = `Welcome to ${schoolName}`;
-            subtitle = "Multi-Campus OMR Gateway — sign in to your campus workspace.";
+            subtitle = "Multi-Campus OMR Gateway — choose Director or your Campus to sign in.";
             schoolLogoUrl = tenant.group.logoUrl;
             themePrimary = tenant.group.themePrimary;
             themeSecondary = tenant.group.themeSecondary;
@@ -57,6 +60,7 @@ export default async function LoginPage() {
             themePrimary = sch.themePrimary || grp?.themePrimary || null;
             themeSecondary = sch.themeSecondary || grp?.themeSecondary || null;
             fixedCampusId = sch.id;
+            activeCampusLabel = sch.campusName?.trim() || sch.name;
         } else {
             const sch = tenant.school;
             schoolName = sch.name;
@@ -132,8 +136,10 @@ export default async function LoginPage() {
                     <div className="py-2 w-full text-left">
                         <LoginClientForm
                             subdomain={subdomain || ""}
+                            isMultiCampus={isMultiCampusGroup}
                             campuses={campuses}
                             fixedCampusId={fixedCampusId || undefined}
+                            activeCampusLabel={activeCampusLabel || undefined}
                         />
                     </div>
 
