@@ -65,13 +65,23 @@ export async function proxy(req: NextRequest) {
 
   // ── Root-domain routing ──────────────────────────────────────────────────
   if (onRootDomain && !subdomain) {
-    // Block "/login" on the root domain (schools log in on their dedicated subdomain)
-    if (path === "/login") {
+    // Block "/login" and tenant portal routes ("/admin", "/director", "/examiner")
+    // on the root domain — schools must access their portal via their dedicated subdomain.
+    if (
+      path === "/login" ||
+      path.startsWith("/admin") ||
+      path.startsWith("/director") ||
+      path.startsWith("/examiner")
+    ) {
       return NextResponse.redirect(new URL("/", req.url));
     }
 
-    // Protect SuperAdmin Control Room sub-routes
-    if (path.startsWith("/control-room") && path !== "/control-room") {
+    // Protect SuperAdmin Control Room sub-routes & root-domain auth callback
+    if (
+      (path.startsWith("/control-room") && path !== "/control-room") ||
+      path.startsWith("/login/callback") ||
+      path.startsWith("/super")
+    ) {
       const authSecret =
         process.env.NEXTAUTH_SECRET ||
         (process.env.NODE_ENV === "production"
@@ -87,6 +97,11 @@ export async function proxy(req: NextRequest) {
 
     // All other root-domain paths (marketing pages, register, etc.) — pass through
     return NextResponse.next({ request: { headers: requestHeaders } });
+  }
+
+  // Block Control Room on school tenant subdomains
+  if (subdomain && path.startsWith("/control-room")) {
+    return NextResponse.redirect(new URL("/login", req.url));
   }
 
   // ── Portal (subdomain) routing ───────────────────────────────────────────

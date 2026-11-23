@@ -4,6 +4,7 @@ import { ChevronDown, ShieldAlert } from "lucide-react";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,13 @@ export default async function PortalLayout({
     }
 
     const user = session.user as any;
+    const headerList = await headers();
+    const activeSubdomain = (headerList.get("x-subdomain") || "").trim().toLowerCase();
+
+    // Never allow school portal dashboards (/admin, /director, /examiner) to render on the root domain without a tenant subdomain
+    if (!activeSubdomain && user.role !== "SUPERADMIN") {
+        redirect("/");
+    }
 
     // Concurrently fetch portal role and school branding in a single parallel round-trip
     const [userRole, dbUser] = await Promise.all([
@@ -38,6 +46,7 @@ export default async function PortalLayout({
                     school: {
                         select: {
                             name: true,
+                            subdomain: true,
                             campusName: true,
                             logoUrl: true,
                             themePrimary: true,
@@ -47,6 +56,7 @@ export default async function PortalLayout({
                             group: {
                                 select: {
                                     name: true,
+                                    subdomain: true,
                                     logoUrl: true,
                                     themePrimary: true,
                                     themeSecondary: true,
@@ -61,6 +71,7 @@ export default async function PortalLayout({
                             group: {
                                 select: {
                                     name: true,
+                                    subdomain: true,
                                     logoUrl: true,
                                     themePrimary: true,
                                     themeSecondary: true,
@@ -74,6 +85,20 @@ export default async function PortalLayout({
             })
             : Promise.resolve(null)
     ]);
+
+    if (activeSubdomain && user.role !== "SUPERADMIN" && dbUser) {
+        const allowedSubdomains = [
+            dbUser.school?.subdomain,
+            dbUser.school?.group?.subdomain,
+            dbUser.directorProfile?.group?.subdomain,
+        ]
+            .filter(Boolean)
+            .map((s: string) => s.trim().toLowerCase());
+
+        if (allowedSubdomains.length > 0 && !allowedSubdomains.includes(activeSubdomain)) {
+            redirect("/login");
+        }
+    }
 
     let schoolName = "GenAlpha OMR System";
     let schoolLogoUrl: string | null = null;

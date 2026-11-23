@@ -13,6 +13,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Password", type: "password" },
         subdomain: { label: "Subdomain", type: "text" },
         campusId: { label: "Campus ID", type: "text" },
+        isControlRoom: { label: "Is Control Room", type: "text" },
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) {
@@ -22,10 +23,11 @@ export const authOptions: NextAuthOptions = {
         const identifier = credentials.email.trim();
         const subdomain = credentials.subdomain?.trim() || null;
         const requestedCampusId = (credentials as any).campusId?.trim() || null;
+        const isControlRoomLogin = String((credentials as any).isControlRoom || "") === "true";
 
         let user: any = null;
 
-        if (subdomain) {
+        if (subdomain && !isControlRoomLogin) {
           const tenant = await resolveTenant(subdomain);
 
           if (!tenant) {
@@ -199,7 +201,7 @@ export const authOptions: NextAuthOptions = {
             }
           }
         } else {
-          // Global path (no subdomain — platform admin / demo login)
+          // Global path (Control Room / root domain without subdomain — SUPERADMIN ONLY)
           user = await prisma.user.findFirst({
             where: { email: { equals: identifier, mode: "insensitive" } },
             include: {
@@ -209,6 +211,18 @@ export const authOptions: NextAuthOptions = {
               examinerProfile: true,
             },
           });
+
+          if (user && String(user.role || "").toUpperCase() !== "SUPERADMIN") {
+            throw new Error(
+              "Access denied: Control Room is restricted to Platform SuperAdmins. Please sign in via your school subdomain."
+            );
+          }
+        }
+
+        if (isControlRoomLogin && user && String(user.role || "").toUpperCase() !== "SUPERADMIN") {
+          throw new Error(
+            "Access denied: Control Room is restricted to Platform SuperAdmins. Please sign in via your school subdomain."
+          );
         }
 
         if (!user || !user.hashedPassword) {

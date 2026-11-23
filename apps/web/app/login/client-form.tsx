@@ -45,8 +45,9 @@ export function LoginClientForm({
                 redirect: false,
                 email,
                 password,
-                subdomain,
-                campusId,
+                subdomain: isControlRoom ? "" : subdomain,
+                campusId: isControlRoom ? "" : campusId,
+                isControlRoom: isControlRoom ? "true" : "false",
             });
 
             if (res?.error) {
@@ -54,15 +55,21 @@ export function LoginClientForm({
                     res.error.includes("pending approval") ||
                     res.error.includes("select your campus") ||
                     res.error.includes("provisioned an active campus") ||
-                    res.error.includes("deactivated")
+                    res.error.includes("deactivated") ||
+                    res.error.includes("Control Room is restricted") ||
+                    res.error.includes("school subdomain")
                 ) {
                     setError(res.error);
                 } else {
-                    setError("Invalid credentials or unauthorized campus access");
+                    setError(
+                        isControlRoom
+                            ? "Invalid SuperAdmin credentials or unauthorized Control Room access"
+                            : "Invalid credentials or unauthorized campus access"
+                    );
                 }
                 setIsLoading(false);
             } else {
-                router.push("/login/callback");
+                router.push(isControlRoom ? "/control-room/dashboard" : "/login/callback");
                 router.refresh();
             }
         } catch (err: any) {
