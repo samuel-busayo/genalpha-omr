@@ -81,14 +81,22 @@ const TARGET_CONFIGS: TargetConfig[] = [
 ];
 
 function getDownloadDirectories(): string[] {
-  const cwd = process.cwd();
+  // On Vercel serverless functions, large mobile binaries (.apk / .ipa) are
+  // excluded from the lambda bundle and served via OMR_INSTALLER_ANDROID_URL
+  // (e.g. GitHub Releases) or static CDN. Skipping dynamic cwd traversal here
+  // prevents Next.js / Turbopack NFT from tracing the entire monorepo root.
+  if (process.env.VERCEL) {
+    return [];
+  }
+  const rootDir = process.env["INIT_CWD"] || "";
+  if (!rootDir) return [];
   const candidates = [
-    path.join(/*turbopackIgnore: true*/ cwd, "public", "downloads"),
-    path.join(/*turbopackIgnore: true*/ cwd, "apps", "web", "public", "downloads"),
+    path.join(/*turbopackIgnore: true*/ rootDir, "public", "downloads"),
+    path.join(/*turbopackIgnore: true*/ rootDir, "apps", "web", "public", "downloads"),
   ];
   const unique: string[] = [];
   for (const dir of candidates) {
-    if (!unique.includes(dir) && fs.existsSync(dir)) {
+    if (!unique.includes(dir) && fs.existsSync(/*turbopackIgnore: true*/ dir)) {
       unique.push(dir);
     }
   }
@@ -138,7 +146,7 @@ function locateTargetArtifact(config: TargetConfig, version: string): LocatedArt
   for (const fullDir of dirs) {
     let entries: fs.Dirent[] = [];
     try {
-      entries = fs.readdirSync(fullDir, { withFileTypes: true });
+      entries = fs.readdirSync(/*turbopackIgnore: true*/ fullDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -147,7 +155,7 @@ function locateTargetArtifact(config: TargetConfig, version: string): LocatedArt
       if (config.candidateFilePatterns.some((re) => re.test(entry.name))) {
         const fullPath = path.join(/*turbopackIgnore: true*/ fullDir, entry.name);
         try {
-          const stat = fs.statSync(fullPath);
+          const stat = fs.statSync(/*turbopackIgnore: true*/ fullPath);
           if (stat.size > 0) {
             matches.push({
               filePath: fullPath,

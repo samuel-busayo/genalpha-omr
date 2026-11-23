@@ -21,4 +21,10 @@ function createPrismaClient() {
 export const prisma = globalForPrisma.prismaOmrV2 ?? createPrismaClient();
 globalForPrisma.prismaOmrV2 = prisma;
 
-export * from "./prisma/client/index.js";
+export {
+  PrismaClient,
+  Prisma,
+  Role,
+  SchoolStatus,
+   $Enums,
+} from "./prisma/client/index.js";
