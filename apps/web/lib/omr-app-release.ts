@@ -43,6 +43,7 @@ interface TargetConfig {
 }
 
 const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.4";
+const BUNDLED_ANDROID_APK_SIZE_BYTES = 63326036;
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
   "GenAlpha OMR Mobile App v0.0.4: Adds 25x25mm Square Candidate Exam QR (GA2) & pure-JS jsQR dual decoding for bulletproof automatic candidate ID, adds Rejected Scripts alerts/chime & Queue re-grade workflow, and restricts OMR printing to Admins.";
@@ -199,13 +200,14 @@ function locateTargetArtifact(config: TargetConfig, version: string): LocatedArt
 }
 
 /**
- * Resolves a mobile installer binary or external store/hosted URL for download.
+ * Resolves a mobile installer binary or public /downloads/* path for download.
  */
 export function resolveOmrInstallerBinary(
   rawTarget: string
 ): {
   target: OmrInstallerTarget;
   filePath: string | null;
+  publicPath: string | null;
   fileName: string;
   mimeType: string;
   externalUrl: string | null;
@@ -226,14 +228,22 @@ export function resolveOmrInstallerBinary(
 
   const version = getEffectiveVersion();
   const located = locateTargetArtifact(cfg, version);
+  const isBundledAndroid = cfg.target === "android";
+  const publicPath = isBundledAndroid
+    ? `/downloads/${located.fileName}`
+    : located.filePath
+      ? `/downloads/${located.fileName}`
+      : null;
 
   return {
     target: cfg.target,
     filePath: located.filePath,
+    publicPath,
     fileName: located.fileName,
     mimeType: cfg.mimeType,
-    externalUrl: located.externalUrl,
-    sizeBytes: located.sizeBytes,
+    externalUrl: isBundledAndroid ? null : located.externalUrl,
+    sizeBytes:
+      located.sizeBytes ?? (isBundledAndroid ? BUNDLED_ANDROID_APK_SIZE_BYTES : null),
   };
 }
 
@@ -243,13 +253,26 @@ export function getOmrAppReleaseInfo(baseOrigin?: string): OmrAppReleaseInfo {
 
   const artifacts: OmrInstallerArtifact[] = TARGET_CONFIGS.map((cfg) => {
     const located = locateTargetArtifact(cfg, version);
-    const available = Boolean(located.filePath || located.externalUrl);
-    const routePath = `/api/omr/download/${cfg.target}`;
-    const resolvedDownloadUrl = located.externalUrl
-      ? located.externalUrl
-      : cleanOrigin
-        ? `${cleanOrigin}${routePath}`
-        : routePath;
+    const isBundledAndroid = cfg.target === "android";
+    const publicPath = isBundledAndroid
+      ? `/downloads/${located.fileName}`
+      : located.filePath
+        ? `/downloads/${located.fileName}`
+        : null;
+    const effectiveExternalUrl = isBundledAndroid ? null : located.externalUrl;
+    const available = Boolean(publicPath || located.filePath || effectiveExternalUrl);
+    const sizeBytes =
+      located.sizeBytes ?? (isBundledAndroid ? BUNDLED_ANDROID_APK_SIZE_BYTES : null);
+
+    const resolvedDownloadUrl = publicPath
+      ? cleanOrigin
+        ? `${cleanOrigin}${publicPath}`
+        : publicPath
+      : effectiveExternalUrl
+        ? effectiveExternalUrl
+        : cleanOrigin
+          ? `${cleanOrigin}/api/omr/download/${cfg.target}`
+          : `/api/omr/download/${cfg.target}`;
 
     return {
       target: cfg.target,
@@ -260,14 +283,14 @@ export function getOmrAppReleaseInfo(baseOrigin?: string): OmrAppReleaseInfo {
       fileName: located.fileName,
       mimeType: cfg.mimeType,
       available,
-      sizeBytes: located.sizeBytes,
+      sizeBytes,
       sizeLabel: available
-        ? located.sizeBytes
-          ? formatBytes(located.sizeBytes)
+        ? sizeBytes
+          ? formatBytes(sizeBytes)
           : "App Store / External"
         : "Not yet published",
       downloadUrl: resolvedDownloadUrl,
-      externalUrl: located.externalUrl,
+      externalUrl: effectiveExternalUrl,
     };
   });
 

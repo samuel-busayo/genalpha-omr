@@ -29,6 +29,7 @@ apps/omr-app/src-tauri/gen/android/app/build/
 apps/omr-app/src-tauri/gen/android/local.properties
 apps/omr-app/src-tauri/gen/android/key.properties
 *.apk
+!apps/web/public/downloads/*.apk
 *.aab
 *.ipa
 *.jks

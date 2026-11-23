@@ -154,7 +154,5 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
 
 The signed production release APK is built from [`apps/omr-app/.env.production`](file:///c:/Users/sammy_coord/genalpha_omr/apps/omr-app/.env.production) (`VITE_PORTAL_BASE_URL=https://genalphaedtech.com`, `VITE_API_BASE_URL=https://genalpha-omr-api.onrender.com`, `IS_DEV_BUILD=false`):
 
-- Release binary output:
-  - [`apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`](file:///c:/Users/sammy_coord/genalpha_omr/apps/omr-app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk)
-  - Copied to [`apps/web/public/downloads/genalpha-omr-android-0.0.4.apk`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/public/downloads/genalpha-omr-android-0.0.4.apk)
-- Upload `genalpha-omr-android-0.0.4.apk` to your GitHub Release tag `v0.0.4` (or public Supabase/S3 bucket) and point `OMR_INSTALLER_ANDROID_URL` on Vercel to that URL.
+- The current release APK is tracked directly in [`apps/web/public/downloads/genalpha-omr-android-0.0.4.apk`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/public/downloads/genalpha-omr-android-0.0.4.apk) (previous versions removed to minimize repo and Vercel storage footprint).
+- Served directly from Vercel's static Edge CDN at `https://genalphaedtech.com/downloads/genalpha-omr-android-0.0.4.apk` (and `/api/omr/download/android` redirects directly to it).

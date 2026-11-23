@@ -1046,7 +1046,7 @@ app.get("/api/omr/version", (_req: Request, res: Response) => {
             `GenAlpha OMR Mobile App v${APP_VERSION}: Square Candidate Exam QR (GA2) & pure-JS jsQR dual decoding, Rejected Scripts alerts & re-grade workflow, and portal sync.`,
         pubDate: new Date().toISOString(),
         downloads: {
-            android: `${portalBase}/api/omr/download/android`,
+            android: `${portalBase}/downloads/genalpha-omr-android-${APP_VERSION}.apk`,
             ios: `${portalBase}/api/omr/download/ios`,
         },
     });

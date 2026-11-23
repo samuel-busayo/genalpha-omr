@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(
-    _req: Request,
+    req: Request,
     { params }: { params: Promise<{ target: string }> }
 ) {
     const { target } = await params;
@@ -20,6 +20,12 @@ export async function GET(
             },
             { status: 400 }
         );
+    }
+
+    // Serve bundled static installers directly from /downloads/* on Vercel CDN / Next.js public dir
+    // (avoids Vercel's 4.5 MB serverless response payload limit for ~60 MB APK binaries).
+    if (resolved.publicPath) {
+        return NextResponse.redirect(new URL(resolved.publicPath, req.url), 307);
     }
 
     if (resolved.externalUrl) {

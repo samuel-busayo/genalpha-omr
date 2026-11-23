@@ -22,11 +22,11 @@ export function CbtDownloadButton({ role }: { role?: string }) {
   const [release, setRelease] = useState<FloatingReleaseState>({
     version: "0.0.4",
     downloads: {
-      android: "/api/omr/download/android",
+      android: "/downloads/genalpha-omr-android-0.0.4.apk",
       ios: "/api/omr/download/ios",
     },
     availability: {
-      android: false,
+      android: true,
       ios: false,
     },
   });
