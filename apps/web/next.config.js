@@ -1,16 +1,14 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+const path = require("node:path");
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const rootNodeModules = path.resolve(__dirname, "../../node_modules");
+const monorepoRoot = path.resolve(__dirname, "../../");
+const rootNodeModules = path.resolve(monorepoRoot, "node_modules");
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: "standalone",
   poweredByHeader: false,
+  outputFileTracingRoot: monorepoRoot,
   turbopack: {
-    root: path.resolve(__dirname, "../../"),
+    root: monorepoRoot,
     resolveAlias: {
       "clsx": "../../node_modules/clsx/dist/clsx.js",
       "tailwind-merge": "../../node_modules/tailwind-merge/dist/bundle-cjs.js",
@@ -42,6 +40,10 @@ const nextConfig = {
     return config;
   },
   serverExternalPackages: ["@prisma/client", "mammoth", "@react-pdf/renderer", "xlsx", "jszip", "docx"],
+  outputFileTracingIncludes: {
+    "/api/**/*": ["../../packages/db/prisma/client/**/*"],
+    "/**/*": ["../../packages/db/prisma/client/**/*"],
+  },
   outputFileTracingExcludes: {
     "*": [
       "public/downloads/*.apk",
@@ -87,4 +89,4 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+module.exports = nextConfig;

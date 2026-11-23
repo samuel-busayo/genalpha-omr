@@ -178,8 +178,24 @@ export async function POST(req: NextRequest) {
         { status: 201 }
       );
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error("Registration Setup Error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    const msg = String(error?.message || "");
+    if (msg.includes("Can't reach database server") || msg.includes("P1001")) {
+      return NextResponse.json(
+        { error: "Database connection failed (P1001). Please check DATABASE_URL in Vercel." },
+        { status: 503 }
+      );
+    }
+    if (msg.includes("does not exist in the current database") || msg.includes("P2021")) {
+      return NextResponse.json(
+        { error: "Database tables have not been initialized yet. Run `npx prisma db push` against Supabase." },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json(
+      { error: error?.message || "Internal server error" },
+      { status: 500 }
+    );
   }
 }

@@ -111,10 +111,21 @@ export default function RegisterPage() {
                 body: JSON.stringify(data),
             });
 
-            const result = await res.json();
+            const contentType = res.headers.get("content-type") || "";
+            let result: any = null;
+            if (contentType.includes("application/json")) {
+                result = await res.json();
+            } else {
+                const rawText = await res.text();
+                throw new Error(
+                    res.status >= 500
+                        ? `Server error (${res.status}) while provisioning portal. Please verify database connection and environment variables.`
+                        : rawText.slice(0, 160) || `Registration failed (HTTP ${res.status})`
+                );
+            }
 
             if (!res.ok) {
-                throw new Error(result.error || "Registration failed");
+                throw new Error(result?.error || "Registration failed");
             }
 
             setSuccessData({
