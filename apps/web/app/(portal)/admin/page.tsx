@@ -26,6 +26,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { SetupWizard } from "@/components/onboarding/setup-wizard";
+import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
 
 export default async function AdminDashboardPage() {
     const session = await getServerSession(authOptions);
@@ -224,7 +225,7 @@ export default async function AdminDashboardPage() {
                             </span>
                             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] md:text-xs font-black tracking-wider uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
                                 <ScanLine className="h-3.5 w-3.5" />
-                                GenAlpha OMR Engine v2.0
+                                GenAlpha OMR Engine v{getOmrAppReleaseInfo().version}
                             </span>
                         </div>
 

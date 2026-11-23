@@ -1112,7 +1112,7 @@ export default function MarketingPageClient() {
                           <ScanLine className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">GenAlpha OMR Examiner App v2.0</div>
+                          <div className="text-xs font-bold truncate">GenAlpha OMR Examiner App v0.0.4</div>
                           <div className="text-[10px] text-slate-400 truncate">
                             Provisioned: kings-college.genalphaedtech.com
                           </div>
