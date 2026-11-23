@@ -2,8 +2,8 @@
 # exit on error
 set -o errexit
 
-echo "Installing npm dependencies..."
-npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+echo "Installing npm dependencies (including build/dev dependencies)..."
+npm ci --include=dev --no-audit --no-fund || npm install --include=dev --no-audit --no-fund
 
 echo "Generating Prisma Client (v6.19.3)..."
 npx prisma@6.19.3 generate --schema=packages/db/prisma/schema.prisma

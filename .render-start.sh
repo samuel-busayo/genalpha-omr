@@ -14,5 +14,5 @@ fi
 echo "[startup] Database schema synchronized."
 
 echo "[startup] Starting GenAlpha OMR Companion API..."
-node apps/api/dist/server.js
+node --import tsx apps/api/dist/server.js
 

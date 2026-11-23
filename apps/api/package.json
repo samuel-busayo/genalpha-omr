@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "render-build": "npm install && tsc",
-    "start": "node dist/server.js"
+    "render-build": "npm install --include=dev && tsc",
+    "start": "node --import tsx dist/server.js"
   },
   "dependencies": {
     "@repo/db": "*",
@@ -16,14 +16,14 @@
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "prisma": "6.19.3",
+    "tsx": "^4.21.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.15.3",
-    "prisma": "6.19.3",
-    "tsx": "^4.21.0",
     "typescript": "5.9.2"
   }
 }
