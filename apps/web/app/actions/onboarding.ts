@@ -177,48 +177,87 @@ export async function completeSchoolOnboarding(data: OnboardingPayload) {
                 });
             }
 
-            // 3. Create Classes & Class Arms
-            const createdClassesMap = new Map<string, string>(); // className -> classId
+            // 3. Create Classes & Class Arms (batched to avoid N+1 round-trips across regions)
+            const requestedClassNames = Array.from(
+                new Set(
+                    (data.classes || [])
+                        .map((c) => (c.name || "").trim())
+                        .filter(Boolean)
+                )
+            );
 
-            for (const clsInput of data.classes || []) {
-                const className = (clsInput.name || "").trim();
-                if (!className) continue;
+            const existingClasses = requestedClassNames.length
+                ? await tx.class.findMany({
+                      where: { schoolId, name: { in: requestedClassNames } },
+                      select: { id: true, name: true },
+                  })
+                : [];
 
-                let clsRecord = await tx.class.findFirst({
-                    where: { schoolId, name: className },
+            const createdClassesMap = new Map<string, string>(
+                existingClasses.map((c: { id: string; name: string }) => [c.name, c.id])
+            );
+
+            const missingClassNames = requestedClassNames.filter(
+                (name) => !createdClassesMap.has(name)
+            );
+            if (missingClassNames.length > 0) {
+                await tx.class.createMany({
+                    data: missingClassNames.map((name) => ({ name, schoolId })),
                 });
-
-                if (!clsRecord) {
-                    clsRecord = await tx.class.create({
-                        data: {
-                            name: className,
-                            schoolId,
-                        },
-                    });
-                }
-                createdClassesMap.set(className, clsRecord.id);
-
-                const arms = Array.isArray(clsInput.arms)
-                    ? clsInput.arms.map((a) => a.trim()).filter(Boolean)
-                    : [];
-
-                for (const armName of arms) {
-                    const existingArm = await tx.classArm.findFirst({
-                        where: { classId: clsRecord.id, name: armName },
-                    });
-                    if (!existingArm) {
-                        await tx.classArm.create({
-                            data: {
-                                name: armName,
-                                classId: clsRecord.id,
-                            },
-                        });
-                    }
+                const allSchoolClasses = await tx.class.findMany({
+                    where: { schoolId, name: { in: requestedClassNames } },
+                    select: { id: true, name: true },
+                });
+                for (const c of allSchoolClasses) {
+                    createdClassesMap.set(c.name, c.id);
                 }
             }
 
-            // 4. Create Subjects across target classes
             const allClassIds = Array.from(createdClassesMap.values());
+            const existingArms = allClassIds.length
+                ? await tx.classArm.findMany({
+                      where: { classId: { in: allClassIds } },
+                      select: { classId: true, name: true },
+                  })
+                : [];
+            const existingArmKeys = new Set(
+                existingArms.map((a: { classId: string; name: string }) => `${a.classId}::${a.name}`)
+            );
+
+            const armsToCreate: { name: string; classId: string }[] = [];
+            for (const clsInput of data.classes || []) {
+                const className = (clsInput.name || "").trim();
+                const classId = createdClassesMap.get(className);
+                if (!classId) continue;
+
+                const arms = Array.isArray(clsInput.arms)
+                    ? Array.from(new Set(clsInput.arms.map((a) => a.trim()).filter(Boolean)))
+                    : [];
+
+                for (const armName of arms) {
+                    const key = `${classId}::${armName}`;
+                    if (!existingArmKeys.has(key)) {
+                        existingArmKeys.add(key);
+                        armsToCreate.push({ name: armName, classId });
+                    }
+                }
+            }
+            if (armsToCreate.length > 0) {
+                await tx.classArm.createMany({ data: armsToCreate });
+            }
+
+            // 4. Create Subjects across target classes (batched)
+            const existingSubjects = allClassIds.length
+                ? await tx.subject.findMany({
+                      where: { classId: { in: allClassIds } },
+                      select: { classId: true, name: true },
+                  })
+                : [];
+            const existingSubjectKeys = new Set(
+                existingSubjects.map((s: { classId: string; name: string }) => `${s.classId}::${s.name}`)
+            );
+
+            const subjectsToCreate: { name: string; code: string; classId: string }[] = [];
             for (const subjInput of data.subjects || []) {
                 const subjName = (subjInput.name || "").trim();
                 if (!subjName) continue;
@@ -232,21 +271,21 @@ export async function completeSchoolOnboarding(data: OnboardingPayload) {
                               .filter((id): id is string => Boolean(id));
 
                 for (const classId of targetClassIds) {
-                    const existingSubject = await tx.subject.findFirst({
-                        where: { classId, name: subjName },
-                    });
-                    if (!existingSubject) {
-                        await tx.subject.create({
-                            data: {
-                                name: subjName,
-                                code: subjCode,
-                                classId,
-                            },
+                    const key = `${classId}::${subjName}`;
+                    if (!existingSubjectKeys.has(key)) {
+                        existingSubjectKeys.add(key);
+                        subjectsToCreate.push({
+                            name: subjName,
+                            code: subjCode,
+                            classId,
                         });
                     }
                 }
             }
-        });
+            if (subjectsToCreate.length > 0) {
+                await tx.subject.createMany({ data: subjectsToCreate });
+            }
+        }, { maxWait: 15000, timeout: 30000 });
 
         revalidatePath("/admin");
         revalidatePath("/admin/academics");

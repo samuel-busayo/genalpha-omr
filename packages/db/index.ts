@@ -15,6 +15,10 @@ function createPrismaClient() {
   return new PrismaClient({
     datasources: dbUrl ? { db: { url: dbUrl } } : undefined,
     log: ["error", "warn"],
+    transactionOptions: {
+      maxWait: 15000,
+      timeout: 30000,
+    },
   });
 }
 
