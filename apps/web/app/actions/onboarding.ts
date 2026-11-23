@@ -4,6 +4,7 @@ import { prisma as db } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
+import { formatServerError } from "@/lib/error-utils";
 
 export interface OnboardingPayload {
     themePrimary?: string;
@@ -296,7 +297,7 @@ export async function completeSchoolOnboarding(data: OnboardingPayload) {
         console.error("Onboarding completion error:", error);
         return {
             success: false,
-            error: error?.message || "Failed to save onboarding configuration",
+            error: formatServerError(error, "Failed to save onboarding configuration"),
         };
     }
 }

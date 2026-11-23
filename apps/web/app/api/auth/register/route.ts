@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { sendSchoolWelcomeEmail, sendDirectorWelcomeEmail } from "@/lib/email";
 import { isSubdomainAvailable } from "@/lib/tenant";
 import { encryptPassword, hashUserPassword } from "@/lib/password-vault";
+import { formatServerError } from "@/lib/error-utils";
 
 export async function POST(req: NextRequest) {
   try {
@@ -194,7 +195,7 @@ export async function POST(req: NextRequest) {
       );
     }
     return NextResponse.json(
-      { error: error?.message || "Internal server error" },
+      { error: formatServerError(error, "Registration failed due to a server error. Please try again.") },
       { status: 500 }
     );
   }

@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma as db } from "@/lib/db";
+import { formatServerError } from "@/lib/error-utils";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -30,7 +31,7 @@ export async function createSession(name: string, startDate: Date, endDate: Date
         revalidatePath("/admin/academics");
         return { success: true, id: newSession.id };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -48,7 +49,7 @@ export async function toggleSessionStatus(id: string, isActive: boolean) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -73,7 +74,7 @@ export async function updateSession(id: string, name: string, startDate: Date, e
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -110,7 +111,7 @@ export async function createTerm(
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -131,7 +132,7 @@ export async function toggleTermStatus(id: string, isActive: boolean) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -172,7 +173,7 @@ export async function createClass(name: string, arms: string[] = []) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -190,7 +191,7 @@ export async function updateClass(id: string, name: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -201,7 +202,7 @@ export async function toggleClassStatus(id: string, status: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -225,7 +226,7 @@ export async function createClassArm(name: string, classId: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -247,7 +248,7 @@ export async function updateClassArm(id: string, name: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -267,7 +268,7 @@ export async function createSubject(name: string, classId: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -308,7 +309,7 @@ export async function createSubjects(subjects: { name: string, classId: string, 
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -339,7 +340,7 @@ export async function updateSubject(id: string, data: { name: string, classId?: 
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -350,7 +351,7 @@ export async function toggleSubjectStatus(id: string, status: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -372,7 +373,7 @@ export async function deleteSubjectGroup(name: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -383,7 +384,7 @@ export async function toggleSubjectGroupStatus(name: string, status: string) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -407,7 +408,7 @@ export async function syncSubjectGroup(oldName: string, newName: string, subject
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -441,7 +442,7 @@ export async function createMock(termId: string, sessionId: string) {
         revalidatePath("/admin/academics");
         return { success: true, mock };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -453,7 +454,7 @@ export async function toggleMockStatus(id: string, isActive: boolean) {
         revalidatePath("/admin/academics");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -479,7 +480,7 @@ export async function updateMockGradingSystem(id: string, gradingSystemId: strin
         revalidatePath("/admin/reports");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -494,7 +495,7 @@ export async function updateReportSettingToggle(field: 'showRanking' | 'autoPubl
         revalidatePath("/admin/reports");
         return { success: true };
     } catch (e: any) {
-        return { error: e.message };
+        return { error: formatServerError(e) };
     }
 }
 
@@ -536,7 +537,7 @@ export async function updateReportSheetInfo(formData: FormData) {
         return { success: true };
     } catch (e: any) {
         console.error("Failed to update report sheet info:", e);
-        return { error: e.message || "Failed to save settings." };
+        return { error: formatServerError(e, "Failed to save settings.") };
     }
 }
 

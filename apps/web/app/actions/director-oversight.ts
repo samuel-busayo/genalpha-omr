@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma as db } from "@/lib/db";
+import { formatServerError } from "@/lib/error-utils";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -208,7 +209,7 @@ export async function getDirectorAdminsDirectory() {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("getDirectorAdminsDirectory Error:", error);
-        return { success: false, error: error.message || "Failed to load campus administrators." };
+        return { success: false, error: formatServerError(error, "Failed to load campus administrators.") };
     }
 }
 
@@ -269,7 +270,7 @@ export async function directorSetStaffPassword(data: {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("directorSetStaffPassword Error:", error);
-        return { success: false, error: error.message || "Failed to update staff password." };
+        return { success: false, error: formatServerError(error, "Failed to update staff password.") };
     }
 }
 
@@ -497,7 +498,7 @@ export async function getDirectorExamsHub() {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("getDirectorExamsHub Error:", error);
-        return { success: false, error: error.message || "Failed to load institutional exams." };
+        return { success: false, error: formatServerError(error, "Failed to load institutional exams.") };
     }
 }
 
@@ -882,7 +883,7 @@ export async function getDirectorExamDetail(examId: string) {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("getDirectorExamDetail Error:", error);
-        return { success: false, error: error.message || "Failed to load exam details." };
+        return { success: false, error: formatServerError(error, "Failed to load exam details.") };
     }
 }
 
@@ -1251,7 +1252,7 @@ export async function getDirectorBroadsheetData(params: {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("getDirectorBroadsheetData Error:", error);
-        return { success: false, error: error.message || "Failed to load institutional broadsheet." };
+        return { success: false, error: formatServerError(error, "Failed to load institutional broadsheet.") };
     }
 }
 
@@ -1400,7 +1401,7 @@ export async function getDirectorReportCardsContext() {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("getDirectorReportCardsContext Error:", error);
-        return { success: false, error: error.message || "Failed to load report card context." };
+        return { success: false, error: formatServerError(error, "Failed to load report card context.") };
     }
 }
 
@@ -1543,7 +1544,7 @@ export async function getDirectorENotesOversight() {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("getDirectorENotesOversight Error:", error);
-        return { success: false, error: error.message || "Failed to load E-Notes oversight." };
+        return { success: false, error: formatServerError(error, "Failed to load E-Notes oversight.") };
     }
 }
 

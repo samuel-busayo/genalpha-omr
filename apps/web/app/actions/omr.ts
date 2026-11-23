@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma as db } from "@/lib/db";
+import { formatServerError } from "@/lib/error-utils";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -127,7 +128,7 @@ export async function getExaminers() {
 
         return { success: true, examiners: formatted };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to fetch examiners", examiners: [] };
+        return { success: false, error: formatServerError(error, "Failed to fetch examiners"), examiners: [] };
     }
 }
 
@@ -156,10 +157,17 @@ export async function createExaminer(data: {
         }
 
         const existingUser = await (db as any).user.findFirst({
-            where: { email: { equals: email, mode: "insensitive" }, schoolId },
+            where: { email: { equals: email, mode: "insensitive" } },
+            select: { id: true, schoolId: true },
         });
         if (existingUser) {
-            return { success: false, error: "A user with this email already exists in this school." };
+            return {
+                success: false,
+                error:
+                    existingUser.schoolId === schoolId
+                        ? "This email address is already registered to another user in your school. Please use a different email."
+                        : "This email address is already in use by another account on the platform. Please enter a different email address.",
+            };
         }
 
         // Generate Examiner Code if not provided
@@ -244,7 +252,7 @@ export async function createExaminer(data: {
             },
         };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to create examiner" };
+        return { success: false, error: formatServerError(error, "Failed to create examiner") };
     }
 }
 
@@ -277,7 +285,7 @@ export async function resetExaminerPassword(userId: string, customPassword?: str
         revalidatePath("/admin/examiners");
         return { success: true, newPassword };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to reset password" };
+        return { success: false, error: formatServerError(error, "Failed to reset password") };
     }
 }
 
@@ -300,7 +308,7 @@ export async function deleteExaminer(userId: string) {
         revalidatePath("/admin");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to delete examiner" };
+        return { success: false, error: formatServerError(error, "Failed to delete examiner") };
     }
 }
 
@@ -468,7 +476,7 @@ export async function getOmrExams() {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to load OMR exams",
+            error: formatServerError(error, "Failed to load OMR exams"),
             exams: [],
             classes: [],
             subjects: [],
@@ -640,7 +648,7 @@ export async function getOmrExamDetail(examId: string) {
             },
         };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to load OMR exam details" };
+        return { success: false, error: formatServerError(error, "Failed to load OMR exam details") };
     }
 }
 
@@ -800,7 +808,7 @@ export async function createOmrExam(data: {
 
         return { success: true, examId: created.id };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to create OMR exam" };
+        return { success: false, error: formatServerError(error, "Failed to create OMR exam") };
     }
 }
 
@@ -841,7 +849,7 @@ export async function updateOmrExamMarkingMode(examId: string, markingMode: stri
 
         return { success: true, markingMode: normalized, sheetsCount };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to update marking mode" };
+        return { success: false, error: formatServerError(error, "Failed to update marking mode") };
     }
 }
 
@@ -886,7 +894,7 @@ export async function updateOmrAnswerKey(
         revalidatePath("/admin/exams");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to update answer key" };
+        return { success: false, error: formatServerError(error, "Failed to update answer key") };
     }
 }
 
@@ -1136,7 +1144,7 @@ export async function generateOmrAnswerKeySample(
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to generate sample file.",
+            error: formatServerError(error, "Failed to generate sample file."),
         };
     }
 }
@@ -1359,7 +1367,7 @@ export async function uploadOmrAnswerKeyFile(formData: FormData) {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to parse and upload Answer Key file.",
+            error: formatServerError(error, "Failed to parse and upload Answer Key file."),
         };
     }
 }
@@ -1544,7 +1552,7 @@ export async function publishOmrExamAndGeneratePackage(examId: string) {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to publish OMR exam and generate package",
+            error: formatServerError(error, "Failed to publish OMR exam and generate package"),
         };
     }
 }
@@ -1590,7 +1598,7 @@ export async function toggleOmrExamPublishStatus(
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to unpublish OMR exam",
+            error: formatServerError(error, "Failed to unpublish OMR exam"),
         };
     }
 }
@@ -1605,7 +1613,7 @@ export async function deleteOmrExam(examId: string) {
         revalidatePath("/admin");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to delete OMR exam" };
+        return { success: false, error: formatServerError(error, "Failed to delete OMR exam") };
     }
 }
 
@@ -1650,7 +1658,7 @@ export async function getOmrPackages() {
             })),
         };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to load OMR packages", packages: [] };
+        return { success: false, error: formatServerError(error, "Failed to load OMR packages"), packages: [] };
     }
 }
 
@@ -1763,7 +1771,7 @@ export async function getOmrResultsOverview(examId?: string) {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to fetch OMR results",
+            error: formatServerError(error, "Failed to fetch OMR results"),
             resultItems: [],
             conflicts: [],
             resultPackages: [],
@@ -1869,7 +1877,7 @@ export async function rejectOmrResultItem(itemId: string, reason: string) {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to reject OMR result for re-grading",
+            error: formatServerError(error, "Failed to reject OMR result for re-grading"),
         };
     }
 }
@@ -1905,7 +1913,7 @@ export async function verifyOmrResultItem(itemId: string) {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to verify OMR result",
+            error: formatServerError(error, "Failed to verify OMR result"),
         };
     }
 }
@@ -1984,7 +1992,7 @@ export async function resolveOmrConflict(
         revalidatePath("/admin/results");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to resolve conflict" };
+        return { success: false, error: formatServerError(error, "Failed to resolve conflict") };
     }
 }
 
@@ -2207,7 +2215,7 @@ export async function gradeAndSyncStudentOmrSheet(data: {
             scored,
         };
     } catch (error: any) {
-        return { success: false, error: error.message || "Failed to grade OMR sheet" };
+        return { success: false, error: formatServerError(error, "Failed to grade OMR sheet") };
     }
 }
 
@@ -2651,7 +2659,7 @@ export async function getExaminerPortalOverview() {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to load Examiner Portal overview.",
+            error: formatServerError(error, "Failed to load Examiner Portal overview."),
             examiner: null,
             school: null,
             exams: [],
@@ -2934,7 +2942,7 @@ export async function getExaminerExamDetail(examId: string) {
     } catch (error: any) {
         return {
             success: false,
-            error: error.message || "Failed to load OMR exam details.",
+            error: formatServerError(error, "Failed to load OMR exam details."),
         };
     }
 }

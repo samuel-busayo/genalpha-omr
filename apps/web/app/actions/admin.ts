@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma as db } from "@/lib/db";
+import { formatServerError } from "@/lib/error-utils";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -119,7 +120,7 @@ export async function addStudent(formData: FormData) {
         return { success: true, studentId: profile.id, admissionNumber };
     } catch (e: any) {
         console.error("Failed to add student:", e);
-        return { error: e.message || "An unexpected error occurred processing candidate registration" };
+        return { error: formatServerError(e, "An unexpected error occurred processing candidate registration") };
     }
 }
 
@@ -182,7 +183,7 @@ export async function updateStudent(studentProfileId: string, formData: FormData
         revalidatePath(`/admin/students/profile/${studentProfileId}`);
         return { success: true };
     } catch (e: any) {
-        return { error: e.message || "Failed to update candidate profile" };
+        return { error: formatServerError(e, "Failed to update candidate profile") };
     }
 }
 
@@ -300,7 +301,7 @@ export async function bulkEnrollStudents(studentsData: any[]) {
         revalidatePath("/admin");
         return { success: true, ...results };
     } catch (e: any) {
-        return { error: e.message || "Bulk enrollment failed" };
+        return { error: formatServerError(e, "Bulk enrollment failed") };
     }
 }
 
@@ -327,7 +328,7 @@ export async function bulkRemoveStudents(classId: string, classArmId?: string | 
         revalidatePath("/admin");
         return { success: true, count: deleted.count };
     } catch (e: any) {
-        return { error: e.message || "Bulk removal failed" };
+        return { error: formatServerError(e, "Bulk removal failed") };
     }
 }
 
@@ -403,7 +404,7 @@ export async function updateSchoolName(formData: FormData) {
         return { success: true };
     } catch (e: any) {
         console.error("Failed to update school:", e);
-        return { error: e.message || "Failed to update school profile." };
+        return { error: formatServerError(e, "Failed to update school profile.") };
     }
 }
 
@@ -482,7 +483,7 @@ export async function uploadSchoolLogo(file: File) {
         revalidatePath("/admin/exams");
         return { success: true, url: logoUrl };
     } catch (e: any) {
-        return { error: e.message || "Failed to upload logo" };
+        return { error: formatServerError(e, "Failed to upload logo") };
     }
 }
 
@@ -493,17 +494,25 @@ export async function createAdmin(formData: FormData) {
     try {
         const { schoolId } = await authenticateAdmin();
 
-        const name = formData.get("name") as string;
-        const email = formData.get("email") as string;
-        const roleTitle = formData.get("roleTitle") as string;
+        const name = (formData.get("name") as string || "").trim();
+        const email = (formData.get("email") as string || "").trim().toLowerCase();
+        const roleTitle = (formData.get("roleTitle") as string || "").trim();
 
         if (!name || !email || !roleTitle) {
             return { error: "Name, Email, and Role Title are required." };
         }
 
-        const existingUser = await db.user.findUnique({ where: { email } });
+        const existingUser = await db.user.findFirst({
+            where: { email: { equals: email, mode: "insensitive" } },
+            select: { id: true, schoolId: true },
+        });
         if (existingUser) {
-            return { error: "This email address is already registered." };
+            return {
+                error:
+                    existingUser.schoolId === schoolId
+                        ? "This email address is already registered to another user in your school."
+                        : "This email address is already in use by another account on the platform. Please use a different email.",
+            };
         }
 
         // Fetch onboarder info for email context
@@ -579,7 +588,7 @@ export async function createAdmin(formData: FormData) {
 
     } catch (e: any) {
         console.error("Failed to create admin:", e);
-        return { error: e.message || "An unexpected error occurred." };
+        return { error: formatServerError(e, "An unexpected error occurred.") };
     }
 }
 
@@ -633,7 +642,7 @@ export async function updateSchoolInfo(input: {
         return { success: true, school: updated };
     } catch (e: any) {
         console.error("Failed to update school info:", e);
-        return { error: e.message || "Failed to update school information." };
+        return { error: formatServerError(e, "Failed to update school information.") };
     }
 }
 
@@ -687,6 +696,6 @@ export async function getStudentsForExport(filters: {
         return { success: true, students };
     } catch (e: any) {
         console.error("Failed to fetch students for export:", e);
-        return { error: e.message || "Failed to load student records for export." };
+        return { error: formatServerError(e, "Failed to load student records for export.") };
     }
 }

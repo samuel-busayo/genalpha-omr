@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
 import { sendProfileUpdateEmail } from "@/lib/email";
 import { encryptPassword, hashUserPassword } from "@/lib/password-vault";
+import { formatServerError } from "@/lib/error-utils";
 
 export async function updateUserProfile(data: { name: string; email: string; password?: string, roleTitle?: string }) {
     try {
@@ -24,18 +25,23 @@ export async function updateUserProfile(data: { name: string; email: string; pas
         }
 
         // Check if the new email is already taken by another user
-        if (data.email.trim() !== session.user.email) {
-            const existing = await db.user.findUnique({
-                where: { email: data.email.trim() }
+        const normalizedEmail = data.email.trim().toLowerCase();
+        if (normalizedEmail !== String(session.user.email || "").trim().toLowerCase()) {
+            const existing = await db.user.findFirst({
+                where: {
+                    email: { equals: normalizedEmail, mode: "insensitive" },
+                    NOT: { id: userId },
+                },
+                select: { id: true },
             });
             if (existing) {
-                throw new Error("This email is already registered to another account");
+                throw new Error("This email address is already registered to another account. Please use a different email.");
             }
         }
 
         const updatePayload: any = {
             name: data.name.trim(),
-            email: data.email.trim(),
+            email: normalizedEmail,
         };
 
         // Conditionally hash and update password
@@ -105,7 +111,7 @@ export async function updateUserProfile(data: { name: string; email: string; pas
         
         return { success: true };
     } catch (e: any) {
-        return { error: e.message || "Failed to update profile" };
+        return { error: formatServerError(e, "Failed to update profile") };
     }
 }
 

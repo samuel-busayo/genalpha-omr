@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma as db } from "@/lib/db";
+import { formatServerError } from "@/lib/error-utils";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -169,7 +170,7 @@ export async function getDirectorDashboardData() {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("Director Dashboard Fetch Error:", error);
-        return { success: false, error: error.message || "Failed to load executive overview" };
+        return { success: false, error: formatServerError(error, "Failed to load executive overview") };
     }
 }
 
@@ -223,7 +224,7 @@ export async function getDirectorCampuses() {
             campuses: detailedCampuses
         };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -338,7 +339,7 @@ export async function createCampus(data: {
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("Create Campus Error:", error);
-        return { success: false, error: error.message || "Failed to create campus." };
+        return { success: false, error: formatServerError(error, "Failed to create campus.") };
     }
 }
 
@@ -368,7 +369,7 @@ export async function toggleCampusStatus(campusId: string) {
         revalidatePath("/director/campuses");
         return { success: true, status: nextStatus };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -406,7 +407,7 @@ export async function updateCampusName(data: { campusId: string; campusName: str
     } catch (error: any) {
         checkDynamicBailout(error);
         console.error("Update Campus Name Error:", error);
-        return { success: false, error: error.message || "Failed to update campus name." };
+        return { success: false, error: formatServerError(error, "Failed to update campus name.") };
     }
 }
 
@@ -454,7 +455,7 @@ export async function updateDirectorSettings(data: {
         revalidatePath("/director/settings");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -499,7 +500,7 @@ export async function uploadDirectorLogo(formData: FormData) {
         revalidatePath("/director/settings");
         return { success: true, logoUrl };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -536,7 +537,7 @@ export async function getPendingCoAdmins() {
             }))
         };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -566,7 +567,7 @@ export async function approveCoAdmin(adminProfileId: string) {
         revalidatePath("/director/approvals");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -596,7 +597,7 @@ export async function rejectCoAdmin(adminProfileId: string) {
         revalidatePath("/director/approvals");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -751,6 +752,6 @@ export async function getCrossCampusAnalytics(section: "students" | "academics" 
 
         return { success: false, error: "Invalid analytics section requested." };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }

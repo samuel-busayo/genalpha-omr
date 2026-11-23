@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/db";
+import { formatServerError } from "@/lib/error-utils";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
@@ -54,7 +55,7 @@ export async function suspendSchool(schoolId: string, reason: string) {
         revalidatePath("/control-room/dashboard");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -93,7 +94,7 @@ export async function unsuspendSchool(schoolId: string) {
         revalidatePath("/control-room/dashboard");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -112,7 +113,7 @@ export async function softDeleteSchool(schoolId: string) {
         revalidatePath("/control-room/dashboard");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -168,7 +169,7 @@ export async function purgeSchool(schoolId: string) {
         return { success: true, schoolName: school.name };
     } catch (error: any) {
         console.error("[control-room] PURGE ERROR:", error);
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -225,7 +226,7 @@ export async function sendBulkEmail(subject: string, htmlContent: string, audien
         return { success: true, count: deliveredCount };
     } catch (error: any) {
         console.error("[control-room] BULK EMAIL ERROR:", error);
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
@@ -348,7 +349,7 @@ export async function upgradeSchoolToMultiCampus(data: {
         return { success: true, groupId: group.id };
     } catch (error: any) {
         console.error("[control-room] UPGRADE ERROR:", error);
-        return { success: false, error: error.message || "Failed to upgrade school to multi-campus." };
+        return { success: false, error: formatServerError(error, "Failed to upgrade school to multi-campus.") };
     }
 }
 
@@ -371,7 +372,7 @@ export async function updateGroupQuota(groupId: string, newMaxCampuses: number) 
         revalidatePath("/control-room/dashboard");
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: formatServerError(error) };
     }
 }
 
