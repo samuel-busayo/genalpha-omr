@@ -13,6 +13,7 @@ import {
 } from "./lib/auth";
 import { syncOmrPackages, pushPendingOmrResults } from "./lib/omrSync";
 import { UpdateChecker } from "./components/UpdateChecker";
+import { initThemeListener } from "./lib/theme";
 
 function App() {
     const [examiner, setExaminer] = useState<Examiner | null>(null);
@@ -21,8 +22,12 @@ function App() {
         "loading"
     );
     const [syncedOnLogin, setSyncedOnLogin] = useState(false);
-    const [syncMessage, setSyncMessage] = useState("Synchronizing signed .omrpkg packages...");
+    const [syncMessage, setSyncMessage] = useState("Downloading your exams...");
     const [syncProgressPercent, setSyncProgressPercent] = useState<number>(0);
+
+    useEffect(() => {
+        return initThemeListener();
+    }, []);
 
     useEffect(() => {
         const restoreSession = async () => {
@@ -72,12 +77,20 @@ function App() {
     const handleLoginSuccess = async (loggedInExaminer: Examiner) => {
         setExaminer(loggedInExaminer);
         setSyncedOnLogin(false);
-        getSchoolConfig().then((config: SchoolConfig | null) => setSchoolConfig(config));
+        getSchoolConfig().then(async (config: SchoolConfig | null) => {
+            if (config && loggedInExaminer.schoolLogoUrl && config.logoUrl !== loggedInExaminer.schoolLogoUrl) {
+                const updated = { ...config, logoUrl: loggedInExaminer.schoolLogoUrl };
+                await saveSchoolConfig(updated).catch(() => { });
+                setSchoolConfig(updated);
+            } else {
+                setSchoolConfig(config);
+            }
+        });
 
         if (navigator.onLine) {
             setAppState("syncing");
             setSyncProgressPercent(15);
-            setSyncMessage("Connecting to GenAlpha OMR Portal...");
+            setSyncMessage("Connecting to your school...");
 
             const timeout = setTimeout(() => {
                 setAppState("dashboard");
@@ -106,7 +119,7 @@ function App() {
         if (examiner && navigator.onLine) {
             try {
                 await pushPendingOmrResults(examiner.schoolId, examiner.userId);
-            } catch {}
+            } catch { }
         }
         try {
             await clearStoredAuth();
@@ -124,7 +137,7 @@ function App() {
                 <div className="h-full w-full flex flex-col items-center justify-center space-y-4">
                     <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-primary" />
                     <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">
-                        Loading GenAlpha OMR Examiner Engine...
+                        Starting GenAlpha OMR...
                     </p>
                 </div>
             )}
@@ -137,7 +150,7 @@ function App() {
                         </div>
                         <div className="space-y-3 w-full">
                             <div className="flex items-center justify-between text-xs font-black uppercase tracking-wider text-slate-700 px-1">
-                                <span>Synchronizing OMR Packages</span>
+                                <span>Loading Your Exams</span>
                                 <span className="font-mono text-primary font-bold">
                                     {syncProgressPercent}%
                                 </span>
@@ -161,7 +174,7 @@ function App() {
             {appState === "dashboard" && examiner && (
                 <Dashboard
                     examiner={examiner}
-                    schoolLogoUrl={schoolConfig?.logoUrl}
+                    schoolLogoUrl={examiner.schoolLogoUrl || schoolConfig?.logoUrl}
                     autoSyncOnMount={!syncedOnLogin}
                     onSignOut={handleLogout}
                 />

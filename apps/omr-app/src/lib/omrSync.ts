@@ -46,6 +46,7 @@ async function buildAuthHeaders(): Promise<{ headers: Record<string, string>; ha
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (auth?.token) {
         headers.Authorization = `Bearer ${auth.token}`;
+        headers["X-OMR-Token"] = auth.token;
         return { headers, hasToken: true };
     }
     return { headers, hasToken: false };
@@ -104,7 +105,7 @@ export async function syncOmrPackages(
 ): Promise<OmrExamPackage[]> {
     const { headers, hasToken } = await buildAuthHeaders();
     if (!hasToken) {
-        throw new Error("AUTH_REQUIRED: Session token missing. Please sign in online.");
+        throw new Error("AUTH_REQUIRED: Please sign in again while connected to the internet.");
     }
 
     const urls = deduplicateEndpointUrls([
@@ -117,8 +118,8 @@ export async function syncOmrPackages(
         try {
             onProgress?.(
                 i === 0
-                    ? "Downloading signed .omrpkg packages..."
-                    : "Connecting via portal gateway...",
+                    ? "Downloading your exams..."
+                    : "Connecting to your school...",
                 35 + i * 20
             );
             const res = await fetch(urls[i]!, {
@@ -130,22 +131,22 @@ export async function syncOmrPackages(
             if (res.status === 401 || res.status === 403) {
                 const errData = await res.json().catch(() => ({}));
                 throw new Error(
-                    `AUTH_EXPIRED: ${errData.error || "Session expired. Please sign in again."}`
+                    `AUTH_EXPIRED: ${errData.error || "Your session has expired. Please sign in again."}`
                 );
             }
 
             if (!res.ok) {
-                lastError = `Server returned HTTP ${res.status}`;
+                lastError = `Server error (${res.status})`;
                 continue;
             }
 
-            onProgress?.("Verifying signed packages & writing offline SQLite vault...", 80);
+            onProgress?.("Saving exams for offline use...", 80);
             const data = await res.json();
             const rawExams: any[] = Array.isArray(data)
                 ? data
                 : Array.isArray(data?.exams)
-                  ? data.exams
-                  : [];
+                    ? data.exams
+                    : [];
             const verifiedPackages: OmrExamPackage[] = [];
             const skippedReasons: string[] = [];
 
@@ -154,7 +155,7 @@ export async function syncOmrPackages(
                 if (!check.valid) {
                     const reason = `${rawPkg?.examCode || rawPkg?.id || "unknown"}: ${check.reason}`;
                     skippedReasons.push(reason);
-                    console.warn("[OMR-Sync] Skipping tampered/invalid package:", reason);
+                    console.warn("[OMR-Sync] Skipping invalid exam:", reason);
                     continue;
                 }
                 const { packageManifest: _dropManifest, ...pkg } = rawPkg;
@@ -163,11 +164,11 @@ export async function syncOmrPackages(
 
             if (rawExams.length > 0 && verifiedPackages.length === 0 && skippedReasons.length > 0) {
                 console.warn(
-                    `[OMR-Sync] All ${rawExams.length} returned exam package(s) failed integrity validation:`,
+                    `[OMR-Sync] All ${rawExams.length} returned exam(s) failed verification:`,
                     skippedReasons
                 );
                 throw new Error(
-                    `SYNC_PACKAGE_INVALID: ${rawExams.length} published exam(s) returned invalid package signatures (${skippedReasons[0]}).`
+                    `SYNC_PACKAGE_INVALID: Some exams could not be verified. Please ask your school admin to republish them.`
                 );
             }
 
@@ -175,7 +176,7 @@ export async function syncOmrPackages(
             await appendLocalAuditLog(schoolId, null, "SYNC_OMR_PACKAGES", {
                 count: verifiedPackages.length,
             });
-            onProgress?.("Sync complete!", 100);
+            onProgress?.("All set!", 100);
             return verifiedPackages;
         } catch (err: any) {
             const msg = String(err?.message || "");
@@ -183,13 +184,13 @@ export async function syncOmrPackages(
                 throw err;
             }
             console.warn("[OMR-Sync] Fetch exams attempt failed:", err);
-            lastError = err?.message || "Network timeout";
+            lastError = err?.message || "Connection timed out";
         }
     }
 
     const cached = await getCachedOmrExams(schoolId);
     if (cached.length > 0) return cached;
-    throw new Error(lastError || "Unable to download exam packages offline.");
+    throw new Error(lastError || "Could not download exams right now. Please check your internet connection.");
 }
 
 export async function getLocalGradedSheets(
@@ -245,7 +246,7 @@ export async function pushPendingOmrResults(
             conflictsCount: 0,
             failedCount: pending.length,
             requiresReauth: true,
-            errorMessage: "Session token missing. Sign in online to upload pending sheets.",
+            errorMessage: "Please sign in again while online to upload saved scores.",
         };
     }
 
@@ -318,7 +319,7 @@ export async function pushPendingOmrResults(
                             requiresReauth: true,
                             errorMessage:
                                 errData.error ||
-                                "Examiner authentication expired. Sign in online to resume upload.",
+                                "Your session has expired. Please sign in again to continue uploading.",
                         };
                     }
 

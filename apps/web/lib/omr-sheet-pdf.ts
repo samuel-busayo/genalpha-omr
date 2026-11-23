@@ -93,7 +93,43 @@ interface LoadedLogoImage {
 async function loadLogoForPdf(logoUrl?: string): Promise<LoadedLogoImage | null> {
     if (!logoUrl || typeof document === "undefined") return null;
 
+    const rasterizeImage = (img: HTMLImageElement): LoadedLogoImage | null => {
+        const natW = img.naturalWidth || 256;
+        const natH = img.naturalHeight || 256;
+        const maxDim = 320;
+        const scale = Math.min(maxDim / natW, maxDim / natH, 2);
+        const canvasW = Math.max(64, Math.round(natW * scale));
+        const canvasH = Math.max(64, Math.round(natH * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = canvasW;
+        canvas.height = canvasH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        ctx.drawImage(img, 0, 0, canvasW, canvasH);
+
+        return {
+            dataUrl: canvas.toDataURL("image/png"),
+            width: natW,
+            height: natH,
+        };
+    };
+
     try {
+        // Handle inline data URIs directly without invoking fetch()
+        if (logoUrl.startsWith("data:")) {
+            const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+                const el = new Image();
+                el.onload = () => resolve(el);
+                el.onerror = () => reject(new Error("Data URI logo decode failed"));
+                el.src = logoUrl;
+            });
+            return rasterizeImage(img);
+        }
+
         const res = await fetch(logoUrl, {
             mode: logoUrl.startsWith("http") ? "cors" : "same-origin",
         });
@@ -109,29 +145,7 @@ async function loadLogoForPdf(logoUrl?: string): Promise<LoadedLogoImage | null>
                 el.onerror = () => reject(new Error("Image decode failed"));
                 el.src = objectUrl;
             });
-
-            const natW = img.naturalWidth || 256;
-            const natH = img.naturalHeight || 256;
-            const maxDim = 320;
-            const scale = Math.min(maxDim / natW, maxDim / natH, 2);
-            const canvasW = Math.max(64, Math.round(natW * scale));
-            const canvasH = Math.max(64, Math.round(natH * scale));
-
-            const canvas = document.createElement("canvas");
-            canvas.width = canvasW;
-            canvas.height = canvasH;
-            const ctx = canvas.getContext("2d");
-            if (!ctx) return null;
-
-            ctx.fillStyle = "#FFFFFF";
-            ctx.fillRect(0, 0, canvasW, canvasH);
-            ctx.drawImage(img, 0, 0, canvasW, canvasH);
-
-            return {
-                dataUrl: canvas.toDataURL("image/png"),
-                width: natW,
-                height: natH,
-            };
+            return rasterizeImage(img);
         } finally {
             URL.revokeObjectURL(objectUrl);
         }
@@ -304,9 +318,8 @@ function renderSingleExamSheetIntoDoc(
     doc.setFontSize(6.6);
     const contactLines = contactLine ? doc.splitTextToSize(contactLine, maxTitleW) : [];
 
-    const examDetailStr = `${exam.title} — ${exam.subject?.name || "Subject"} (${
-        exam.class?.name || "Class"
-    }${exam.classArm?.name ? ` ${exam.classArm.name}` : ""})`;
+    const examDetailStr = `${exam.title} — ${exam.subject?.name || "Subject"} (${exam.class?.name || "Class"
+        }${exam.classArm?.name ? ` ${exam.classArm.name}` : ""})`;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.8);
     const examLines = doc.splitTextToSize(examDetailStr, maxTitleW - 3);

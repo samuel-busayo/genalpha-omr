@@ -13,6 +13,11 @@
     @apply bg-slate-50 text-slate-900 font-sans selection:bg-primary selection:text-white overflow-hidden;
     -webkit-tap-highlight-color: transparent;
   }
+
+  .dark body {
+    background-color: #020617;
+    color: #f8fafc;
+  }
 }
 
 @layer components {
@@ -22,8 +27,146 @@
   }
 
   .input-field {
-    @apply h-11 bg-slate-100 border border-slate-200 rounded-xl px-4 text-sm font-medium focus:ring-2 focus:ring-primary focus:bg-white transition-all;
+    @apply h-11 bg-slate-100 border border-slate-200 rounded-xl px-4 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-primary focus:bg-white transition-all;
   }
+
+  .dark .input-field {
+    background-color: #1e293b;
+    border-color: #334155;
+    color: #f8fafc;
+  }
+
+  .dark .input-field::placeholder {
+    color: #94a3b8;
+  }
+
+  .dark .input-field:focus {
+    background-color: #0f172a;
+  }
+}
+
+/* Comprehensive dark mode surface & text harmonization */
+.dark .bg-white {
+  background-color: #0f172a !important;
+}
+.dark .bg-slate-50 {
+  background-color: #020617 !important;
+}
+.dark .bg-slate-100 {
+  background-color: #1e293b !important;
+}
+.dark .hover\:bg-slate-50:hover {
+  background-color: #1e293b !important;
+}
+.dark .hover\:bg-slate-100:hover {
+  background-color: #334155 !important;
+}
+.dark .hover\:bg-slate-200:hover {
+  background-color: #475569 !important;
+}
+.dark .border-slate-100 {
+  border-color: #1e293b !important;
+}
+.dark .border-slate-200 {
+  border-color: #334155 !important;
+}
+.dark .border-slate-300 {
+  border-color: #475569 !important;
+}
+.dark .text-slate-950 {
+  color: #ffffff !important;
+}
+.dark .text-slate-900 {
+  color: #f8fafc !important;
+}
+.dark .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+.dark .text-slate-700 {
+  color: #e2e8f0 !important;
+}
+.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+.dark .text-slate-500 {
+  color: #94a3b8 !important;
+}
+.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+.dark .text-primary {
+  color: #93c5fd !important;
+}
+.dark .bg-indigo-50 {
+  background-color: rgba(79, 70, 229, 0.2) !important;
+}
+.dark .border-indigo-200,
+.dark .border-indigo-100 {
+  border-color: rgba(129, 140, 248, 0.35) !important;
+}
+.dark .text-indigo-700 {
+  color: #c7d2fe !important;
+}
+.dark .bg-emerald-50,
+.dark .bg-emerald-50\/50 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+.dark .text-emerald-950,
+.dark .text-emerald-900,
+.dark .text-emerald-800,
+.dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+.dark .bg-amber-50,
+.dark .bg-amber-50\/80 {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+}
+.dark .border-amber-200,
+.dark .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.38) !important;
+}
+.dark .text-amber-950,
+.dark .text-amber-900,
+.dark .text-amber-800 {
+  color: #fde68a !important;
+}
+.dark .bg-rose-50,
+.dark .bg-rose-50\/70,
+.dark .bg-red-50 {
+  background-color: rgba(244, 63, 94, 0.15) !important;
+}
+.dark .border-rose-200,
+.dark .border-rose-300,
+.dark .border-red-100 {
+  border-color: rgba(244, 63, 94, 0.38) !important;
+}
+.dark .text-rose-900,
+.dark .text-rose-800,
+.dark .text-rose-700,
+.dark .text-red-600 {
+  color: #fda4af !important;
+}
+.dark .bg-blue-50\/90 {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+}
+.dark .border-blue-200 {
+  border-color: rgba(96, 165, 250, 0.35) !important;
+}
+.dark .text-blue-700 {
+  color: #93c5fd !important;
+}
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: #1e293b;
+  color: #f8fafc;
+}
+.dark select option {
+  background-color: #0f172a;
+  color: #f8fafc;
 }
 
 /* Custom Scrollbar */
@@ -36,6 +179,9 @@
 }
 ::-webkit-scrollbar-thumb {
   @apply bg-slate-200 rounded-full hover:bg-slate-300 transition-colors;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background-color: #334155;
 }
 
 /* Safe area padding utilities for iOS notch and Android edge-to-edge bars */
@@ -59,4 +205,3 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
-

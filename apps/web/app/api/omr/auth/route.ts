@@ -16,7 +16,18 @@ export async function POST(req: Request) {
             campusId,
         } = body || {};
 
-        const rawSub = String(subdomain || "").trim().toLowerCase();
+        const rawSub = String(subdomain || "")
+            .trim()
+            .toLowerCase()
+            .replace(/^https?:\/\//i, "")
+            .split(/[/?#]/)[0]!
+            .replace(/:\d+$/, "")
+            .replace(/^www\./, "")
+            .replace(
+                /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+                ""
+            )
+            .split(".")[0]!;
         const cleanSubdomain = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
         const cleanIdentifier = String(identifier || email || examinerCode || "").trim();
         const cleanPassword = String(password || pin || "").trim();
@@ -34,9 +45,10 @@ export async function POST(req: Request) {
             select: {
                 id: true,
                 name: true,
+                logoUrl: true,
                 campuses: {
                     where: { status: "ACTIVE" },
-                    select: { id: true, name: true, campusName: true },
+                    select: { id: true, name: true, campusName: true, logoUrl: true },
                 },
             },
         });
@@ -67,7 +79,14 @@ export async function POST(req: Request) {
         } else {
             targetSchool = await (prisma as any).school.findFirst({
                 where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
-                select: { id: true, name: true, campusName: true, status: true },
+                select: {
+                    id: true,
+                    name: true,
+                    campusName: true,
+                    status: true,
+                    logoUrl: true,
+                    group: { select: { id: true, logoUrl: true } },
+                },
             });
             if (!targetSchool) {
                 return NextResponse.json({ error: "School not found." }, { status: 404 });
@@ -80,11 +99,13 @@ export async function POST(req: Request) {
             }
         }
 
+        const EXAMINER_ONLY_MSG =
+            "Access denied: Only Authorized Examiners can sign in to the OMR Mobile App. School Administrators and Directors should sign in on the Web Portal.";
+
         let user = await (prisma as any).user.findFirst({
             where: {
                 schoolId: targetSchool.id,
                 email: { equals: cleanIdentifier, mode: "insensitive" },
-                role: { in: ["EXAMINER", "ADMIN"] },
             },
             include: {
                 examinerProfile: true,
@@ -107,10 +128,40 @@ export async function POST(req: Request) {
             }
         }
 
+        // Explicitly detect School Directors or non-examiner accounts trying to sign in on this school/group
         if (!user) {
+            const groupId = group?.id || targetSchool?.group?.id || null;
+            const nonExaminerAccount = await (prisma as any).user.findFirst({
+                where: {
+                    email: { equals: cleanIdentifier, mode: "insensitive" },
+                    OR: [
+                        { role: "SUPERADMIN" },
+                        ...(groupId
+                            ? [
+                                { directorProfile: { groupId } },
+                                { school: { groupId }, role: "ADMIN" },
+                            ]
+                            : []),
+                    ],
+                },
+                select: { id: true, role: true },
+            });
+            if (nonExaminerAccount) {
+                return NextResponse.json(
+                    { error: EXAMINER_ONLY_MSG, code: "EXAMINER_ONLY" },
+                    { status: 403 }
+                );
+            }
             return NextResponse.json(
-                { error: "Invalid Examiner Email / Code for the selected school or campus." },
+                { error: "No examiner account matched that email or ID for this school." },
                 { status: 401 }
+            );
+        }
+
+        if (user.role !== "EXAMINER") {
+            return NextResponse.json(
+                { error: EXAMINER_ONLY_MSG, code: "EXAMINER_ONLY" },
+                { status: 403 }
             );
         }
 
@@ -136,9 +187,9 @@ export async function POST(req: Request) {
             })
             .catch(() => null);
 
-        const resolvedCode =
-            user.examinerProfile?.examinerCode ||
-            (user.role === "ADMIN" ? "CAMPUS-ADMIN" : "EXAMINER");
+        const resolvedCode = user.examinerProfile?.examinerCode || "EXAMINER";
+        const schoolLogoUrl =
+            targetSchool.logoUrl || group?.logoUrl || targetSchool.group?.logoUrl || null;
 
         const token = signOmrSessionToken({
             sub: user.id,
@@ -159,6 +210,7 @@ export async function POST(req: Request) {
                 schoolName: targetSchool.name,
                 schoolId: targetSchool.id,
                 campusName: targetSchool.campusName || null,
+                schoolLogoUrl,
             },
         });
     } catch (error) {

@@ -6,9 +6,6 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
-import { mkdir, writeFile } from "fs/promises";
-import { existsSync } from "fs";
-import path from "path";
 import { sendAdminWelcomeEmail } from "@/lib/email";
 import {
     encryptPassword,
@@ -460,31 +457,24 @@ export async function updateDirectorSettings(data: {
 }
 
 /**
- * Upload Institution Logo for Director
+ * Upload Institution Logo for Director (cascades across all campuses)
  */
 export async function uploadDirectorLogo(formData: FormData) {
     try {
         const { group } = await authenticateDirector();
 
-        const file = formData.get("file") as File | null;
-        if (!file) return { success: false, error: "No file uploaded" };
+        const file = (formData.get("file") as File | null) || (formData.get("logo") as File | null);
+        if (!file) return { success: false, error: "Please select a logo image to upload." };
 
-        const bytes = await file.arrayBuffer();
-        const buffer = Buffer.from(bytes);
-
-        const uploadDir = path.join(process.cwd(), "public", "uploads", "logos");
-        if (!existsSync(uploadDir)) {
-            await mkdir(uploadDir, { recursive: true });
+        const { uploadInstitutionalLogo } = await import("@/lib/logo-storage");
+        const uploaded = await uploadInstitutionalLogo(file, `group_${group.id}`);
+        if (!uploaded.ok) {
+            return { success: false, error: uploaded.error };
         }
 
-        const ext = file.name.split(".").pop() || "png";
-        const filename = `group_${group.id}_${Date.now()}.${ext}`;
-        const filePath = path.join(uploadDir, filename);
+        const logoUrl = uploaded.url;
 
-        await writeFile(filePath, buffer);
-        const logoUrl = `/uploads/logos/${filename}`;
-
-        // Cascade logo to group and all schools
+        // Cascade logo to group and all member campuses
         await db.$transaction([
             db.schoolGroup.update({
                 where: { id: group.id },
@@ -496,11 +486,19 @@ export async function uploadDirectorLogo(formData: FormData) {
             })
         ]);
 
+        revalidatePath("/", "layout");
+        revalidatePath("/login");
         revalidatePath("/director");
         revalidatePath("/director/settings");
+        revalidatePath("/director/campuses");
+        revalidatePath("/admin");
+        revalidatePath("/admin/settings");
+        revalidatePath("/admin/school-info");
+        revalidatePath("/admin/exams");
+        revalidatePath("/examiner");
         return { success: true, logoUrl };
     } catch (error: any) {
-        return { success: false, error: formatServerError(error) };
+        return { success: false, error: formatServerError(error, "Failed to upload logo.") };
     }
 }
 

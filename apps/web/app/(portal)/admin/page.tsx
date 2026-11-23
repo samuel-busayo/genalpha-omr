@@ -131,6 +131,7 @@ export default async function AdminDashboardPage() {
                     group: {
                         select: {
                             name: true,
+                            logoUrl: true,
                             themePrimary: true,
                             themeSecondary: true,
                         },
@@ -161,6 +162,7 @@ export default async function AdminDashboardPage() {
     const activeTerm = activeSessionData?.terms?.[0] ? activeSessionData.terms[0].name : "Not Set";
     const adminName = dbUser?.name || user.name || "Administrator";
     const roleTitle = dbUser?.adminProfile?.roleTitle || "School Administrator";
+    const schoolLogoUrl = schoolInfo?.logoUrl || schoolInfo?.group?.logoUrl || null;
     const schoolThemeColor =
         schoolInfo?.themePrimary || schoolInfo?.group?.themePrimary || "hsl(var(--primary))";
     const needsOnboarding = schoolInfo && schoolInfo.onboardingCompleted === false && classCount === 0;
@@ -229,16 +231,28 @@ export default async function AdminDashboardPage() {
                             </span>
                         </div>
 
-                        <div>
-                            <h1 className="text-2xl md:text-3xl lg:text-4xl font-black tracking-tight text-slate-900">
-                                Welcome back, {adminName}
-                            </h1>
-                            <p className="text-slate-600 text-sm md:text-base font-medium mt-1 leading-relaxed">
-                                {schoolInfo?.name
-                                    ? `${schoolInfo.name}${schoolInfo.campusName ? ` (${schoolInfo.campusName})` : ""} OMR Command Center`
-                                    : "GenAlpha OMR Command Center"}{" "}
-                                • Manage OMR examinations, provision offline `.omrpkg` packages, and oversee examiner scanning.
-                            </p>
+                        <div className="flex items-start gap-3.5">
+                            {schoolLogoUrl && (
+                                <div className="h-14 w-14 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        src={schoolLogoUrl}
+                                        alt={`${schoolInfo?.name || "School"} Logo`}
+                                        className="w-full h-full object-contain"
+                                    />
+                                </div>
+                            )}
+                            <div>
+                                <h1 className="text-2xl md:text-3xl lg:text-4xl font-black tracking-tight text-slate-900">
+                                    Welcome back, {adminName}
+                                </h1>
+                                <p className="text-slate-600 text-sm md:text-base font-medium mt-1 leading-relaxed">
+                                    {schoolInfo?.name
+                                        ? `${schoolInfo.name}${schoolInfo.campusName ? ` (${schoolInfo.campusName})` : ""} OMR Portal`
+                                        : "GenAlpha OMR Portal"}{" "}
+                                    • Create exams, print answer sheets, and track examiner grading in one place.
+                                </p>
+                            </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">

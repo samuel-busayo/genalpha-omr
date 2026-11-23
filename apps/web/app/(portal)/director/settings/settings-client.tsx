@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import Image from "next/image";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -128,6 +127,7 @@ export function SettingsClient({ group }: SettingsClientProps) {
             setMessage({ type: "error", text: err.message || "Failed to upload logo" });
         } finally {
             setIsUploadingLogo(false);
+            e.target.value = "";
         }
     };
 
@@ -220,13 +220,13 @@ export function SettingsClient({ group }: SettingsClientProps) {
                     </CardHeader>
                     <CardContent className="space-y-4">
                         <div className="flex flex-col sm:flex-row items-center gap-6 p-4 rounded-xl bg-muted/30 border border-border/50">
-                            <div className="relative w-24 h-24 rounded-2xl border-2 border-border/80 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
+                            <div className="relative w-24 h-24 rounded-2xl border-2 border-border/80 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-sm p-2">
                                 {logoUrl ? (
-                                    <Image
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
                                         src={logoUrl}
                                         alt="School Logo"
-                                        fill
-                                        className="object-contain p-2"
+                                        className="w-full h-full object-contain"
                                     />
                                 ) : (
                                     <Building2 className="w-10 h-10 text-muted-foreground/40" />

@@ -22,6 +22,7 @@ export interface Examiner {
     schoolName: string;
     schoolId: string;
     campusName?: string | null;
+    schoolLogoUrl?: string | null;
 }
 
 export interface CampusOption {
@@ -89,8 +90,31 @@ export async function verifyOfflineUnlockPin(userId: string, pin: string) {
     return dbVerifyOfflinePin(userId, pin);
 }
 
+export function normalizeSubdomainInput(raw: string): string {
+    let clean = (raw || "").trim().toLowerCase();
+    if (!clean) return "";
+    // Strip protocol and any path/query/hash if the user pasted a full portal URL
+    clean = clean.replace(/^https?:\/\//i, "").split(/[/?#]/)[0] || "";
+    // Strip trailing port (e.g. :3000)
+    clean = clean.replace(/:\d+$/, "");
+    // Strip leading www. when followed by a subdomain + domain
+    clean = clean.replace(/^www\./, "");
+    // Strip known root domains (e.g. honeyland.genalphaedtech.com -> honeyland)
+    clean = clean.replace(
+        /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+        ""
+    );
+    // If still dotted (e.g. custom domain), take the leftmost subdomain label
+    if (clean.includes(".")) {
+        clean = clean.split(".")[0] || clean;
+    }
+    // Strip legacy -omr suffix and surrounding spaces/punctuation
+    clean = clean.replace(/-omr$/i, "").replace(/[^a-z0-9-]/g, "");
+    return clean;
+}
+
 /**
- * Authenticates an OMR Examiner (or Campus Admin) against the school/campus.
+ * Authenticates an Authorized OMR Examiner against their school/campus.
  */
 export async function loginExaminer(
     subdomain: string,
@@ -99,7 +123,7 @@ export async function loginExaminer(
     onStatus?: (status: string) => void,
     campusId?: string
 ): Promise<{ success: boolean; examiner?: Examiner; error?: string; code?: string }> {
-    const cleanSubdomain = (subdomain || "").trim().toLowerCase();
+    const cleanSubdomain = normalizeSubdomainInput(subdomain);
     const cleanIdentifier = (identifier || "").trim();
     const cleanPassword = (password || "").trim();
     const cleanCampusId = (campusId || "").trim();
@@ -107,20 +131,20 @@ export async function loginExaminer(
     if (!cleanSubdomain || !cleanIdentifier || !cleanPassword) {
         return {
             success: false,
-            error: "Please enter your Examiner Email / Code and Password.",
+            error: "Please enter your Examiner Email or ID and Password.",
         };
     }
 
     const urls = deduplicateEndpointUrls([ENDPOINTS.auth, ENDPOINTS.authFallback]);
-    let lastErrorMsg = "Network connection lost.";
+    let lastErrorMsg = "Internet connection lost.";
 
     for (let attempt = 0; attempt < urls.length; attempt++) {
         const targetUrl = urls[attempt]!;
         try {
             onStatus?.(
                 attempt === 0
-                    ? "Authenticating examiner credentials..."
-                    : "Connecting via portal gateway..."
+                    ? "Signing you in..."
+                    : "Connecting to your school..."
             );
 
             const response = await fetch(targetUrl, {
@@ -144,14 +168,22 @@ export async function loginExaminer(
                 const data = await response.json().catch(() => ({}));
                 return {
                     success: false,
-                    error: data.error || "Invalid Examiner ID/Email or password.",
+                    error: data.error || "Wrong Examiner Email/ID or password.",
                     code: data.code,
                 };
             }
 
             const data = await response.json();
             if (!response.ok) {
-                return { success: false, error: data.error || "Authentication failed." };
+                return { success: false, error: data.error || "Could not sign in. Please try again." };
+            }
+
+            if (data.examiner?.role && data.examiner.role !== "EXAMINER") {
+                return {
+                    success: false,
+                    error: "Access denied: Only Authorized Examiners can sign in to the OMR Mobile App. School Administrators and Directors should sign in on the Web Portal.",
+                    code: "EXAMINER_ONLY",
+                };
             }
 
             await dbSaveSession(data.examiner, data.token);
@@ -168,7 +200,7 @@ export async function loginExaminer(
 
     return {
         success: false,
-        error: `Connection failed: ${lastErrorMsg}. Please check your internet connection.`,
+        error: `Could not connect: ${lastErrorMsg}. Please check your internet connection.`,
     };
 }
 
@@ -176,25 +208,24 @@ export async function fetchSchoolMetadata(
     subdomain: string,
     onStatus?: (status: string) => void
 ): Promise<{ success: boolean; config?: SchoolConfig; error?: string }> {
-    const rawSub = (subdomain || "").trim().toLowerCase();
-    const cleanSubdomain = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
+    const cleanSubdomain = normalizeSubdomainInput(subdomain);
     if (!cleanSubdomain) {
-        return { success: false, error: "Please enter your School Subdomain / ID." };
+        return { success: false, error: "Please enter your school code (subdomain)." };
     }
 
     const urls = deduplicateEndpointUrls([
         ENDPOINTS.provision(cleanSubdomain),
         ENDPOINTS.provisionFallback(cleanSubdomain),
     ]);
-    let lastErrorMsg = "Unable to connect to server.";
+    let lastErrorMsg = "Unable to connect to the server.";
 
     for (let attempt = 0; attempt < urls.length; attempt++) {
         const targetUrl = urls[attempt]!;
         try {
             onStatus?.(
                 attempt === 0
-                    ? "Connecting to GenAlpha OMR institution..."
-                    : "Connecting via portal gateway..."
+                    ? "Finding your school..."
+                    : "Connecting to your school..."
             );
 
             const response = await fetch(targetUrl, {
@@ -202,11 +233,27 @@ export async function fetchSchoolMetadata(
                 connectTimeout: attempt === 0 && urls.length > 1 ? 8000 : 15000,
             } as any);
 
+            const contentType = (response.headers?.get?.("content-type") || "").toLowerCase();
+            const isJson = contentType.includes("application/json");
+
             if (response.status === 404) {
-                return {
-                    success: false,
-                    error: `School "${cleanSubdomain}" was not found. Please verify your School Subdomain / ID.`,
-                };
+                if (isJson) {
+                    const errJson = await response.json().catch(() => ({}));
+                    return {
+                        success: false,
+                        error:
+                            errJson?.error ||
+                            `School "${cleanSubdomain}" was not found. Please check your school code and try again.`,
+                    };
+                }
+                // Non-JSON 404 (e.g. unreachable backend host) — try next fallback endpoint
+                lastErrorMsg = "Server endpoint unavailable (404).";
+                continue;
+            }
+
+            if (!isJson) {
+                lastErrorMsg = `Unexpected response from server (${response.status}).`;
+                continue;
             }
 
             const data = await response.json();
@@ -237,7 +284,7 @@ export async function fetchSchoolMetadata(
 
     return {
         success: false,
-        error: `Cloud connection failed (${lastErrorMsg}). Please check your internet connection and try again.`,
+        error: `Could not connect (${lastErrorMsg}). Please check your internet connection and try again.`,
     };
 }
 
@@ -252,6 +299,7 @@ export async function logSecurityEvent(
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (stored?.token) {
             headers.Authorization = `Bearer ${stored.token}`;
+            headers["X-OMR-Token"] = stored.token;
         }
         await fetch(ENDPOINTS.logs, {
             method: "POST",

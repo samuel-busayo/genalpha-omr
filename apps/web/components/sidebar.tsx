@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { cn } from "@/lib/utils";
@@ -96,8 +95,8 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
             icon: ScanLine,
             children: [
                 { name: "OMR Examinations", href: "/admin/exams" },
-                { name: "Offline Packages (.omrpkg)", href: "/admin/packages" },
-                { name: "Results & Conflict Queue", href: "/admin/results" },
+                { name: "Offline Exam Packs", href: "/admin/packages" },
+                { name: "Results & Review Queue", href: "/admin/results" },
             ]
         },
         {
@@ -208,8 +207,9 @@ export function Sidebar({
                     ) : (
                         <>
                             {schoolLogoUrl ? (
-                                <div className="min-w-[28px] h-7 w-7 relative bg-white/10 rounded-lg overflow-hidden flex items-center justify-center p-0.5 shrink-0">
-                                    <Image src={schoolLogoUrl} alt="School Logo" fill className="object-contain" sizes="28px" />
+                                <div className="min-w-[28px] h-7 w-7 bg-white rounded-lg overflow-hidden flex items-center justify-center p-0.5 shrink-0 shadow-xs">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img src={schoolLogoUrl} alt="School Logo" className="w-full h-full object-contain" />
                                 </div>
                             ) : (
                                 <div className="min-w-[28px] h-7 w-7 flex items-center justify-center bg-white/10 rounded-lg shrink-0">

@@ -70,7 +70,7 @@ export function ScannerCamera({
     const [cameraError, setCameraError] = useState<string | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
     const [statusBanner, setStatusBanner] = useState<string>(
-        "Align all 4 black corner squares inside the guide frame"
+        "Fit all 4 black corner boxes inside the frame"
     );
     const [probeState, setProbeState] = useState<LiveFrameProbeResult | null>(null);
     const [torchSupported, setTorchSupported] = useState(false);
@@ -264,7 +264,7 @@ export function ScannerCamera({
 
             processingLockRef.current = true;
             setIsProcessing(true);
-            setStatusBanner("Rectifying sheet perspective & decoding bubbles...");
+            setStatusBanner("Reading answer sheet...");
 
             let stillBitmap: ImageBitmap | null = null;
             try {
@@ -465,24 +465,24 @@ export function ScannerCamera({
                     );
                     stableFramesRef.current = 0;
                 } else if (!mappedProbe.corners) {
-                    setStatusBanner("Align all 4 black corner squares inside the frame");
+                    setStatusBanner("Fit all 4 black corner boxes inside the frame");
                     stableFramesRef.current = 0;
                 } else if (!mappedProbe.blur.isSharp) {
-                    setStatusBanner("4 corners found — hold steady to sharpen");
+                    setStatusBanner("4 corners found — hold still for a clear photo");
                     stableFramesRef.current = 0;
                 } else if (mappedProbe.readyForAutoCapture) {
                     stableFramesRef.current += 1;
                     setStatusBanner(
                         autoMode
-                            ? `Sheet locked (${Math.min(3, stableFramesRef.current)}/3) — auto-capturing...`
-                            : "Sheet aligned & crisp — tap Proceed Scan to Grade"
+                            ? `Sheet ready (${Math.min(3, stableFramesRef.current)}/3) — taking photo...`
+                            : "Sheet looks clear — tap Scan & Grade"
                     );
                     if (autoMode && stableFramesRef.current >= 3) {
                         stableFramesRef.current = 0;
                         await captureAndProcessFrame(false);
                     }
                 } else {
-                    setStatusBanner("Move square over sheet to reduce perspective angle");
+                    setStatusBanner("Hold your phone flat directly above the sheet");
                     stableFramesRef.current = 0;
                 }
             } catch {
@@ -719,7 +719,7 @@ export function ScannerCamera({
                     }`}
                 >
                     <Camera className="h-4 w-4 shrink-0" />
-                    <span>{isProcessing ? "Grading Sheet..." : "Proceed Scan to Grade"}</span>
+                    <span>{isProcessing ? "Grading Sheet..." : "Scan & Grade"}</span>
                 </button>
             </div>
         </div>

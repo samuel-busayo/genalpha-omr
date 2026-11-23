@@ -11,23 +11,31 @@ import {
     CloudUpload,
     FileCheck2,
     History,
-    KeyRound,
     LogOut,
+    Monitor,
+    Moon,
     PackageCheck,
     QrCode,
     RefreshCw,
     RotateCcw,
     ScanLine,
     Search,
+    Settings,
     ShieldCheck,
     SlidersHorizontal,
+    Sun,
     Trash2,
-    User,
     Wifi,
     WifiOff,
     X,
 } from "lucide-react";
-import { Examiner, configureOfflineUnlockPin } from "../lib/auth";
+import { Examiner } from "../lib/auth";
+import {
+    getThemeMode,
+    setThemeMode,
+    THEME_CHANGED_EVENT,
+    type ThemeMode,
+} from "../lib/theme";
 import {
     CloudHistoryPackageSummary,
     LocalGradedSheetRecord,
@@ -114,8 +122,20 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.4");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.5");
+    const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
     const hasAutoSyncedRef = useRef(false);
+
+    useEffect(() => {
+        const onThemeChange = () => setThemeModeState(getThemeMode());
+        window.addEventListener(THEME_CHANGED_EVENT, onThemeChange);
+        return () => window.removeEventListener(THEME_CHANGED_EVENT, onThemeChange);
+    }, []);
+
+    const handleSelectTheme = (mode: ThemeMode) => {
+        setThemeMode(mode);
+        setThemeModeState(mode);
+    };
 
     // Camera + Scan Review State
     const [showCamera, setShowCamera] = useState(false);
@@ -136,10 +156,6 @@ export function Dashboard({
     const [verifiedBarcode, setVerifiedBarcode] = useState("");
     const [barcodeError, setBarcodeError] = useState<string | null>(null);
     const [bubbleAnswers, setBubbleAnswers] = useState<Record<string, string[]>>({});
-
-    // Offline PIN State
-    const [pinInput, setPinInput] = useState("");
-    const [pinSavedMsg, setPinSavedMsg] = useState<string | null>(null);
 
     const loadVault = useCallback(async () => {
         const [cachedExams, localSheets, localRejected] = await Promise.all([
@@ -173,7 +189,7 @@ export function Dashboard({
         if (isSyncing) return;
         setIsSyncing(true);
         setBannerMsg({
-            text: "Syncing signed .omrpkg manifests & uploading offline sheets...",
+            text: "Updating exams and uploading saved scores...",
             tone: "info",
         });
 
@@ -181,7 +197,7 @@ export function Dashboard({
             const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
             if (pushRes.requiresReauth) {
                 setBannerMsg({
-                    text: pushRes.errorMessage || "Session expired. Please sign out and sign in online.",
+                    text: pushRes.errorMessage || "Your session has expired. Please sign out and sign in again.",
                     tone: "error",
                 });
             }
@@ -207,27 +223,27 @@ export function Dashboard({
             }
 
             if (!pushRes.requiresReauth) {
-                const parts: string[] = [`${freshExams.length} .omrpkg exam(s) ready`];
+                const parts: string[] = [`${freshExams.length} exam(s) ready`];
                 if (pushRes.syncedCount > 0) parts.push(`${pushRes.syncedCount} sheet(s) uploaded`);
                 if (pushRes.conflictsCount > 0) parts.push(`${pushRes.conflictsCount} duplicate warning(s)`);
                 if (cloudState.rejectedItems.length > 0) {
                     parts.push(
-                        `${cloudState.rejectedItems.length} rejected script(s) need re-grade`
+                        `${cloudState.rejectedItems.length} sheet(s) need re-scanning`
                     );
                 }
                 if (pushRes.failedCount > 0) {
                     parts.push(
-                        `${pushRes.failedCount} failed (${pushRes.errorMessage || "retry later"})`
+                        `${pushRes.failedCount} failed (${pushRes.errorMessage || "try again later"})`
                     );
                 }
                 setBannerMsg({
-                    text: `Sync complete: ${parts.join(" • ")}`,
+                    text: `Updated: ${parts.join(" • ")}`,
                     tone:
                         pushRes.failedCount > 0
                             ? "error"
                             : pushRes.conflictsCount > 0 || cloudState.rejectedItems.length > 0
-                            ? "warn"
-                            : "success",
+                                ? "warn"
+                                : "success",
                 });
             }
         } catch (err: any) {
@@ -242,19 +258,24 @@ export function Dashboard({
                     text: msg.replace(/^SYNC_PACKAGE_INVALID:\s*/, ""),
                     tone: "warn",
                 });
+            } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+                setIsOnline(false);
+                setBannerMsg({
+                    text: "You are offline — using exams saved on this device.",
+                    tone: "warn",
+                });
             } else if (
-                (typeof navigator !== "undefined" && !navigator.onLine) ||
                 /network|failed to fetch|timeout|timed out|connection|econnrefused|enotfound/i.test(
                     msg
                 )
             ) {
                 setBannerMsg({
-                    text: "Offline mode active — scanning from local SQLite vault.",
+                    text: "Could not reach the server. Using saved exams — tap Sync to try again.",
                     tone: "warn",
                 });
             } else {
                 setBannerMsg({
-                    text: `Exam sync warning: ${msg || "Unexpected response from portal."}`,
+                    text: `Sync issue: ${msg || "Could not load exams right now."}`,
                     tone: "error",
                 });
             }
@@ -435,10 +456,10 @@ export function Dashboard({
                 pushRes.conflictsCount > 0
                     ? "Flagged duplicate check!"
                     : pushRes.syncedCount > 0
-                    ? "Uploaded to portal!"
-                    : pushRes.failedCount > 0
-                    ? `Upload queued (${pushRes.errorMessage || "retry in Queue"})`
-                    : "Saved locally (queued for retry)";
+                        ? "Uploaded to portal!"
+                        : pushRes.failedCount > 0
+                            ? `Upload queued (${pushRes.errorMessage || "retry in Queue"})`
+                            : "Saved locally (queued for retry)";
 
             setBannerMsg({
                 text: `${params.studentName}: ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%, Grade ${scored.grade}) — ${statusLabel}`,
@@ -446,12 +467,12 @@ export function Dashboard({
                     pushRes.failedCount > 0
                         ? "warn"
                         : pushRes.conflictsCount > 0
-                        ? "warn"
-                        : "success",
+                            ? "warn"
+                            : "success",
             });
         } else {
             setBannerMsg({
-                text: `Saved offline: ${params.studentName} — ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%). Queued in SQLite.`,
+                text: `Saved on this device: ${params.studentName} — ${scored.rawScore}/${scored.totalMarks} (${scored.percentage}%). Will upload when you are back online.`,
                 tone: "info",
             });
         }
@@ -515,8 +536,8 @@ export function Dashboard({
     return (
         <div className="h-screen w-screen flex flex-col bg-slate-50 overflow-hidden font-sans">
             {/* Solid School Header Bar */}
-            <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
-                <div className="flex items-center gap-2.5 min-w-0">
+            <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                     {resolvePortalAssetUrl(schoolLogoUrl) ? (
                         <img
                             src={resolvePortalAssetUrl(schoolLogoUrl) || ""}
@@ -530,19 +551,39 @@ export function Dashboard({
                             className="h-9 w-9 rounded-xl object-contain border border-slate-100 shrink-0"
                         />
                     )}
-                    <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                            <span className="font-black text-slate-900 text-sm truncate">
-                                {examiner.schoolName}
-                            </span>
-                            {examiner.campusName && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase shrink-0">
-                                    <Building2 className="h-2.5 w-2.5" />
-                                    {examiner.campusName}
-                                </span>
-                            )}
+                    <div className="min-w-0 flex-1 overflow-hidden">
+                        <div className="flex items-center gap-1 min-w-0 overflow-hidden">
+                            {(() => {
+                                const schoolText = (examiner.schoolName || "").trim();
+                                const campusText = (examiner.campusName || "").trim();
+                                const campusIncludesSchool =
+                                    Boolean(campusText) &&
+                                    Boolean(schoolText) &&
+                                    campusText.toLowerCase().includes(schoolText.toLowerCase());
+                                if (campusIncludesSchool) {
+                                    return (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[10px] font-black uppercase min-w-0 max-w-full">
+                                            <Building2 className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                                            <span className="truncate">{campusText}</span>
+                                        </span>
+                                    );
+                                }
+                                return (
+                                    <>
+                                        <span className="font-black text-slate-900 text-xs sm:text-sm truncate min-w-0">
+                                            {schoolText}
+                                        </span>
+                                        {campusText && (
+                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase min-w-0 max-w-[55%]">
+                                                <Building2 className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                                                <span className="truncate">{campusText}</span>
+                                            </span>
+                                        )}
+                                    </>
+                                );
+                            })()}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-semibold truncate">
+                        <div className="text-[11px] text-slate-500 font-semibold truncate mt-0.5">
                             {examiner.name} •{" "}
                             <span className="font-mono text-primary font-bold">
                                 {examiner.examinerCode}
@@ -551,15 +592,15 @@ export function Dashboard({
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <span
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase ${isOnline
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase shrink-0 ${isOnline
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                             : "bg-amber-50 text-amber-800 border border-amber-200"
                             }`}
                     >
-                        {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                        {isOnline ? "Online" : "Offline"}
+                        {isOnline ? <Wifi className="h-3 w-3 shrink-0" /> : <WifiOff className="h-3 w-3 shrink-0" />}
+                        <span>{isOnline ? "Online" : "Offline"}</span>
                     </span>
 
                     <button
@@ -571,7 +612,7 @@ export function Dashboard({
                                 ? `${rejectedSheets.length} rejected script(s) waiting for re-grade`
                                 : "No rejected script notifications"
                         }
-                        className={`relative h-9 w-9 rounded-xl border flex items-center justify-center transition-colors ${rejectedSheets.length > 0
+                        className={`relative h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${rejectedSheets.length > 0
                             ? "bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100"
                             : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
                             }`}
@@ -589,7 +630,7 @@ export function Dashboard({
                         onClick={handleSyncCloud}
                         disabled={isSyncing}
                         aria-label="Sync Now"
-                        className="h-9 px-3 rounded-xl bg-primary text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-60"
+                        className="h-9 px-2.5 sm:px-3 rounded-xl bg-primary text-white text-xs font-black flex items-center gap-1.5 shrink-0 disabled:opacity-60"
                     >
                         <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
                         <span className="hidden sm:inline">Sync</span>
@@ -635,13 +676,13 @@ export function Dashboard({
                     <span className="flex items-center gap-2 min-w-0">
                         <Bell className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">
-                            {rejectedAlertCount > 0 ? "New notification: " : ""}
-                            {rejectedSheets.length} rejected script
-                            {rejectedSheets.length === 1 ? "" : "s"} flagged by Admin for re-grade
+                            {rejectedAlertCount > 0 ? "New alert: " : ""}
+                            {rejectedSheets.length} answer sheet
+                            {rejectedSheets.length === 1 ? " needs" : "s need"} re-scanning (flagged by Admin)
                         </span>
                     </span>
                     <span className="px-2 py-0.5 rounded bg-white/20 text-[10px] font-black uppercase shrink-0">
-                        Review Rejected →
+                        View →
                     </span>
                 </button>
             )}
@@ -667,8 +708,8 @@ export function Dashboard({
                                     {(
                                         [
                                             ["ALL", "All"],
-                                            ["ASSIGNED_TO_YOU", "Assigned"],
-                                            ["OPEN_CAMPUS", "Open Campus"],
+                                            ["ASSIGNED_TO_YOU", "Assigned to Me"],
+                                            ["OPEN_CAMPUS", "Open to All"],
                                         ] as const
                                     ).map(([key, label]) => (
                                         <button
@@ -691,21 +732,21 @@ export function Dashboard({
                                     <PackageCheck className="h-9 w-9 text-primary mx-auto" />
                                     <h3 className="text-sm font-black text-slate-900">
                                         {exams.length === 0
-                                            ? "No .omrpkg Packages Synced Yet"
-                                            : "No Exams Match Your Filter"}
+                                            ? "No Exams Downloaded Yet"
+                                            : "No Exams Match Your Search"}
                                     </h3>
-                                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                                    <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
                                         {exams.length === 0
-                                            ? "Tap Sync in the top corner to download published OMR exams and student rosters for offline scanning."
-                                            : "Clear your search query or switch the assignment filter above."}
+                                            ? "Tap below to download your school's published exams and student list so you can scan answer sheets offline."
+                                            : "Clear your search or switch the filter above to see more exams."}
                                     </p>
                                     {exams.length === 0 && (
                                         <button
                                             type="button"
                                             onClick={handleSyncCloud}
-                                            className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider inline-flex items-center gap-2"
+                                            className="h-10 px-5 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider inline-flex items-center gap-2"
                                         >
-                                            <RefreshCw className="h-3.5 w-3.5" /> Sync Exam Packages
+                                            <RefreshCw className="h-3.5 w-3.5" /> Download Exams
                                         </button>
                                     )}
                                 </div>
@@ -816,7 +857,7 @@ export function Dashboard({
                                             Choose an Exam to Scan
                                         </h3>
                                         <p className="text-xs text-slate-500">
-                                            Pick any downloaded .omrpkg package to launch the camera scanner.
+                                            Pick a downloaded exam below to open the camera scanner.
                                         </p>
                                     </div>
                                     <div className="space-y-2">
@@ -902,7 +943,7 @@ export function Dashboard({
                                             <div className="flex items-start justify-between gap-2">
                                                 <div className="min-w-0">
                                                     <div className="text-[10px] font-black uppercase tracking-wider text-primary">
-                                                        Last Graded Cross-Check Analysis
+                                                        Last Scanned Sheet
                                                     </div>
                                                     <h3 className="text-sm font-black text-slate-900 truncate">
                                                         {lastGradedSheet.studentName} (
@@ -948,7 +989,7 @@ export function Dashboard({
                                         >
                                             <span className="flex items-center gap-2">
                                                 <SlidersHorizontal className="h-4 w-4 text-slate-500" />
-                                                Manual Entry / USB Barcode Scanner Fallback
+                                                Enter Answers Manually
                                             </span>
                                             <ChevronDown
                                                 className={`h-4 w-4 transition-transform ${showManualFallback ? "rotate-180" : ""
@@ -962,7 +1003,7 @@ export function Dashboard({
                                                     <div className="space-y-2">
                                                         <label className="text-[11px] font-black uppercase text-slate-600 flex items-center gap-1.5">
                                                             <QrCode className="h-3.5 w-3.5 text-primary" />
-                                                            Verify Code-128 Barcode
+                                                            Sheet Barcode
                                                         </label>
                                                         <div className="flex gap-2">
                                                             <input
@@ -999,7 +1040,7 @@ export function Dashboard({
                                                 <div className="grid sm:grid-cols-2 gap-3">
                                                     <div>
                                                         <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                                                            Candidate Roster
+                                                            Select Student
                                                         </label>
                                                         <select
                                                             value={selectedStudentId}
@@ -1116,9 +1157,9 @@ export function Dashboard({
                                     {(
                                         [
                                             ["PENDING", `Pending (${pendingSheets.length})`],
-                                            ["SYNCED", `Synced (${syncedSheets.length})`],
-                                            ["REJECTED", `Rejected (${rejectedSheets.length})`],
-                                            ["CLOUD", `Batches (${cloudHistory.length})`],
+                                            ["SYNCED", `Uploaded (${syncedSheets.length})`],
+                                            ["REJECTED", `Re-Scan (${rejectedSheets.length})`],
+                                            ["CLOUD", `History (${cloudHistory.length})`],
                                         ] as const
                                     ).map(([k, label]) => (
                                         <button
@@ -1133,8 +1174,8 @@ export function Dashboard({
                                                     ? "bg-rose-600 text-white"
                                                     : "bg-primary text-white"
                                                 : k === "REJECTED" && rejectedSheets.length > 0
-                                                ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
-                                                : "text-slate-600 hover:bg-slate-100"
+                                                    ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
+                                                    : "text-slate-600 hover:bg-slate-100"
                                                 }`}
                                         >
                                             {label}
@@ -1158,7 +1199,7 @@ export function Dashboard({
                             {queueFilter === "REJECTED" ? (
                                 rejectedSheets.length === 0 ? (
                                     <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                                        No rejected scripts awaiting re-grade. Tap Sync when online to check for updates from the Admin portal.
+                                        No answer sheets need re-scanning right now. Tap Sync when online to check for updates.
                                     </div>
                                 ) : (
                                     <div className="space-y-3">
@@ -1271,7 +1312,7 @@ export function Dashboard({
                             ) : queueFilter === "CLOUD" ? (
                                 cloudHistory.length === 0 ? (
                                     <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                                        Tap Sync when online to refresh your server ResultPackage history.
+                                        Tap Sync when online to see your past uploads.
                                     </div>
                                 ) : (
                                     <div className="space-y-2.5">
@@ -1309,8 +1350,8 @@ export function Dashboard({
                                         return (
                                             <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                                                 {queueFilter === "PENDING"
-                                                    ? "All scanned sheets have been uploaded to the school portal."
-                                                    : "No synced candidate sheets stored locally yet."}
+                                                    ? "All scanned sheets have been uploaded to your school portal."
+                                                    : "No uploaded sheets saved on this device yet."}
                                             </div>
                                         );
                                     }
@@ -1392,8 +1433,8 @@ export function Dashboard({
                                                                         className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
                                                                     >
                                                                         {isExpanded
-                                                                            ? "Hide Analysis"
-                                                                            : "Cross-Check Q&A"}
+                                                                            ? "Hide Answers"
+                                                                            : "View Answers"}
                                                                     </button>
                                                                 )}
 
@@ -1437,34 +1478,36 @@ export function Dashboard({
                         </>
                     )}
 
-                    {/* TAB 4: PROFILE & SETTINGS */}
+                    {/* TAB 4: SETTINGS */}
                     {activeTab === "profile" && (
                         <div className="space-y-4">
-                            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
-                                <div className="flex items-center gap-3">
-                                    <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black text-lg">
+                            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
+                                <div className="flex items-center gap-3.5">
+                                    <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black text-lg shrink-0">
                                         {examiner.name?.slice(0, 1).toUpperCase() || "E"}
                                     </div>
-                                    <div>
-                                        <div className="text-sm font-black text-slate-900">
+                                    <div className="min-w-0">
+                                        <div className="text-sm font-black text-slate-900 truncate">
                                             {examiner.name}
                                         </div>
                                         <div className="text-xs font-mono font-bold text-primary">
                                             {examiner.examinerCode}
                                         </div>
-                                        <div className="text-[11px] text-slate-500">
+                                        <div className="text-[11px] text-slate-500 truncate">
                                             {examiner.email}
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs">
+                                <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-slate-100 text-xs">
                                     <div className="bg-slate-50 p-3 rounded-xl">
                                         <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                            Institution
+                                            School
                                         </div>
-                                        <div className="font-bold text-slate-800 mt-0.5">
-                                            {examiner.schoolName}
+                                        <div className="font-bold text-slate-800 mt-0.5 truncate">
+                                            {examiner.campusName
+                                                ? examiner.campusName
+                                                : examiner.schoolName}
                                         </div>
                                     </div>
                                     <div className="bg-slate-50 p-3 rounded-xl">
@@ -1478,50 +1521,49 @@ export function Dashboard({
                                 </div>
                             </div>
 
+                            {/* Theme Mode Switcher */}
                             <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
-                                <div className="flex items-center gap-2 text-xs font-black uppercase text-slate-700">
-                                    <KeyRound className="h-4 w-4 text-primary" />
-                                    Offline Field Unlock PIN
+                                <div>
+                                    <div className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                        Appearance
+                                    </div>
+                                    <p className="text-xs text-slate-500 mt-0.5">
+                                        Choose Light, Dark, or follow your phone&apos;s system setting.
+                                    </p>
                                 </div>
-                                <p className="text-xs text-slate-500">
-                                    Set a local 4-to-6 digit PIN to lock/verify examiner access when operating completely offline in examination halls.
-                                </p>
-                                <div className="flex gap-2">
-                                    <input
-                                        type="password"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        value={pinInput}
-                                        onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ""))}
-                                        placeholder="Enter 4-6 digit PIN"
-                                        className="flex-1 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={async () => {
-                                            if (pinInput.length < 4) {
-                                                setPinSavedMsg("PIN must be at least 4 digits.");
-                                                return;
-                                            }
-                                            await configureOfflineUnlockPin(examiner.userId, pinInput);
-                                            setPinInput("");
-                                            setPinSavedMsg("Offline unlock PIN saved to SQLite.");
-                                        }}
-                                        className="h-10 px-4 rounded-xl bg-primary text-white text-xs font-bold"
-                                    >
-                                        Save PIN
-                                    </button>
+                                <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-2xl">
+                                    {(
+                                        [
+                                            { id: "light", label: "Light", icon: Sun },
+                                            { id: "dark", label: "Dark", icon: Moon },
+                                            { id: "system", label: "System", icon: Monitor },
+                                        ] as const
+                                    ).map((opt) => {
+                                        const Icon = opt.icon;
+                                        const active = themeMode === opt.id;
+                                        return (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => handleSelectTheme(opt.id)}
+                                                className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${active
+                                                    ? "bg-primary text-white shadow-xs"
+                                                    : "text-slate-600 hover:bg-white/60"
+                                                    }`}
+                                            >
+                                                <Icon className="h-3.5 w-3.5" />
+                                                <span>{opt.label}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
-                                {pinSavedMsg && (
-                                    <p className="text-xs font-bold text-emerald-700">{pinSavedMsg}</p>
-                                )}
                             </div>
 
                             {IS_DEV_BUILD && (
                                 <DevServerConfig
                                     onServerChanged={() => {
                                         setBannerMsg({
-                                            text: "Portal host updated — tap Sync to test against the new server.",
+                                            text: "Server address updated — tap Sync to test.",
                                             tone: "info",
                                         });
                                     }}
@@ -1535,7 +1577,7 @@ export function Dashboard({
                                     className="h-11 rounded-2xl border border-slate-300 bg-white text-slate-800 text-xs font-bold flex items-center justify-center gap-2"
                                 >
                                     <RefreshCw className="h-4 w-4 text-primary" />
-                                    Check Mobile App Updates
+                                    Check for Updates
                                 </button>
 
                                 <button
@@ -1544,7 +1586,7 @@ export function Dashboard({
                                     className="h-11 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black flex items-center justify-center gap-2"
                                 >
                                     <LogOut className="h-4 w-4" />
-                                    Sign Out of Terminal
+                                    Sign Out
                                 </button>
                             </div>
                         </div>
@@ -1560,11 +1602,11 @@ export function Dashboard({
                         { id: "scan", label: "Scan", icon: Camera, badge: 0 },
                         {
                             id: "queue",
-                            label: "Queue",
+                            label: "Results",
                             icon: History,
                             badge: pendingSheets.length + rejectedSheets.length,
                         },
-                        { id: "profile", label: "Profile", icon: User, badge: 0 },
+                        { id: "profile", label: "Settings", icon: Settings, badge: 0 },
                     ] as const
                 ).map((item) => {
                     const Icon = item.icon;

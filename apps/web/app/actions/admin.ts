@@ -22,9 +22,9 @@ import {
 async function authenticateAdmin() {
     const session = await getServerSession(authOptions);
     if (!session || !session.user) throw new Error("Unauthorized");
-    
+
     const user = session.user as any;
-    
+
     if (user.role !== "ADMIN" && user.role !== "SUPERADMIN") {
         throw new Error("Forbidden: Requires Admin privileges");
     }
@@ -55,8 +55,8 @@ export async function addStudent(formData: FormData) {
         const sex = /^(m|male|boy)$/i.test(rawSex)
             ? "Male"
             : /^(f|female|girl)$/i.test(rawSex)
-              ? "Female"
-              : rawSex;
+                ? "Female"
+                : rawSex;
 
         if (!fullName || !sex || !classId) {
             return { error: "Full name, sex, and class are required." };
@@ -146,8 +146,8 @@ export async function updateStudent(studentProfileId: string, formData: FormData
         const sex = /^(m|male|boy)$/i.test(rawSex)
             ? "Male"
             : /^(f|female|girl)$/i.test(rawSex)
-              ? "Female"
-              : rawSex;
+                ? "Female"
+                : rawSex;
 
         if (!fullName || !sex || !classId) {
             return { error: "Full name, sex, and class are required." };
@@ -228,8 +228,8 @@ export async function bulkEnrollStudents(studentsData: any[]) {
             const rowNum = i + 1;
             const fullName = String(
                 row.fullName ||
-                    [row.firstName, row.middleName, row.lastName].filter(Boolean).join(" ") ||
-                    "",
+                [row.firstName, row.middleName, row.lastName].filter(Boolean).join(" ") ||
+                "",
             )
                 .trim()
                 .replace(/\s+/g, " ");
@@ -391,7 +391,7 @@ export async function updateSchoolName(formData: FormData) {
 
         await db.school.update({
             where: { id: schoolId },
-            data: { 
+            data: {
                 name: name.trim(),
                 themePrimary,
                 themeSecondary
@@ -409,9 +409,10 @@ export async function updateSchoolName(formData: FormData) {
 }
 
 /**
- * Uploads a school-specific logo (handles both local dev & Vercel Blob)
+ * Uploads a school-specific logo (uses Supabase Storage with resilient data-URI fallback).
+ * Accepts FormData (preferred for Next.js Server Actions) or a raw File.
  */
-export async function uploadSchoolLogo(file: File) {
+export async function uploadSchoolLogo(input: FormData | File) {
     try {
         const { schoolId } = await authenticateAdmin();
 
@@ -423,64 +424,36 @@ export async function uploadSchoolLogo(file: File) {
         if (currentSchool?.groupId) {
             return { error: "Institutional branding and logo are managed centrally by the School Director." };
         }
-        
-        if (!file.type.startsWith("image/")) {
-            return { error: "Logo must be an image file" };
-        }
-        
-        if (file.size > 2 * 1024 * 1024) {
-            return { error: "Logo size cannot exceed 2MB" };
-        }
-        
-        let logoUrl = "";
 
-        if (process.env.NODE_ENV === "development" && !process.env.USE_SUPABASE_IN_DEV) {
-            const buffer = Buffer.from(await file.arrayBuffer());
-            const fileName = `${schoolId}-logo-${file.name.replace(/[^a-zA-Z0-9.\-_]/g, '')}`;
-            
-            const baseDir = existsSync(path.join(process.cwd(), "public")) 
-                ? process.cwd() 
-                : path.join(process.cwd(), "apps", "web");
-                
-            const publicDir = path.join(baseDir, "public", "uploads", "logos");
-            await mkdir(publicDir, { recursive: true });
-            
-            const filePath = path.join(publicDir, fileName);
-            await writeFile(filePath, buffer);
-            
-            logoUrl = `/uploads/logos/${fileName}`;
-        } else {
-            const { supabase } = await import("@/lib/supabase");
-            const fileExt = file.name.split('.').pop() || 'png';
-            const cleanId = schoolId.replace(/[^a-zA-Z0-9]/g, '');
-            const fileName = `${cleanId}-${Date.now()}.${fileExt}`;
-            
-            const fileBuffer = await file.arrayBuffer();
-            const { data, error } = await supabase.storage
-                .from('institutional-assets')
-                .upload(fileName, fileBuffer, {
-                    contentType: file.type,
-                    cacheControl: '3600',
-                    upsert: true
-                });
+        const file =
+            input instanceof FormData
+                ? ((input.get("file") as File | null) || (input.get("logo") as File | null))
+                : input;
 
-            if (error) throw new Error(`Supabase upload failed: ${error.message}`);
-            
-            // Get public URL
-            const { data: { publicUrl } } = supabase.storage
-                .from('institutional-assets')
-                .getPublicUrl(fileName);
-                
-            logoUrl = publicUrl;
+        if (!file) {
+            return { error: "Please select a logo image to upload." };
         }
-        
+
+        const { uploadInstitutionalLogo } = await import("@/lib/logo-storage");
+        const uploaded = await uploadInstitutionalLogo(file, `school_${schoolId}`);
+        if (!uploaded.ok) {
+            return { error: uploaded.error };
+        }
+
+        const logoUrl = uploaded.url;
+
         await db.school.update({
             where: { id: schoolId },
             data: { logoUrl }
         });
-        
-        revalidatePath("/"); // aggressive revalidation across layouts
+
+        revalidatePath("/", "layout");
+        revalidatePath("/login");
+        revalidatePath("/admin");
+        revalidatePath("/admin/settings");
+        revalidatePath("/admin/school-info");
         revalidatePath("/admin/exams");
+        revalidatePath("/examiner");
         return { success: true, url: logoUrl };
     } catch (e: any) {
         return { error: formatServerError(e, "Failed to upload logo") };
@@ -519,7 +492,7 @@ export async function createAdmin(formData: FormData) {
         const session = await getServerSession(authOptions);
         const onboarderUser = session?.user as any;
         const onboarderName = onboarderUser?.name || "An Administrator";
-        
+
         let onboarderRole = "Administrator";
         if (onboarderUser?.id) {
             const profile = await db.adminProfile.findUnique({
@@ -580,10 +553,10 @@ export async function createAdmin(formData: FormData) {
         });
 
         revalidatePath("/admin/administrators");
-        
-        return { 
-            success: true, 
-            tempPassword 
+
+        return {
+            success: true,
+            tempPassword
         };
 
     } catch (e: any) {

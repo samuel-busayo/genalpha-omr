@@ -17,7 +17,7 @@ dotenv.config();
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 3001;
-const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.4";
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.5";
 
 const allowedCorsOrigins = (process.env.CORS_ALLOWED_ORIGINS || "")
     .split(",")
@@ -77,10 +77,21 @@ app.get("/api/v1/health", handleHealthCheck);
  * 1. OMR EXAMINER APP: Provisioning Endpoint
  * Resolves single-school or multi-campus SchoolGroup metadata for device binding.
  */
+const cleanSubdomainValue = (raw: unknown): string => {
+    let s = String(raw || "").trim().toLowerCase();
+    s = s.replace(/^https?:\/\//i, "").split(/[/?#]/)[0] || "";
+    s = s.replace(/:\d+$/, "").replace(/^www\./, "");
+    s = s.replace(
+        /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+        ""
+    );
+    if (s.includes(".")) s = s.split(".")[0] || s;
+    return s.endsWith("-omr") ? s.slice(0, -4) : s;
+};
+
 const handleProvision = async (req: Request, res: Response) => {
     try {
-        const rawSub = String(req.params.subdomain || "").trim().toLowerCase();
-        const cleanSub = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
+        const cleanSub = cleanSubdomainValue(req.params.subdomain);
 
         if (!cleanSub) {
             return res.status(400).json({ error: "School subdomain is required." });
@@ -127,6 +138,13 @@ const handleProvision = async (req: Request, res: Response) => {
                 logoUrl: true,
                 themePrimary: true,
                 themeSecondary: true,
+                group: {
+                    select: {
+                        logoUrl: true,
+                        themePrimary: true,
+                        themeSecondary: true,
+                    },
+                },
             },
         });
 
@@ -140,9 +158,9 @@ const handleProvision = async (req: Request, res: Response) => {
             isMultiCampus: false,
             subdomain: school.subdomain,
             name: school.name,
-            logoUrl: school.logoUrl,
-            themePrimary: school.themePrimary,
-            themeSecondary: school.themeSecondary,
+            logoUrl: school.logoUrl || school.group?.logoUrl || null,
+            themePrimary: school.themePrimary || school.group?.themePrimary || null,
+            themeSecondary: school.themeSecondary || school.group?.themeSecondary || null,
             campuses: [],
         });
     } catch (error) {
@@ -169,8 +187,7 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
             campusId,
         } = req.body || {};
 
-        const rawSub = String(subdomain || "").trim().toLowerCase();
-        const cleanSubdomain = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
+        const cleanSubdomain = cleanSubdomainValue(subdomain);
         const cleanIdentifier = String(identifier || email || examinerCode || "").trim();
         const cleanPassword = String(password || pin || "").trim();
         const cleanCampusId = String(campusId || "").trim();
@@ -186,9 +203,10 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
             select: {
                 id: true,
                 name: true,
+                logoUrl: true,
                 campuses: {
                     where: { status: "ACTIVE" },
-                    select: { id: true, name: true, campusName: true },
+                    select: { id: true, name: true, campusName: true, logoUrl: true },
                 },
             },
         });
@@ -213,7 +231,14 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
         } else {
             targetSchool = await (prisma as any).school.findFirst({
                 where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
-                select: { id: true, name: true, campusName: true, status: true },
+                select: {
+                    id: true,
+                    name: true,
+                    campusName: true,
+                    status: true,
+                    logoUrl: true,
+                    group: { select: { id: true, logoUrl: true } },
+                },
             });
             if (!targetSchool) {
                 return res.status(404).json({ error: "School not found." });
@@ -223,15 +248,16 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
             }
         }
 
+        const EXAMINER_ONLY_MSG =
+            "Access denied: Only Authorized Examiners can sign in to the OMR Mobile App. School Administrators and Directors should sign in on the Web Portal.";
+
         let user = await (prisma as any).user.findFirst({
             where: {
                 schoolId: targetSchool.id,
                 email: { equals: cleanIdentifier, mode: "insensitive" },
-                role: { in: ["EXAMINER", "ADMIN"] },
             },
             include: {
                 examinerProfile: true,
-                adminProfile: true,
                 school: { select: { id: true, name: true, campusName: true } },
             },
         });
@@ -259,8 +285,37 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
         }
 
         if (!user) {
+            const groupId = group?.id || targetSchool?.group?.id || null;
+            const nonExaminerAccount = await (prisma as any).user.findFirst({
+                where: {
+                    email: { equals: cleanIdentifier, mode: "insensitive" },
+                    OR: [
+                        { role: "SUPERADMIN" },
+                        ...(groupId
+                            ? [
+                                { directorProfile: { groupId } },
+                                { school: { groupId }, role: "ADMIN" },
+                            ]
+                            : []),
+                    ],
+                },
+                select: { id: true, role: true },
+            });
+            if (nonExaminerAccount) {
+                return res.status(403).json({
+                    error: EXAMINER_ONLY_MSG,
+                    code: "EXAMINER_ONLY",
+                });
+            }
             return res.status(401).json({
-                error: "Invalid Examiner Email / Code for the selected school or campus.",
+                error: "No examiner account matched that email or ID for this school.",
+            });
+        }
+
+        if (user.role !== "EXAMINER") {
+            return res.status(403).json({
+                error: EXAMINER_ONLY_MSG,
+                code: "EXAMINER_ONLY",
             });
         }
 
@@ -291,9 +346,9 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
             })
             .catch(() => null);
 
-        const resolvedCode =
-            user.examinerProfile?.examinerCode ||
-            (user.role === "ADMIN" ? "CAMPUS-ADMIN" : "EXAMINER");
+        const resolvedCode = user.examinerProfile?.examinerCode || "EXAMINER";
+        const schoolLogoUrl =
+            targetSchool.logoUrl || group?.logoUrl || targetSchool.group?.logoUrl || null;
 
         const token = signOmrSessionToken({
             sub: user.id,
@@ -314,6 +369,7 @@ const handleExaminerAuth = async (req: Request, res: Response) => {
                 schoolName: targetSchool.name,
                 schoolId: targetSchool.id,
                 campusName: targetSchool.campusName || null,
+                schoolLogoUrl,
             },
         });
     } catch (error) {
@@ -401,15 +457,15 @@ app.get("/api/omr/exams", async (req: Request, res: Response) => {
                 const studentSheets =
                     markingMode === "AUTOMATIC"
                         ? await ensureExamStudentSheets(
-                              {
-                                  id: exam.id,
-                                  examCode: exam.examCode,
-                                  schoolId,
-                                  classId: exam.classId,
-                                  classArmId: exam.classArmId,
-                              },
-                              students
-                          )
+                            {
+                                id: exam.id,
+                                examCode: exam.examCode,
+                                schoolId,
+                                classId: exam.classId,
+                                classArmId: exam.classArmId,
+                            },
+                            students
+                        )
                         : [];
                 const barcodeByStudentId = new Map<string, string>(
                     studentSheets.map((sheet: any) => [sheet.studentId, sheet.barcode])
@@ -417,13 +473,13 @@ app.get("/api/omr/exams", async (req: Request, res: Response) => {
 
                 const isAssignedToMe = Boolean(
                     examinerProfileId &&
-                        (exam.examinerId === examinerProfileId || assignedSet.has(exam.id))
+                    (exam.examinerId === examinerProfileId || assignedSet.has(exam.id))
                 );
                 const assignmentScope = isAssignedToMe
                     ? "ASSIGNED_TO_YOU"
                     : !exam.examinerId
-                      ? "OPEN_CAMPUS"
-                      : "ASSIGNED_TO_OTHER";
+                        ? "OPEN_CAMPUS"
+                        : "ASSIGNED_TO_OTHER";
 
                 return {
                     id: exam.id,
@@ -755,13 +811,13 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
                 where: matchedSheetId
                     ? { id: matchedSheetId, schoolId }
                     : {
-                          examId: String(examId),
-                          schoolId,
-                          OR: [
-                              ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
-                              { studentIdentifier: resolvedStudentIdentifier },
-                          ],
-                      },
+                        examId: String(examId),
+                        schoolId,
+                        OR: [
+                            ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
+                            { studentIdentifier: resolvedStudentIdentifier },
+                        ],
+                    },
                 data: {
                     status: "GRADED",
                     gradedAt: new Date(),
@@ -818,7 +874,7 @@ app.get("/api/omr/examiners/:examinerId/history", async (req: Request, res: Resp
                 select: { id: true, userId: true },
             });
             const resolved = prof?.userId || examinerId;
-            if (auth.context.user.role !== "ADMIN" && resolved !== auth.context.user.id) {
+            if (resolved !== auth.context.user.id) {
                 return res.status(403).json({
                     error: "Forbidden: cannot access another examiner's history.",
                 });
@@ -909,17 +965,17 @@ app.get("/api/omr/examiners/:examinerId/history", async (req: Request, res: Resp
 
         const studentSheets = rejectedRaw.length
             ? await (prisma as any).omrStudentSheet.findMany({
-                  where: {
-                      schoolId,
-                      examId: { in: rejectedRaw.map((r: any) => r.examId) },
-                  },
-                  select: {
-                      examId: true,
-                      studentId: true,
-                      studentIdentifier: true,
-                      barcode: true,
-                  },
-              })
+                where: {
+                    schoolId,
+                    examId: { in: rejectedRaw.map((r: any) => r.examId) },
+                },
+                select: {
+                    examId: true,
+                    studentId: true,
+                    studentIdentifier: true,
+                    barcode: true,
+                },
+            })
             : [];
 
         const sheetBarcodeMap = new Map<string, string>();
@@ -1037,13 +1093,13 @@ app.post("/api/omr/logs", async (req: Request, res: Response) => {
 });
 
 app.get("/api/omr/version", (_req: Request, res: Response) => {
-    const portalBase = (process.env.PORTAL_BASE_URL || "https://genalphaedtech.com").replace(/\/+$/, "");
+    const portalBase = (process.env.PORTAL_BASE_URL || "https://www.genalphaedtech.com").replace(/\/+$/, "");
     res.json({
         version: APP_VERSION,
         appName: "GenAlpha OMR Mobile App",
         releaseNotes:
             process.env.OMR_APP_RELEASE_NOTES ||
-            `GenAlpha OMR Mobile App v${APP_VERSION}: Square Candidate Exam QR (GA2) & pure-JS jsQR dual decoding, Rejected Scripts alerts & re-grade workflow, and portal sync.`,
+            `GenAlpha OMR Mobile App v${APP_VERSION}: Improved exam syncing, simplified interface, dark/light/system themes, and password visibility toggle.`,
         pubDate: new Date().toISOString(),
         downloads: {
             android: `${portalBase}/downloads/genalpha-omr-android-${APP_VERSION}.apk`,

@@ -115,7 +115,9 @@ export async function authenticateOmrRequest(
     | { ok: true; context: VerifiedOmrRequestContext }
     | { ok: false; status: number; error: string }
 > {
-    const claims = verifyOmrSessionToken(req.headers.get("authorization"));
+    const rawToken =
+        req.headers.get("authorization") || req.headers.get("x-omr-token");
+    const claims = verifyOmrSessionToken(rawToken);
     if (!claims) {
         return {
             ok: false,
@@ -146,8 +148,16 @@ export async function authenticateOmrRequest(
         },
     });
 
-    if (!user || !user.isActive || !["EXAMINER", "ADMIN"].includes(user.role)) {
+    if (!user || !user.isActive) {
         return { ok: false, status: 403, error: "Examiner account is inactive or unauthorized." };
+    }
+
+    if (user.role !== "EXAMINER") {
+        return {
+            ok: false,
+            status: 403,
+            error: "Access denied: Only Authorized Examiners can use the OMR Mobile App.",
+        };
     }
 
     if (!user.school || user.school.id !== claims.schoolId || user.school.status === "SUSPENDED") {

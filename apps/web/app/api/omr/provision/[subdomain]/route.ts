@@ -1,14 +1,25 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 
+function cleanSubdomainParam(raw: string): string {
+    let s = decodeURIComponent(String(raw || "")).trim().toLowerCase();
+    s = s.replace(/^https?:\/\//i, "").split(/[/?#]/)[0] || "";
+    s = s.replace(/:\d+$/, "").replace(/^www\./, "");
+    s = s.replace(
+        /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+        ""
+    );
+    if (s.includes(".")) s = s.split(".")[0] || s;
+    return s.endsWith("-omr") ? s.slice(0, -4) : s;
+}
+
 export async function GET(
     _req: Request,
     context: { params: Promise<{ subdomain: string }> }
 ) {
     try {
         const { subdomain } = await context.params;
-        const rawSub = String(subdomain || "").trim().toLowerCase();
-        const cleanSub = rawSub.endsWith("-omr") ? rawSub.slice(0, -4) : rawSub;
+        const cleanSub = cleanSubdomainParam(subdomain);
 
         if (!cleanSub) {
             return NextResponse.json({ error: "School subdomain is required." }, { status: 400 });
@@ -55,6 +66,13 @@ export async function GET(
                 logoUrl: true,
                 themePrimary: true,
                 themeSecondary: true,
+                group: {
+                    select: {
+                        logoUrl: true,
+                        themePrimary: true,
+                        themeSecondary: true,
+                    },
+                },
             },
         });
 
@@ -69,9 +87,9 @@ export async function GET(
             isMultiCampus: false,
             subdomain: school.subdomain,
             name: school.name,
-            logoUrl: school.logoUrl,
-            themePrimary: school.themePrimary,
-            themeSecondary: school.themeSecondary,
+            logoUrl: school.logoUrl || school.group?.logoUrl || null,
+            themePrimary: school.themePrimary || school.group?.themePrimary || null,
+            themeSecondary: school.themeSecondary || school.group?.themeSecondary || null,
             campuses: [],
         });
     } catch (error) {

@@ -30,7 +30,7 @@ export async function GET(
                 select: { id: true, userId: true },
             });
             const resolved = prof?.userId || examinerId;
-            if (auth.context.user.role !== "ADMIN" && resolved !== auth.context.user.id) {
+            if (resolved !== auth.context.user.id) {
                 return NextResponse.json(
                     { error: "Forbidden: cannot access another examiner's history." },
                     { status: 403 }

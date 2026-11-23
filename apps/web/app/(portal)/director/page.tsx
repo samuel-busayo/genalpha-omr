@@ -52,21 +52,33 @@ export default async function DirectorDashboardPage() {
         <div className="p-6 md:p-8 space-y-8 max-w-7xl mx-auto animate-in fade-in duration-300">
             {/* Top Executive Header */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-border/60">
-                <div>
-                    <div className="flex items-center gap-2.5">
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
-                            Executive Governance
-                        </span>
-                        <span className="text-xs text-muted-foreground font-mono">
-                            {group.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}
-                        </span>
+                <div className="flex items-center gap-4 min-w-0">
+                    {group.logoUrl && (
+                        <div className="h-14 w-14 rounded-2xl border border-border bg-white p-1.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                                src={group.logoUrl}
+                                alt={`${group.name} Logo`}
+                                className="w-full h-full object-contain"
+                            />
+                        </div>
+                    )}
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
+                                Executive Governance
+                            </span>
+                            <span className="text-xs text-muted-foreground font-mono">
+                                {group.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}
+                            </span>
+                        </div>
+                        <h1 className="text-3xl font-extrabold tracking-tight mt-1.5 text-foreground truncate">
+                            {group.name}
+                        </h1>
+                        <p className="text-sm text-muted-foreground mt-1">
+                            Cross-campus institutional dashboard overseeing {kpis.totalCampuses} operational {kpis.totalCampuses === 1 ? "campus" : "campuses"}.
+                        </p>
                     </div>
-                    <h1 className="text-3xl font-extrabold tracking-tight mt-1.5 text-foreground">
-                        {group.name}
-                    </h1>
-                    <p className="text-sm text-muted-foreground mt-1">
-                        Cross-campus institutional dashboard overseeing {kpis.totalCampuses} operational {kpis.totalCampuses === 1 ? "campus" : "campuses"}.
-                    </p>
                 </div>
 
                 <div className="flex items-center gap-3">

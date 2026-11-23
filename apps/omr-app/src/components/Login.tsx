@@ -9,6 +9,11 @@ import {
     RefreshCw,
     RotateCcw,
     Server,
+    Eye,
+    EyeOff,
+    Sun,
+    Moon,
+    Monitor,
 } from "lucide-react";
 import {
     loginExaminer,
@@ -21,6 +26,7 @@ import {
     mergeSchoolConfig,
 } from "../lib/auth";
 import { IS_DEV_BUILD, getPortalBaseUrl, resolvePortalAssetUrl } from "../lib/config";
+import { getThemeMode, setThemeMode, THEME_CHANGED_EVENT, type ThemeMode } from "../lib/theme";
 import { DevServerConfig } from "./DevServerConfig";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
 
@@ -38,9 +44,24 @@ export function Login({ onLoginSuccess }: LoginProps) {
     const [subdomainInput, setSubdomainInput] = useState("");
     const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
     const [campusId, setCampusId] = useState("");
     const [showServerConfig, setShowServerConfig] = useState(IS_DEV_BUILD);
     const [activePortalUrl, setActivePortalUrl] = useState(() => getPortalBaseUrl());
+    const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
+
+    useEffect(() => {
+        const onThemeChange = () => setThemeModeState(getThemeMode());
+        window.addEventListener(THEME_CHANGED_EVENT, onThemeChange);
+        return () => window.removeEventListener(THEME_CHANGED_EVENT, onThemeChange);
+    }, []);
+
+    const cycleTheme = () => {
+        const order: ThemeMode[] = ["system", "light", "dark"];
+        const next = order[(order.indexOf(themeMode) + 1) % order.length]!;
+        setThemeMode(next);
+        setThemeModeState(next);
+    };
 
     useEffect(() => {
         const checkConfig = async () => {
@@ -62,7 +83,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
         setIsLoading(true);
         setError(null);
-        setStatusMessage("Connecting to GenAlpha OMR portal...");
+        setStatusMessage("Finding your school...");
 
         const result = await fetchSchoolMetadata(cleanSub, (msg) => setStatusMessage(msg));
         if (result.success && result.config) {
@@ -72,7 +93,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
             setCampusId("");
             setStatusMessage(null);
         } else {
-            setError(result.error || "Provisioning failed");
+            setError(result.error || "Could not connect to that school.");
             setStatusMessage(null);
         }
         setIsLoading(false);
@@ -96,7 +117,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
         setIsLoading(true);
         setError(null);
-        setStatusMessage("Verifying examiner credentials...");
+        setStatusMessage("Signing you in...");
 
         const result = await loginExaminer(
             schoolConfig.subdomain,
@@ -163,17 +184,17 @@ export function Login({ onLoginSuccess }: LoginProps) {
                     <div className="mt-1 mb-4 sm:mb-6">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-indigo-50 text-indigo-700 border border-indigo-200 mb-2">
                             <UserCheck className="h-3 w-3" />
-                            Examiner Terminal
+                            Examiner Sign In
                         </span>
                         <h2 className="text-lg sm:text-xl lg:text-[22px] font-extrabold text-primary tracking-tight leading-tight capitalize">
                             {schoolConfig
-                                ? `Login to ${schoolConfig.name}`
-                                : "Set Up Your School OMR App"}
+                                ? `Sign in to ${schoolConfig.name}`
+                                : "Connect to Your School"}
                         </h2>
                         <p className="mt-1 text-[11px] sm:text-[12px] font-medium text-slate-500 leading-relaxed">
                             {schoolConfig
-                                ? "Enter your Examiner Email / Code and Password to sync .omrpkg packages and grade sheets."
-                                : "Enter your dedicated School Subdomain / ID to bind this OMR Examiner terminal."}
+                                ? "Enter your Examiner Email or ID and Password to download exams and scan answer sheets."
+                                : "Enter your school code (subdomain) to get started."}
                         </p>
                     </div>
 
@@ -198,7 +219,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                             <form onSubmit={handleProvision} className="space-y-3">
                                 <div className="space-y-1">
                                     <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                        School Subdomain / ID
+                                        School Code (Subdomain)
                                     </label>
                                     <div className="relative group">
                                         <Globe className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors" />
@@ -208,7 +229,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                                             onChange={(e) =>
                                                 setSubdomainInput(e.target.value.toLowerCase())
                                             }
-                                            placeholder="e.g. kings-college"
+                                            placeholder="e.g. honeyland or honeyland.genalphaedtech.com"
                                             className="input-field w-full pl-11 h-10 sm:h-11"
                                             required
                                             disabled={isLoading}
@@ -263,7 +284,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
                                 <div className="space-y-1">
                                     <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                        Examiner Email or Code
+                                        Examiner Email or ID
                                     </label>
                                     <div className="relative group">
                                         <UserCheck className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors" />
@@ -281,19 +302,33 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
                                 <div className="space-y-1">
                                     <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                        Examiner Password / PIN
+                                        Password
                                     </label>
                                     <div className="relative group">
-                                        <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors" />
+                                        <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
                                         <input
-                                            type="password"
+                                            type={showPassword ? "text" : "password"}
                                             value={password}
                                             onChange={(e) => setPassword(e.target.value)}
-                                            placeholder="••••••••"
-                                            className="input-field w-full pl-11 h-10 sm:h-11 text-xs sm:text-sm"
+                                            placeholder="Enter your password"
+                                            className="input-field w-full pl-11 pr-11 h-10 sm:h-11 text-xs sm:text-sm"
                                             required
                                             disabled={isLoading}
                                         />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPassword((prev) => !prev)}
+                                            disabled={isLoading}
+                                            aria-label={showPassword ? "Hide password" : "Show password"}
+                                            title={showPassword ? "Hide password" : "Show password"}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                        >
+                                            {showPassword ? (
+                                                <EyeOff className="h-4 w-4" />
+                                            ) : (
+                                                <Eye className="h-4 w-4" />
+                                            )}
+                                        </button>
                                     </div>
                                 </div>
 
@@ -306,7 +341,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                                         <Loader2 className="h-4 w-4 animate-spin text-white" />
                                     ) : (
                                         <>
-                                            Sign In as Examiner <ArrowRight className="h-4 w-4" />
+                                            Sign In <ArrowRight className="h-4 w-4" />
                                         </>
                                     )}
                                 </button>
@@ -318,10 +353,10 @@ export function Login({ onLoginSuccess }: LoginProps) {
                     <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-slate-100 w-full flex flex-col items-center gap-2 sm:gap-3">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Mobile v0.0.4
+                            GenAlpha OMR v0.0.5
                         </p>
 
-                        <div className="flex items-center justify-center gap-3 flex-wrap">
+                        <div className="flex items-center justify-center gap-2.5 flex-wrap">
                             {schoolConfig && (
                                 <button
                                     type="button"
@@ -344,15 +379,37 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
                             <button
                                 type="button"
-                                onClick={() => setShowServerConfig((v) => !v)}
-                                className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all flex items-center gap-1.5"
+                                onClick={cycleTheme}
+                                className="text-[10px] font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all uppercase tracking-widest flex items-center gap-1.5"
+                                title="Switch app theme (Light, Dark, or System)"
                             >
-                                <Server className="w-3 h-3 text-primary" />
-                                {activePortalUrl.replace(/^https?:\/\//, "")}
+                                {themeMode === "dark" ? (
+                                    <Moon className="w-3 h-3" />
+                                ) : themeMode === "light" ? (
+                                    <Sun className="w-3 h-3" />
+                                ) : (
+                                    <Monitor className="w-3 h-3" />
+                                )}
+                                {themeMode === "system"
+                                    ? "System"
+                                    : themeMode === "dark"
+                                      ? "Dark"
+                                      : "Light"}
                             </button>
+
+                            {IS_DEV_BUILD && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowServerConfig((v) => !v)}
+                                    className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all flex items-center gap-1.5"
+                                >
+                                    <Server className="w-3 h-3 text-primary" />
+                                    {activePortalUrl.replace(/^https?:\/\//, "")}
+                                </button>
+                            )}
                         </div>
 
-                        {showServerConfig && (
+                        {IS_DEV_BUILD && showServerConfig && (
                             <div className="w-full pt-2">
                                 <DevServerConfig
                                     compact
@@ -378,11 +435,11 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
                 <div className="absolute bottom-16 left-16 right-16 text-white z-10 space-y-4">
                     <h2 className="text-5xl font-extrabold leading-tight">
-                        Deterministic. Offline. <br />
-                        Cryptographically Signed.
+                        Fast. Accurate. <br />
+                        Works Offline.
                     </h2>
                     <p className="text-xl text-slate-200 max-w-lg leading-relaxed">
-                        Built for OMR Examiners. Download signed .omrpkg manifests, grade candidate bubble sheets offline, and sync conflict-checked results to your campus portal.
+                        Built for School Examiners. Download your exams, scan student answer sheets with your camera even without internet, and upload results when you reconnect.
                     </p>
                 </div>
             </div>

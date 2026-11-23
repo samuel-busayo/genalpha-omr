@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -57,8 +57,9 @@ const SECONDARY_COLORS = [
 ];
 
 export function SettingsForm({ school }: { school: { name: string; subdomain: string; logoUrl?: string | null; themePrimary?: string | null; themeSecondary?: string | null } }) {
+    const router = useRouter();
     const [isPending, startTransition] = useTransition();
-    const [success, setSuccess] = useState(false);
+    const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const [themePrimary, setThemePrimary] = useState(school.themePrimary || "#141f52");
@@ -67,12 +68,15 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         const formData = new FormData(e.currentTarget);
-        setSuccess(false);
+        setSuccessMessage(null);
         setError(null);
         startTransition(async () => {
             const res = await updateSchoolName(formData);
             if (res?.error) setError(res.error);
-            else setSuccess(true);
+            else {
+                setSuccessMessage("School profile updated successfully.");
+                router.refresh();
+            }
         });
     };
 
@@ -80,32 +84,44 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
     const [currentLogo, setCurrentLogo] = useState(school.logoUrl);
 
     const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (!e.target.files?.[0]) return;
-        const file = e.target.files[0];
+        const file = e.target.files?.[0];
+        if (!file) return;
 
         setIsUploadingLogo(true);
+        setSuccessMessage(null);
         setError(null);
-        const res = await uploadSchoolLogo(file);
 
-        if (res.error) {
-            setError(res.error);
-        } else if (res.url) {
-            setCurrentLogo(res.url);
+        try {
+            const formData = new FormData();
+            formData.append("file", file);
+            const res = await uploadSchoolLogo(formData);
+
+            if (res.error) {
+                setError(res.error);
+            } else if (res.url) {
+                setCurrentLogo(res.url);
+                setSuccessMessage("School logo uploaded and applied across your portal and OMR sheets.");
+                router.refresh();
+            }
+        } catch (err: any) {
+            setError(err?.message || "Failed to upload school logo.");
+        } finally {
+            setIsUploadingLogo(false);
+            e.target.value = "";
         }
-        setIsUploadingLogo(false);
     };
 
     return (
         <form onSubmit={handleSubmit} className="space-y-6">
-            {success && (
+            {successMessage && (
                 <div className="flex items-center gap-3 bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl animate-in fade-in">
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span className="font-semibold text-sm">School profile updated successfully.</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span className="font-semibold text-sm">{successMessage}</span>
                 </div>
             )}
             {error && (
                 <div className="flex items-center gap-3 bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-xl animate-in fade-in">
-                    <AlertCircle className="h-4 w-4" />
+                    <AlertCircle className="h-4 w-4 shrink-0" />
                     <span className="font-semibold text-sm">{error}</span>
                 </div>
             )}
@@ -115,9 +131,8 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                 <div className="flex items-center gap-6">
                     <div className="h-20 w-20 rounded-2xl border-2 border-slate-100 bg-white overflow-hidden flex items-center justify-center p-2 shadow-sm shrink-0">
                         {currentLogo ? (
-                            <div className="relative w-full h-full">
-                                <Image src={currentLogo} alt="School Logo" fill className="object-contain" />
-                            </div>
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={currentLogo} alt="School Logo" className="w-full h-full object-contain" />
                         ) : (
                             <Building2 className="h-8 w-8 text-slate-300" />
                         )}
@@ -126,17 +141,17 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                         <div className="relative inline-block">
                             <input
                                 type="file"
-                                accept="image/png, image/jpeg"
+                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
                                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
                                 onChange={handleLogoUpload}
                                 disabled={isUploadingLogo || isPending}
                             />
                             <Button type="button" variant="outline" className="font-bold relative pointer-events-none" disabled={isUploadingLogo || isPending}>
                                 {isUploadingLogo ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <UploadCloud className="h-4 w-4 mr-2" />}
-                                {isUploadingLogo ? "Uploading..." : "Upload New Logo"}
+                                {isUploadingLogo ? "Uploading..." : currentLogo ? "Replace Logo" : "Upload New Logo"}
                             </Button>
                         </div>
-                        <p className="text-[11px] font-medium text-slate-400">Supported formats: PNG, JPG (Max 2MB). Ideal proportion: 1:1.</p>
+                        <p className="text-[11px] font-medium text-slate-400">Supported formats: PNG, JPG, WEBP, SVG (Max 2MB). Used on login, headers, OMR PDF sheets, and Examiner App.</p>
                     </div>
                 </div>
             </div>

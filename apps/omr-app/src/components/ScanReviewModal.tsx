@@ -88,11 +88,11 @@ export function ScanReviewModal({
         if (!cleanBarcode && !cleanIdent) {
             if (isAutomatic) {
                 setBindingError(
-                    `Could not automatically read candidate QR or barcode from this capture.${
+                    `Could not read the student QR or barcode from this photo.${
                         scanResult.decoderWarning
                             ? ` (${scanResult.decoderWarning})`
                             : ""
-                    } Retake closer in bright light, or select the candidate manually below.`
+                    } Try taking a closer photo in brighter light, or pick the student below.`
                 );
             }
             return;
@@ -123,7 +123,7 @@ export function ScanReviewModal({
             setSelectedStudentId("");
             const tokenLabel = cleanBarcode || cleanIdent;
             setBindingError(
-                `Detected identifier "${tokenLabel}" did not match any candidate sheet in ${exam.examCode}. Pick candidate manually or retake.`
+                `Code "${tokenLabel}" did not match any student in ${exam.examCode}. Pick the student manually below or retake the photo.`
             );
         }
     }, [
@@ -248,7 +248,7 @@ export function ScanReviewModal({
         }
         if (isAutomatic && !barcodeText.trim() && !selectedStudentId) {
             setBindingError(
-                "Automatic mode requires a recognized candidate barcode/QR or roster match."
+                "Please scan the student barcode/QR or choose the student from the list."
             );
             return;
         }
@@ -279,19 +279,19 @@ export function ScanReviewModal({
                     <div>
                         <div className="flex items-center gap-2 flex-wrap">
                             <h3 className="text-base font-black text-slate-900">
-                                Review Scanned Sheet
+                                Check Scanned Sheet
                             </h3>
                             <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
-                                {Math.round(scanResult.averageConfidence * 100)}% Confidence
+                                {Math.round(scanResult.averageConfidence * 100)}% Clear
                             </span>
                             {scanResult.isUpsideDownFixed && (
                                 <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold">
-                                    Auto-Rotated 180°
+                                    Auto-Rotated
                                 </span>
                             )}
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
-                            {exam.title} ({exam.examCode}) • Perspective Fit{" "}
+                            {exam.title} ({exam.examCode}) • Alignment{" "}
                             {Math.round(scanResult.perspectiveScore * 100)}%
                         </p>
                     </div>
@@ -395,8 +395,8 @@ export function ScanReviewModal({
                                     <UserCheck className="h-4 w-4 text-primary" />
                                 )}
                                 {isAutomatic
-                                    ? "Automatic Candidate Identification"
-                                    : "Candidate Identification"}
+                                    ? "Student Details (Auto-Detected)"
+                                    : "Student Details"}
                             </span>
                             {barcodeText && (
                                 <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
@@ -415,8 +415,8 @@ export function ScanReviewModal({
                                         (initialAutoStudentIdent &&
                                             studentIdentifier.trim().toUpperCase() ===
                                                 initialAutoStudentIdent.trim().toUpperCase())
-                                            ? "Auto-Matched Candidate"
-                                            : "Matched Candidate"}
+                                            ? "Student Matched Automatically"
+                                            : "Selected Student"}
                                     </div>
                                     <div className="text-sm font-black text-emerald-950 truncate">
                                         {studentName}
@@ -436,7 +436,7 @@ export function ScanReviewModal({
                         >
                             <div>
                                 <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                                    Select Roster Candidate ({exam.students?.length || 0})
+                                    Select Student ({exam.students?.length || 0})
                                 </label>
                                 <select
                                     value={selectedStudentId}
@@ -454,7 +454,7 @@ export function ScanReviewModal({
                                     }}
                                     className="w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold"
                                 >
-                                    <option value="">-- Choose Candidate --</option>
+                                    <option value="">-- Choose Student --</option>
                                     {(exam.students || []).map((s) => (
                                         <option key={s.id} value={s.id}>
                                             {s.fullName} ({s.admissionNumber})
@@ -506,7 +506,7 @@ export function ScanReviewModal({
                         <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
                             <div className="flex items-center justify-between">
                                 <span className="text-[11px] font-black uppercase text-slate-600">
-                                    Rectified A4 Preview
+                                    Scanned Sheet Preview
                                 </span>
                                 <button
                                     type="button"
@@ -515,11 +515,11 @@ export function ScanReviewModal({
                                 >
                                     {showBubbleOverlay ? (
                                         <>
-                                            <EyeOff className="h-3.5 w-3.5" /> Hide Overlay
+                                            <EyeOff className="h-3.5 w-3.5" /> Hide Marks
                                         </>
                                     ) : (
                                         <>
-                                            <Eye className="h-3.5 w-3.5" /> Show Overlay
+                                            <Eye className="h-3.5 w-3.5" /> Show Marks
                                         </>
                                     )}
                                 </button>

@@ -21,14 +21,17 @@ import {
     AlertCircle,
     Loader2,
     Sparkles,
+    UploadCloud,
 } from "lucide-react";
-import { updateSchoolInfo } from "@/app/actions/admin";
+import { updateSchoolInfo, uploadSchoolLogo } from "@/app/actions/admin";
 
 interface SchoolInfoData {
     id: string;
     name: string;
     displayTitle: string;
     subdomain: string;
+    logoUrl: string | null;
+    isMultiCampus: boolean;
     address: string;
     email: string;
     phone: string;
@@ -60,9 +63,41 @@ export function SchoolInfoForm({ school }: { school: SchoolInfoData }) {
         parsePhoneContacts(school.phone)
     );
     const [slogan, setSlogan] = useState(school.slogan || "");
+    const [currentLogo, setCurrentLogo] = useState<string | null>(school.logoUrl);
+    const [isUploadingLogo, setIsUploadingLogo] = useState(false);
 
     const [isSaving, setIsSaving] = useState(false);
     const [status, setStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+    const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setIsUploadingLogo(true);
+        setStatus(null);
+        try {
+            const formData = new FormData();
+            formData.append("file", file);
+            const res = await uploadSchoolLogo(formData);
+            if (res.error) {
+                setStatus({ type: "error", text: res.error });
+            } else if (res.url) {
+                setCurrentLogo(res.url);
+                setStatus({
+                    type: "success",
+                    text: "School logo uploaded and applied across your portal and OMR sheets.",
+                });
+                router.refresh();
+            }
+        } catch (err: any) {
+            setStatus({
+                type: "error",
+                text: err?.message || "Failed to upload school logo.",
+            });
+        } finally {
+            setIsUploadingLogo(false);
+            e.target.value = "";
+        }
+    };
 
     const normalizedPhones = phoneContacts.map((p) => p.trim()).filter(Boolean);
     const serializedPhone = normalizedPhones.join(", ");
@@ -338,19 +373,31 @@ export function SchoolInfoForm({ school }: { school: SchoolInfoData }) {
                 </CardHeader>
                 <CardContent className="p-6 space-y-5">
                     <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-3">
-                        <div className="border-b border-slate-200 pb-3">
-                            <div
-                                className="inline-block h-1.5 w-12 rounded-full mb-2"
-                                style={{ backgroundColor: school.themePrimary || "#0f172a" }}
-                            />
-                            <h3 className="text-base font-black uppercase tracking-tight text-slate-900">
-                                {school.displayTitle}
-                            </h3>
-                            <p className="text-xs italic text-slate-600 mt-0.5">
-                                {slogan.trim()
-                                    ? `"${slogan.trim()}"`
-                                    : "No school slogan/motto set yet"}
-                            </p>
+                        <div className="border-b border-slate-200 pb-3 flex items-start gap-3">
+                            {currentLogo && (
+                                <div className="h-14 w-14 rounded-xl border border-slate-200 bg-white p-1 flex items-center justify-center overflow-hidden shrink-0">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        src={currentLogo}
+                                        alt={`${school.displayTitle} Logo`}
+                                        className="w-full h-full object-contain"
+                                    />
+                                </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                                <div
+                                    className="inline-block h-1.5 w-12 rounded-full mb-2"
+                                    style={{ backgroundColor: school.themePrimary || "#0f172a" }}
+                                />
+                                <h3 className="text-base font-black uppercase tracking-tight text-slate-900">
+                                    {school.displayTitle}
+                                </h3>
+                                <p className="text-xs italic text-slate-600 mt-0.5">
+                                    {slogan.trim()
+                                        ? `"${slogan.trim()}"`
+                                        : "No school slogan/motto set yet"}
+                                </p>
+                            </div>
                         </div>
 
                         <div className="space-y-2.5 text-xs text-slate-600">
@@ -390,16 +437,53 @@ export function SchoolInfoForm({ school }: { school: SchoolInfoData }) {
                         </div>
                     </div>
 
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Need to update your school name, theme colors, or logo mark? Visit{" "}
-                        <a
-                            href="/admin/settings"
-                            className="font-semibold text-slate-800 underline underline-offset-2 hover:text-slate-950"
-                        >
-                            Portal Settings
-                        </a>
-                        .
-                    </p>
+                    {!school.isMultiCampus ? (
+                        <div className="rounded-xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-800">School Logo</p>
+                                <p className="text-[11px] text-slate-500">
+                                    PNG, JPG, WEBP, or SVG (Max 2MB).
+                                </p>
+                            </div>
+                            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 cursor-pointer shrink-0">
+                                <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                    className="hidden"
+                                    onChange={handleLogoUpload}
+                                    disabled={isUploadingLogo}
+                                />
+                                {isUploadingLogo ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <UploadCloud className="h-3.5 w-3.5" />
+                                )}
+                                {isUploadingLogo
+                                    ? "Uploading..."
+                                    : currentLogo
+                                      ? "Change Logo"
+                                      : "Upload Logo"}
+                            </label>
+                        </div>
+                    ) : (
+                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                            Your school logo and brand colors are managed centrally by your{" "}
+                            <strong className="text-slate-700">School Director</strong> and applied automatically to all campuses.
+                        </p>
+                    )}
+
+                    {!school.isMultiCampus && (
+                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                            Need to update your school name or theme colors? Visit{" "}
+                            <a
+                                href="/admin/settings"
+                                className="font-semibold text-slate-800 underline underline-offset-2 hover:text-slate-950"
+                            >
+                                Portal Settings
+                            </a>
+                            .
+                        </p>
+                    )}
                 </CardContent>
             </Card>
         </div>

@@ -205,7 +205,7 @@ export default function AdminOmrExamsPage() {
                         OMR Examinations & Answer Keys
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                        Author OMR papers, configure deterministic scoring rules & answer keys, print fiducial bubble sheets, and sign `.omrpkg` packages.
+                        Create OMR exams, set answer keys and grading rules, print bubble sheets, and publish exams for examiners.
                     </p>
                 </div>
                 {role !== "EXAMINER" && (
@@ -253,7 +253,7 @@ export default function AdminOmrExamsPage() {
                     </div>
                     <h3 className="text-sm font-bold text-slate-900">No OMR Examinations Found</h3>
                     <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                        Create an OMR examination to configure its answer key, generate printable bubble sheets, and publish `.omrpkg` packages for the OMR Examiner App.
+                        Create an OMR exam to set up its answer key, print bubble sheets, and publish it for the OMR Examiner App.
                     </p>
                 </Card>
             ) : (
@@ -410,25 +410,26 @@ export default function AdminOmrExamsPage() {
 
             {/* Create OMR Exam Modal */}
             {showCreateModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
-                    <div className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-8">
-                        <div className="p-6 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+                    <div className="w-full max-w-xl max-h-[75vh] flex flex-col bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+                        <div className="p-5 sm:p-6 border-b border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
                             <div>
                                 <h2 className="text-lg font-black text-slate-900">Create OMR Examination</h2>
                                 <p className="text-xs text-slate-500 font-medium">
-                                    Configure bubble sheet parameters and deterministic grading rules.
+                                    Set up the exam details, bubble sheet format, and grading rules.
                                 </p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setShowCreateModal(false)}
-                                className="text-slate-400 hover:text-slate-700 text-sm font-bold"
+                                className="text-slate-400 hover:text-slate-700 text-sm font-bold p-1"
                             >
                                 ✕
                             </button>
                         </div>
 
-                        <form onSubmit={handleCreate} className="p-6 space-y-4">
+                        <form onSubmit={handleCreate} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                            <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-4">
                             {formError && (
                                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
                                     {formError}
@@ -728,8 +729,9 @@ export default function AdminOmrExamsPage() {
                                     </button>
                                 </div>
                             </div>
+                            </div>
 
-                            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                            <div className="flex justify-end gap-2 px-5 sm:px-6 py-4 border-t border-slate-100 bg-white shrink-0">
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -744,7 +746,7 @@ export default function AdminOmrExamsPage() {
                                             <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Creating...
                                         </>
                                     ) : (
-                                        "Create & Configure Answer Key"
+                                        "Create & Set Answer Key"
                                     )}
                                 </Button>
                             </div>

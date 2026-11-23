@@ -42,11 +42,11 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const DEFAULT_OMR_VERSION = process.env.OMR_APP_VERSION || "0.0.4";
-const BUNDLED_ANDROID_APK_SIZE_BYTES = 63326036;
+const BUNDLED_OMR_VERSION = "0.0.5";
+const BUNDLED_ANDROID_APK_SIZE_BYTES = 63335508;
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.4: Adds 25x25mm Square Candidate Exam QR (GA2) & pure-JS jsQR dual decoding for bulletproof automatic candidate ID, adds Rejected Scripts alerts/chime & Queue re-grade workflow, and restricts OMR printing to Admins.";
+  "GenAlpha OMR Mobile App v0.0.5: Fixes exam download and sync after sign-in, adds Light/Dark/System theme mode, simplifies menus and settings, adds Show/Hide Password on sign-in, and fixes campus name display in the header.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
@@ -104,8 +104,23 @@ function getDownloadDirectories(): string[] {
   return unique;
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 function getEffectiveVersion(): string {
-  return process.env.OMR_APP_VERSION || DEFAULT_OMR_VERSION;
+  const envVer = (process.env.OMR_APP_VERSION || "").trim();
+  if (envVer && compareSemver(envVer, BUNDLED_OMR_VERSION) > 0) {
+    return envVer;
+  }
+  return BUNDLED_OMR_VERSION;
 }
 
 function formatBytes(bytes: number | null): string {

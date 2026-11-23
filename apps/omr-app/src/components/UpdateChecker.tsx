@@ -38,7 +38,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.4");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.5");
     const [isDownloading, setIsDownloading] = useState(false);
 
     const isIOS =
@@ -78,7 +78,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.4";
+            let current = currentVersion || "0.0.5";
             try {
                 current = await getVersion();
                 setCurrentVersion(current);
@@ -90,7 +90,12 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             const endpointsToTry = deduplicateEndpointUrls([
                 ENDPOINTS.version,
                 `${portalBase}/api/omr/version`,
-                ...(!IS_DEV_BUILD ? ["https://genalphaedtech.com/api/omr/version"] : []),
+                ...(!IS_DEV_BUILD
+                    ? [
+                          "https://www.genalphaedtech.com/api/omr/version",
+                          "https://genalphaedtech.com/api/omr/version",
+                      ]
+                    : []),
             ]);
 
             const fetchWithTimeout = async (url: string): Promise<VersionInfo> => {
@@ -197,10 +202,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                         </div>
                         <div>
                             <p className="font-black text-xs uppercase tracking-wider text-slate-200">
-                                GenAlpha OMR Mobile Updater
+                                App Updates
                             </p>
                             <p className="text-white font-black text-sm tracking-tight">
-                                Installed Version: v{currentVersion}
+                                Current Version: v{currentVersion}
                             </p>
                         </div>
                     </div>
@@ -254,10 +259,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                             </div>
                             <div className="space-y-1">
                                 <p className="text-sm font-black text-slate-900 uppercase tracking-wider">
-                                    Checking for New Updates...
+                                    Checking for Updates...
                                 </p>
                                 <p className="text-xs font-medium text-slate-600">
-                                    Querying release service for the latest GenAlpha OMR mobile build.
+                                    Checking if a newer version of GenAlpha OMR is available.
                                 </p>
                             </div>
                         </div>
@@ -283,10 +288,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                 </div>
                                 <div className="space-y-1">
                                     <p className="text-sm font-black text-emerald-950">
-                                        You&apos;re Running the Latest Version!
+                                        You&apos;re Up to Date!
                                     </p>
                                     <p className="text-xs font-medium text-emerald-800 leading-relaxed">
-                                        GenAlpha OMR Engine <strong>v{currentVersion}</strong> is up to date. No new update is required right now.
+                                        You are using the latest version of GenAlpha OMR (<strong>v{currentVersion}</strong>).
                                     </p>
                                 </div>
                             </div>

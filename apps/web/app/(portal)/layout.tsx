@@ -206,10 +206,20 @@ export default async function PortalLayout({
             </div>
             <div className="flex flex-col flex-1 overflow-hidden min-w-0 print:block print:overflow-visible">
                 <header className="flex h-14 items-center justify-between border-b bg-white px-3 md:px-5 shrink-0 transition-all min-w-0 gap-2 print:hidden">
-                    <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+                    <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
                         <MobileSidebar role={userRole} schoolLogoUrl={schoolLogoUrl} />
-                        <div className="flex items-center min-w-0">
-                            <span className="font-black text-primary text-sm sm:text-lg lg:text-xl tracking-tight truncate max-w-[170px] sm:max-w-[360px] lg:max-w-none">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            {schoolLogoUrl && (
+                                <div className="h-8 w-8 rounded-lg border border-slate-200 bg-white p-0.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        src={schoolLogoUrl}
+                                        alt={`${schoolName} Logo`}
+                                        className="w-full h-full object-contain"
+                                    />
+                                </div>
+                            )}
+                            <span className="font-black text-primary text-sm sm:text-lg lg:text-xl tracking-tight truncate max-w-[160px] sm:max-w-[360px] lg:max-w-none">
                                 {schoolName}
                             </span>
                         </div>
