@@ -26,6 +26,8 @@ interface ScannerCameraProps {
     expectedExam: ExpectedExamHint;
     autoCaptureEnabled?: boolean;
     onScanComplete: (result: ProcessedOmrSheetResult) => void;
+    /** Photos picked from the phone gallery (one or many). */
+    onGalleryFiles: (files: File[]) => void;
     onClose: () => void;
 }
 
@@ -49,6 +51,7 @@ export function ScannerCamera({
     expectedExam,
     autoCaptureEnabled = false,
     onScanComplete,
+    onGalleryFiles,
     onClose,
 }: ScannerCameraProps) {
     const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -78,7 +81,6 @@ export function ScannerCamera({
     const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
     const [zoomValue, setZoomValue] = useState(1);
     const [autoMode, setAutoMode] = useState(autoCaptureEnabled);
-    const [batchQueueCount, setBatchQueueCount] = useState(0);
 
     const stableFramesRef = useRef(0);
     const processingLockRef = useRef(false);
@@ -354,7 +356,7 @@ export function ScannerCamera({
         async function startCamera() {
             if (!navigator.mediaDevices?.getUserMedia) {
                 setCameraError(
-                    "Live camera API unavailable on this device. Use 'Upload / Take Photo' below to scan sheets."
+                    "The live camera is not available on this phone. Use 'Upload from Gallery' below to scan sheet photos."
                 );
                 return;
             }
@@ -395,7 +397,7 @@ export function ScannerCamera({
             } catch (err: any) {
                 setCameraError(
                     err?.message ||
-                    "Camera permission denied or unavailable. Grant Camera access or use 'Upload / Take Photo'."
+                    "Camera access was denied. Allow the camera, or use 'Upload from Gallery'."
                 );
             }
         }
@@ -564,33 +566,10 @@ export function ScannerCamera({
         }
     };
 
-    const handlePhotoUpload = async (files: FileList | null) => {
+    const handlePhotoUpload = (files: FileList | null) => {
         if (!files || files.length === 0 || processingLockRef.current) return;
-        processingLockRef.current = true;
-        setIsProcessing(true);
-        setBatchQueueCount(files.length);
-
-        let bitmap: ImageBitmap | null = null;
-        try {
-            // Process selected image cleanly (first sheet opens immediately for review)
-            const file = files[0]!;
-            setStatusBanner(`Reading ${file.name}...`);
-            bitmap = await createImageBitmap(file);
-            const frame = extractScaledRgba(bitmap, bitmap.width, bitmap.height, 2200);
-            bitmap.close();
-            bitmap = null;
-
-            await submitFrameToVisionWorker(frame, true);
-        } catch (err: any) {
-            setStatusBanner(err?.message || "Failed to decode selected photo.");
-        } finally {
-            if (bitmap) {
-                bitmap.close();
-            }
-            setBatchQueueCount(0);
-            processingLockRef.current = false;
-            setIsProcessing(false);
-        }
+        // One photo or many: the upload screen reads, grades and saves them.
+        onGalleryFiles(Array.from(files));
     };
 
     return (
@@ -657,7 +636,7 @@ export function ScannerCamera({
                         </div>
                         <p className="text-sm font-bold text-slate-100">{cameraError}</p>
                         <p className="text-xs text-slate-400">
-                            You can still take a sheet photo directly using your device camera or upload an OMR image below.
+                            You can still scan by picking one or more photos of answer sheets from your gallery below.
                         </p>
                     </div>
                 ) : (
@@ -723,11 +702,11 @@ export function ScannerCamera({
             <div className="px-4 py-4 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 <label className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0">
                     <ImagePlus className="h-4 w-4 text-slate-200" />
-                    <span>{batchQueueCount > 0 ? "Reading..." : "Photo / Gallery"}</span>
+                    <span>Upload from Gallery</span>
                     <input
                         type="file"
                         accept="image/*"
-                        capture="environment"
+                        multiple
                         onChange={(e) => {
                             handlePhotoUpload(e.target.files);
                             e.target.value = "";

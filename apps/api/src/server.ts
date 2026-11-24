@@ -17,7 +17,7 @@ dotenv.config();
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 3001;
-const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.6";
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.7";
 
 const allowedCorsOrigins = (process.env.CORS_ALLOWED_ORIGINS || "")
     .split(",")

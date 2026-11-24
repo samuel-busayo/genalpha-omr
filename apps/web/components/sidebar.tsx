@@ -54,11 +54,11 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
             ]
         },
         {
-            name: "OMR Oversight",
+            name: "OMR Examination Hub",
             icon: ScanLine,
             children: [
                 { name: "OMR Examinations", href: "/director/exams" },
-                { name: "Results & Conflicts", href: "/director/results" },
+                { name: "Exam Results & Review", href: "/director/results" },
             ]
         },
         {
@@ -91,12 +91,12 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
             ]
         },
         {
-            name: "OMR Assessment Hub",
+            name: "OMR Examination Hub",
             icon: ScanLine,
             children: [
                 { name: "OMR Examinations", href: "/admin/exams" },
                 { name: "Offline Exam Packs", href: "/admin/packages" },
-                { name: "Results & Review Queue", href: "/admin/results" },
+                { name: "Exam Results & Review", href: "/admin/results" },
             ]
         },
         {

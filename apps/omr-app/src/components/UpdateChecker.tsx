@@ -38,7 +38,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.6");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.7");
     const [isDownloading, setIsDownloading] = useState(false);
 
     const isIOS =
@@ -78,7 +78,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.6";
+            let current = currentVersion || "0.0.7";
             try {
                 current = await getVersion();
                 setCurrentVersion(current);

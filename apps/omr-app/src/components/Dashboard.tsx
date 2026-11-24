@@ -11,6 +11,7 @@ import {
     CloudUpload,
     FileCheck2,
     History,
+    ImagePlus,
     LogOut,
     Monitor,
     Moon,
@@ -50,10 +51,12 @@ import {
     syncOmrPackages,
 } from "../lib/omrSync";
 import { OmrExamPackage, gradeCandidateOmrSheet } from "../lib/omr/ScoringEngine";
-import type { ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
+import type { ExpectedExamHint, ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
+import { SaveSheetParams, computeScanProgress } from "../lib/omr/galleryBatch";
 import { QuestionAnalysisGrid } from "./QuestionAnalysisGrid";
 import { ScannerCamera } from "./ScannerCamera";
 import { ScanReviewModal } from "./ScanReviewModal";
+import { GalleryBatchScanner } from "./GalleryBatchScanner";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
 import { DevServerConfig } from "./DevServerConfig";
 import { IS_DEV_BUILD, resolvePortalAssetUrl } from "../lib/config";
@@ -122,7 +125,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.6");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.7");
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
     const hasAutoSyncedRef = useRef(false);
 
@@ -139,6 +142,7 @@ export function Dashboard({
 
     // Camera + Scan Review State
     const [showCamera, setShowCamera] = useState(false);
+    const [galleryFiles, setGalleryFiles] = useState<File[] | null>(null);
     const [pendingReviewScan, setPendingReviewScan] =
         useState<ProcessedOmrSheetResult | null>(null);
     const [lastGradedSheet, setLastGradedSheet] =
@@ -311,13 +315,13 @@ export function Dashboard({
     const pendingSheets = useMemo(() => sheets.filter((s) => !s.synced), [sheets]);
     const syncedSheets = useMemo(() => sheets.filter((s) => s.synced), [sheets]);
 
-    const gradedCountByExam = useMemo(() => {
-        const map = new Map<string, number>();
-        for (const s of sheets) {
-            map.set(s.examId, (map.get(s.examId) || 0) + 1);
+    const scanProgressByExam = useMemo(() => {
+        const map = new Map<string, { scanned: number; total: number; complete: boolean }>();
+        for (const exam of exams) {
+            map.set(exam.id, computeScanProgress(exam, sheets, rejectedSheets));
         }
         return map;
-    }, [sheets]);
+    }, [exams, sheets, rejectedSheets]);
 
     const filteredExams = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
@@ -379,16 +383,11 @@ export function Dashboard({
         });
     };
 
-    const handleConfirmReviewSave = async (params: {
-        studentId?: string;
-        studentIdentifier: string;
-        studentName: string;
-        sheetBarcode?: string;
-        answers: Record<string, string[]>;
-        averageConfidence: number;
-        flaggedQuestions: number[];
-        isManualOverride: boolean;
-    }) => {
+    const saveSheetRecord = async (
+        params: SaveSheetParams,
+        scan: ProcessedOmrSheetResult | null,
+        pushNow: boolean
+    ) => {
         if (!selectedExam) return;
 
         const scored = gradeCandidateOmrSheet(params.answers, selectedExam);
@@ -402,7 +401,7 @@ export function Dashboard({
             studentName: params.studentName,
             ...(params.sheetBarcode ? { sheetBarcode: params.sheetBarcode } : {}),
             answers: scored.answers,
-            extractedAnswers: pendingReviewScan?.answers || scored.answers,
+            extractedAnswers: scan?.answers || scored.answers,
             rawScore: scored.rawScore,
             totalMarks: scored.totalMarks,
             maxScore: scored.maxScore,
@@ -418,14 +417,14 @@ export function Dashboard({
                 scored.flaggedForReview || params.flaggedQuestions.length > 0,
             flaggedQuestions: params.flaggedQuestions,
             isManualOverride: params.isManualOverride,
-            scanMetadata: pendingReviewScan
+            scanMetadata: scan
                 ? {
                     scannedExamCode:
-                        pendingReviewScan.qrPayload?.examCode || selectedExam.examCode,
-                    perspectiveScore: pendingReviewScan.perspectiveScore,
-                    isUpsideDownFixed: pendingReviewScan.isUpsideDownFixed,
-                    lighting: pendingReviewScan.lighting.recommendation,
-                    sharpness: pendingReviewScan.blur.sharpnessScore,
+                        scan.qrPayload?.examCode || selectedExam.examCode,
+                    perspectiveScore: scan.perspectiveScore,
+                    isUpsideDownFixed: scan.isUpsideDownFixed,
+                    lighting: scan.lighting.recommendation,
+                    sharpness: scan.blur.sharpnessScore,
                 }
                 : {
                     scannedExamCode: selectedExam.examCode,
@@ -443,6 +442,8 @@ export function Dashboard({
         prevRejectedIdsRef.current = new Set(remainingRejected.map((r) => r.id));
         setLastGradedSheet(newSheet);
         setPendingReviewScan(null);
+
+        if (!pushNow) return;
 
         if (isOnline) {
             const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
@@ -481,6 +482,55 @@ export function Dashboard({
             });
         }
     };
+
+    const handleConfirmReviewSave = (params: SaveSheetParams) =>
+        saveSheetRecord(params, pendingReviewScan, true);
+
+    const handleGalleryClosed = async (savedCount: number) => {
+        setGalleryFiles(null);
+        if (savedCount <= 0) return;
+
+        if (!isOnline) {
+            setBannerMsg({
+                text: `${savedCount} sheet(s) saved on this device. They will upload when you are back online.`,
+                tone: "info",
+            });
+            return;
+        }
+
+        const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
+        const [refreshed, postPushRejected] = await Promise.all([
+            getLocalGradedSheets(examiner.schoolId),
+            getLocalRejectedScripts(examiner.schoolId),
+        ]);
+        setSheets(refreshed);
+        setRejectedSheets(postPushRejected);
+        prevRejectedIdsRef.current = new Set(postPushRejected.map((r) => r.id));
+
+        const problems = pushRes.failedCount + pushRes.conflictsCount;
+        setBannerMsg({
+            text:
+                problems > 0
+                    ? `${savedCount} sheet(s) saved. ${pushRes.failedCount} could not upload yet and ${pushRes.conflictsCount} need a check — see the Results tab.`
+                    : `${savedCount} sheet(s) saved and uploaded to the portal.`,
+            tone: problems > 0 ? "warn" : "success",
+        });
+    };
+
+    const buildExpectedExam = (exam: OmrExamPackage): ExpectedExamHint => ({
+        examId: exam.id,
+        examCode: exam.examCode,
+        examTitle: exam.title,
+        totalQuestions: exam.totalQuestions,
+        optionsCount: exam.optionsCount,
+        markingMode: exam.markingMode,
+        validStudentBarcodes: (exam.students || [])
+            .map((s) => s.sheetBarcode)
+            .filter((b): b is string => Boolean(b)),
+        gridStartYPage1Mm: exam.layoutConfig?.sheetGeometry?.gridStartYPage1Mm,
+        availHeightPage1Mm: exam.layoutConfig?.sheetGeometry?.availHeightPage1Mm,
+        infoYMm: exam.layoutConfig?.sheetGeometry?.infoYMm,
+    });
 
     const handleVerifyManualBarcode = (rawCode?: string) => {
         if (!selectedExam) return;
@@ -772,7 +822,7 @@ export function Dashboard({
                             ) : (
                                 <div className="space-y-3">
                                     {filteredExams.map((exam) => {
-                                        const localCount = gradedCountByExam.get(exam.id) || 0;
+                                        const progress = scanProgressByExam.get(exam.id);
                                         return (
                                             <div
                                                 key={exam.id}
@@ -795,6 +845,12 @@ export function Dashboard({
                                                             {exam.isAssignedToMe && (
                                                                 <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase">
                                                                     Assigned to You
+                                                                </span>
+                                                            )}
+                                                            {progress?.complete && (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase">
+                                                                    <CheckCircle2 className="h-3 w-3" />
+                                                                    Scanning Completed
                                                                 </span>
                                                             )}
                                                         </div>
@@ -842,8 +898,14 @@ export function Dashboard({
                                                         <div className="text-[10px] font-bold text-slate-400 uppercase">
                                                             Scanned
                                                         </div>
-                                                        <div className="text-xs font-black text-primary">
-                                                            {localCount}
+                                                        <div
+                                                            className={`text-xs font-black ${
+                                                                progress?.complete
+                                                                    ? "text-emerald-600"
+                                                                    : "text-primary"
+                                                            }`}
+                                                        >
+                                                            {progress?.scanned ?? 0}/{progress?.total ?? 0}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -943,13 +1005,39 @@ export function Dashboard({
                                             Scan Paper Sheet with Camera
                                         </button>
 
+                                        <label className="w-full h-12 rounded-2xl bg-white border-2 border-primary/30 text-primary text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-transform">
+                                            <ImagePlus className="h-4 w-4" />
+                                            Upload Sheet Photos from Gallery
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                multiple
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    const picked = Array.from(e.target.files || []);
+                                                    e.target.value = "";
+                                                    if (picked.length > 0) setGalleryFiles(picked);
+                                                }}
+                                            />
+                                        </label>
+                                        <p className="text-[11px] text-slate-500 text-center -mt-1">
+                                            Pick one photo to check it, or many photos to scan them all at once.
+                                        </p>
+
+                                        {scanProgressByExam.get(selectedExam.id)?.complete && (
+                                            <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-black text-emerald-800">
+                                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                                Scanning Completed — every student has been scanned.
+                                            </div>
+                                        )}
+
                                         <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                                             <span>
-                                                Graded locally:{" "}
+                                                Scanned:{" "}
                                                 <strong className="text-slate-900">
-                                                    {gradedCountByExam.get(selectedExam.id) || 0}
+                                                    {scanProgressByExam.get(selectedExam.id)?.scanned ?? 0}
                                                 </strong>{" "}
-                                                / {selectedExam.students?.length || 0} candidates
+                                                / {selectedExam.students?.length || 0} students
                                             </span>
                                             <span className="font-mono">
                                                 Pass: {selectedExam.passingScore}%
@@ -1664,27 +1752,28 @@ export function Dashboard({
             {/* Live Camera Scanner Modal */}
             {showCamera && selectedExam && (
                 <ScannerCamera
-                    expectedExam={{
-                        examId: selectedExam.id,
-                        examCode: selectedExam.examCode,
-                        examTitle: selectedExam.title,
-                        totalQuestions: selectedExam.totalQuestions,
-                        optionsCount: selectedExam.optionsCount,
-                        markingMode: selectedExam.markingMode,
-                        validStudentBarcodes: (selectedExam.students || [])
-                            .map((s) => s.sheetBarcode)
-                            .filter((b): b is string => Boolean(b)),
-                        gridStartYPage1Mm:
-                            selectedExam.layoutConfig?.sheetGeometry?.gridStartYPage1Mm,
-                        availHeightPage1Mm:
-                            selectedExam.layoutConfig?.sheetGeometry?.availHeightPage1Mm,
-                        infoYMm: selectedExam.layoutConfig?.sheetGeometry?.infoYMm,
-                    }}
+                    expectedExam={buildExpectedExam(selectedExam)}
                     onScanComplete={(res) => {
                         setShowCamera(false);
                         setPendingReviewScan(res);
                     }}
+                    onGalleryFiles={(files) => {
+                        setShowCamera(false);
+                        setGalleryFiles(files);
+                    }}
                     onClose={() => setShowCamera(false)}
+                />
+            )}
+
+            {/* Gallery Upload (one photo or many) */}
+            {galleryFiles && selectedExam && (
+                <GalleryBatchScanner
+                    files={galleryFiles}
+                    exam={selectedExam}
+                    expectedExam={buildExpectedExam(selectedExam)}
+                    existingSheets={sheets}
+                    onSaveSheet={(params, scan) => saveSheetRecord(params, scan, false)}
+                    onClose={handleGalleryClosed}
                 />
             )}
 

@@ -8,10 +8,8 @@ import {
     ChevronRight,
     Save,
     PackageCheck,
-    CheckCircle2,
     Loader2,
     QrCode,
-    ScanLine,
     Upload,
     Download,
     FileSpreadsheet,
@@ -26,9 +24,7 @@ import {
     getOmrExamDetail,
     updateOmrAnswerKey,
     updateOmrExamMarkingMode,
-    publishOmrExamAndGeneratePackage,
     toggleOmrExamPublishStatus,
-    gradeAndSyncStudentOmrSheet,
     generateOmrAnswerKeySample,
     uploadOmrAnswerKeyFile,
 } from "@/app/actions/omr";
@@ -66,8 +62,6 @@ export default function OmrExamDetailPage() {
     const params = useParams();
     const examId = params?.id as string;
     const fileInputRef = useRef<HTMLInputElement | null>(null);
-    const barcodeInputRef = useRef<HTMLInputElement | null>(null);
-    const barcodeImageInputRef = useRef<HTMLInputElement | null>(null);
 
     const [loading, setLoading] = useState(true);
     const [isPending, startTransition] = useTransition();
@@ -81,7 +75,7 @@ export default function OmrExamDetailPage() {
     const [students, setStudents] = useState<any[]>([]);
     const [studentSheets, setStudentSheets] = useState<any[]>([]);
     const [previewStudentIndex, setPreviewStudentIndex] = useState(0);
-    const [schoolName, setSchoolName] = useState("GenAlpha OMR Institution");
+    const [schoolName, setSchoolName] = useState("GenAlpha OMR School");
     const [schoolInfo, setSchoolInfo] = useState<{
         address?: string;
         email?: string;
@@ -92,35 +86,10 @@ export default function OmrExamDetailPage() {
         themeSecondary?: string;
     }>({});
     const [answerKey, setAnswerKey] = useState<Record<string, string[]>>({});
-    const [activeTab, setActiveTab] = useState<"answer-key" | "sheet-preview" | "simulator">("answer-key");
+    const [activeTab, setActiveTab] = useState<"answer-key" | "sheet-preview">("answer-key");
     const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-    // Web OMR Sheet Grader state
-    const [simStudentId, setSimStudentId] = useState("");
-    const [simStudentIdentifier, setSimStudentIdentifier] = useState("");
-    const [simAnswers, setSimAnswers] = useState<Record<string, string[]>>({});
-    const [scanBarcodeInput, setScanBarcodeInput] = useState("");
-    const [verifiedSheet, setVerifiedSheet] = useState<any | null>(null);
-    const [barcodeError, setBarcodeError] = useState<string | null>(null);
-    const [scanningImageBarcode, setScanningImageBarcode] = useState(false);
-
-    const findGradedItemForCandidate = (
-        resultItems: any[],
-        studentId: string,
-        studentIdentifier: string
-    ) => {
-        const cleanIdent = (studentIdentifier || "").trim().toLowerCase();
-        return (
-            (resultItems || []).find(
-                (ri: any) =>
-                    (studentId && ri.studentId === studentId) ||
-                    (cleanIdent &&
-                        String(ri.studentIdentifier || "").trim().toLowerCase() === cleanIdent)
-            ) || null
-        );
-    };
-
-    const loadDetail = async (preserveSelectedStudent = false) => {
+    const loadDetail = async () => {
         setLoading(true);
         const res = await getOmrExamDetail(examId);
         if (res.success && res.exam) {
@@ -130,45 +99,18 @@ export default function OmrExamDetailPage() {
             if (res.schoolName) setSchoolName(res.schoolName);
             if (res.schoolInfo) setSchoolInfo(res.schoolInfo);
             setAnswerKey(res.exam.answerKey || {});
-
-            if (res.exam.markingMode === "AUTOMATIC" && !preserveSelectedStudent) {
-                setSimStudentId("");
-                setSimStudentIdentifier("");
-                setSimAnswers({});
-                setVerifiedSheet(null);
-            } else {
-                const targetStudentId =
-                    preserveSelectedStudent && simStudentId
-                        ? simStudentId
-                        : res.students?.[0]?.id || "";
-                const targetIdentifier =
-                    preserveSelectedStudent && simStudentIdentifier
-                        ? simStudentIdentifier
-                        : res.students?.[0]?.admissionNumber || "";
-
-                setSimStudentId(targetStudentId);
-                setSimStudentIdentifier(targetIdentifier);
-
-                // Only load bubbles if this candidate's sheet has already been graded; otherwise keep blank {}
-                const existingGraded = findGradedItemForCandidate(
-                    res.exam.resultItems || [],
-                    targetStudentId,
-                    targetIdentifier
-                );
-                setSimAnswers(existingGraded ? existingGraded.answers || {} : {});
-            }
         }
         setLoading(false);
     };
 
     useEffect(() => {
-        if (examId) loadDetail(false);
+        if (examId) loadDetail();
     }, [examId]);
 
     if (loading) {
         return (
             <div className="p-16 flex items-center justify-center text-slate-500 font-bold">
-                <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading OMR Examination Workspace...
+                <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading exam details...
             </div>
         );
     }
@@ -176,7 +118,7 @@ export default function OmrExamDetailPage() {
     if (!exam) {
         return (
             <div className="p-12 bg-white rounded-3xl border border-slate-200 text-center space-y-3">
-                <div className="text-base font-black text-slate-900">OMR Examination Not Found</div>
+                <div className="text-base font-black text-slate-900">Exam Not Found</div>
                 <Button asChild variant="outline" size="sm">
                     <Link href="/admin/exams">Back to OMR Exams</Link>
                 </Button>
@@ -210,10 +152,7 @@ export default function OmrExamDetailPage() {
         OmrSheetCandidate & { studentId: string; status: string; gradedAt: string | null }
     > = students.map((st: any) => {
         const sh = sheetByStudentId.get(st.id);
-        const fullName =
-            sh?.studentName ||
-            st.fullName ||
-            st.admissionNumber;
+        const fullName = sh?.studentName || st.fullName || st.admissionNumber;
         return {
             studentId: st.id,
             fullName,
@@ -236,6 +175,7 @@ export default function OmrExamDetailPage() {
         try {
             const payload = encodeOmrCandidateQrPayload({
                 examCode: exam.examCode,
+                examId: exam.id,
                 studentIdentifier: previewCandidate.admissionNumber,
                 studentBarcode: previewCandidate.barcode,
             });
@@ -246,29 +186,13 @@ export default function OmrExamDetailPage() {
         }
     })();
 
-    const currentCandidateGradedItem = findGradedItemForCandidate(
-        exam.resultItems || [],
-        simStudentId,
-        simStudentIdentifier
-    );
-
-    const toggleOption = (qNum: number, opt: string, target: "key" | "sim" = "key") => {
+    const toggleOption = (qNum: number, opt: string) => {
         const key = String(qNum);
-        if (target === "key") {
-            setAnswerKey((prev) => {
-                const current = prev[key] || [];
-                const next = current.includes(opt) ? current.filter((x) => x !== opt) : [opt];
-                return { ...prev, [key]: next };
-            });
-        } else {
-            setSimAnswers((prev) => {
-                const current = prev[key] || [];
-                const next = current.includes(opt)
-                    ? current.filter((x) => x !== opt)
-                    : [...current, opt];
-                return { ...prev, [key]: next };
-            });
-        }
+        setAnswerKey((prev) => {
+            const current = prev[key] || [];
+            const next = current.includes(opt) ? current.filter((x) => x !== opt) : [opt];
+            return { ...prev, [key]: next };
+        });
     };
 
     const handleSaveAnswerKey = () => {
@@ -276,10 +200,10 @@ export default function OmrExamDetailPage() {
         startTransition(async () => {
             const res = await updateOmrAnswerKey(exam.id, answerKey);
             if (res.success) {
-                setStatusMessage({ type: "success", text: "Answer Key saved successfully." });
-                await loadDetail(true);
+                setStatusMessage({ type: "success", text: "Correct answers saved." });
+                await loadDetail();
             } else {
-                setStatusMessage({ type: "error", text: res.error || "Failed to save answer key." });
+                setStatusMessage({ type: "error", text: res.error || "Could not save answers." });
             }
         });
     };
@@ -292,7 +216,7 @@ export default function OmrExamDetailPage() {
             if (!res.success || !res.base64 || !res.fileName) {
                 setStatusMessage({
                     type: "error",
-                    text: res.error || `Failed to generate .${format} sample template.`,
+                    text: res.error || "Could not download the sample file.",
                 });
                 return;
             }
@@ -313,7 +237,7 @@ export default function OmrExamDetailPage() {
         } catch (err: any) {
             setStatusMessage({
                 type: "error",
-                text: err?.message || "Failed to download sample template.",
+                text: err?.message || "Could not download sample file.",
             });
         } finally {
             setDownloadingFormat(null);
@@ -329,7 +253,7 @@ export default function OmrExamDetailPage() {
             if (!res.success) {
                 setStatusMessage({
                     type: "error",
-                    text: res.error || "Failed to update marking mode.",
+                    text: res.error || "Could not change answer sheet mode.",
                 });
                 return;
             }
@@ -337,14 +261,14 @@ export default function OmrExamDetailPage() {
                 type: "success",
                 text:
                     nextMode === "AUTOMATIC"
-                        ? `Switched to Automatic Marking Mode (${res.sheetsCount} dedicated student barcode sheets ready).`
-                        : "Switched to Manual Marking Mode (generic candidate sheets).",
+                        ? `Switched to Automatic Mode (${res.sheetsCount} personalized student sheets ready to print).`
+                        : "Switched to Manual Mode (blank student details on printed sheets).",
             });
-            await loadDetail(false);
+            await loadDetail();
         } catch (err: any) {
             setStatusMessage({
                 type: "error",
-                text: err?.message || "Failed to switch marking mode.",
+                text: err?.message || "Could not switch answer sheet mode.",
             });
         } finally {
             setUpdatingMode(false);
@@ -371,12 +295,12 @@ export default function OmrExamDetailPage() {
             });
             setStatusMessage({
                 type: "success",
-                text: `Exported OMR Bubble Sheet PDF (${fileName}).`,
+                text: `Downloaded OMR Answer Sheet (${fileName}).`,
             });
         } catch (err: any) {
             setStatusMessage({
                 type: "error",
-                text: err?.message || "Failed to export OMR sheet PDF.",
+                text: err?.message || "Could not download OMR sheet PDF.",
             });
         } finally {
             setExportingPdf(false);
@@ -403,12 +327,12 @@ export default function OmrExamDetailPage() {
             );
             setStatusMessage({
                 type: "success",
-                text: `Exported ${candidatesPayload.length} dedicated Automatic Marking OMR sheets (${fileName}).`,
+                text: `Downloaded all ${candidatesPayload.length} student answer sheets (${fileName}).`,
             });
         } catch (err: any) {
             setStatusMessage({
                 type: "error",
-                text: err?.message || "Failed to export batch student OMR sheets.",
+                text: err?.message || "Could not download student answer sheets.",
             });
         } finally {
             setExportingBatchPdf(false);
@@ -429,7 +353,7 @@ export default function OmrExamDetailPage() {
             if (!res.success || !res.answerKey) {
                 setStatusMessage({
                     type: "error",
-                    text: res.error || "Failed to parse uploaded Answer Key file.",
+                    text: res.error || "Could not read answers from the uploaded file.",
                 });
                 return;
             }
@@ -437,17 +361,18 @@ export default function OmrExamDetailPage() {
             setAnswerKey(res.answerKey);
             const missingNote =
                 res.missingQuestions && res.missingQuestions.length > 0
-                    ? ` (Unset questions: ${res.missingQuestions.slice(0, 10).join(", ")}${res.missingQuestions.length > 10 ? "..." : ""
-                    })`
+                    ? ` (Missing questions: ${res.missingQuestions.slice(0, 10).join(", ")}${
+                          res.missingQuestions.length > 10 ? "..." : ""
+                      })`
                     : "";
             setStatusMessage({
                 type: "success",
-                text: `Bulk Answer Key uploaded & saved: ${res.matchedCount} of ${res.totalQuestions} questions populated from "${file.name}".${missingNote}`,
+                text: `Saved ${res.matchedCount} of ${res.totalQuestions} answers from "${file.name}".${missingNote}`,
             });
         } catch (err: any) {
             setStatusMessage({
                 type: "error",
-                text: err?.message || "Error uploading Answer Key file.",
+                text: err?.message || "Error uploading answer file.",
             });
         } finally {
             setUploadingKey(false);
@@ -468,135 +393,15 @@ export default function OmrExamDetailPage() {
                 setStatusMessage({
                     type: "success",
                     text: nextPublished
-                        ? `Exam PUBLISHED & Signed Package v${(res as any).version}.omrpkg generated (SHA-256: ${(res as any).packageHash?.substring(0, 12)}...).`
-                        : "Exam UNPUBLISHED — hidden from Examiners and Mobile App until re-published.",
+                        ? `Exam published! Examiners can now download and mark this exam in the mobile app (Pack v${(res as any).version}).`
+                        : "Exam unpublished. It is now hidden from examiners until you publish it again.",
                 });
-                await loadDetail(true);
+                await loadDetail();
             } else {
                 setStatusMessage({
                     type: "error",
-                    text: res.error || "Failed to update publish status.",
+                    text: res.error || "Could not update exam publish status.",
                 });
-            }
-        });
-    };
-
-    const handleVerifyBarcode = (rawValue?: string) => {
-        const clean = (rawValue !== undefined ? rawValue : scanBarcodeInput).trim().toUpperCase();
-        setBarcodeError(null);
-        if (!clean) {
-            setBarcodeError("Scan or enter a student OMR sheet barcode.");
-            setVerifiedSheet(null);
-            return;
-        }
-        const matched = studentSheets.find(
-            (sh: any) => String(sh.barcode || "").trim().toUpperCase() === clean
-        );
-        if (!matched) {
-            setVerifiedSheet(null);
-            setSimStudentId("");
-            setSimStudentIdentifier("");
-            setSimAnswers({});
-            setBarcodeError(
-                `No issued OMR sheet matches barcode "${clean}" for exam ${exam.examCode}.`
-            );
-            return;
-        }
-        setScanBarcodeInput(matched.barcode);
-        setVerifiedSheet(matched);
-        setSimStudentId(matched.studentId);
-        setSimStudentIdentifier(matched.studentIdentifier);
-        const existing = findGradedItemForCandidate(
-            exam.resultItems || [],
-            matched.studentId,
-            matched.studentIdentifier
-        );
-        setSimAnswers(existing ? existing.answers || {} : {});
-    };
-
-    const handleBarcodeImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        setBarcodeError(null);
-        setScanningImageBarcode(true);
-        try {
-            const DetectorCtor = (window as any).BarcodeDetector;
-            if (!DetectorCtor) {
-                setBarcodeError(
-                    "Automatic browser image barcode decoding is unavailable in this browser. Use a handheld barcode scanner or type/paste the barcode below."
-                );
-                return;
-            }
-            const detector = new DetectorCtor({ formats: ["code_128", "qr_code"] });
-            const bitmap = await createImageBitmap(file);
-            try {
-                const detections = await detector.detect(bitmap);
-                const code = detections?.[0]?.rawValue;
-                if (!code) {
-                    setBarcodeError(
-                        `No readable Code-128 barcode found in "${file.name}". Type the barcode text printed under the bars or use a handheld scanner.`
-                    );
-                    return;
-                }
-                handleVerifyBarcode(String(code));
-            } finally {
-                bitmap.close();
-            }
-        } catch (err: any) {
-            setBarcodeError(err?.message || "Failed to decode barcode from image.");
-        } finally {
-            setScanningImageBarcode(false);
-            if (barcodeImageInputRef.current) {
-                barcodeImageInputRef.current.value = "";
-            }
-        }
-    };
-
-    const handleSimulateGrade = () => {
-        if (isAutomaticMode && !verifiedSheet) {
-            setStatusMessage({
-                type: "error",
-                text: "Scan and verify a student's OMR sheet barcode before grading.",
-            });
-            return;
-        }
-        if (!simStudentIdentifier.trim()) {
-            setStatusMessage({ type: "error", text: "Please enter or select a candidate admission number." });
-            return;
-        }
-        setStatusMessage(null);
-        startTransition(async () => {
-            const res = await gradeAndSyncStudentOmrSheet({
-                examId: exam.id,
-                studentId: simStudentId || undefined,
-                studentIdentifier: simStudentIdentifier.trim(),
-                sheetBarcode: isAutomaticMode && verifiedSheet ? verifiedSheet.barcode : undefined,
-                answers: simAnswers,
-            });
-            if (res.success && res.scored) {
-                const candidateLabel = res.studentName
-                    ? `${res.studentName} (${res.studentIdentifier || simStudentIdentifier})`
-                    : res.studentIdentifier || simStudentIdentifier;
-                setStatusMessage({
-                    type: "success",
-                    text: res.conflictCreated
-                        ? `Duplicate scan mismatch detected for ${candidateLabel}! Added to Conflict Resolution Queue.`
-                        : `Graded ${candidateLabel}: Score ${res.scored.rawScore}/${res.scored.totalMarks} (${res.scored.percentage}%) — Correct: ${res.scored.correctCount}, Wrong: ${res.scored.wrongCount}, Blank: ${res.scored.blankCount}, Invalid: ${res.scored.invalidCount}`,
-                });
-                if (isAutomaticMode) {
-                    setScanBarcodeInput("");
-                    setVerifiedSheet(null);
-                    setBarcodeError(null);
-                    setSimStudentId("");
-                    setSimStudentIdentifier("");
-                    setSimAnswers({});
-                    await loadDetail(false);
-                    setTimeout(() => barcodeInputRef.current?.focus(), 60);
-                } else {
-                    await loadDetail(true);
-                }
-            } else {
-                setStatusMessage({ type: "error", text: res.error || "Failed to grade sheet." });
             }
         });
     };
@@ -618,17 +423,18 @@ export default function OmrExamDetailPage() {
                             {exam.examCode}
                         </span>
                         <span
-                            className={`text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full ${exam.status === "PUBLISHED"
+                            className={`text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                                exam.status === "PUBLISHED"
                                     ? "bg-emerald-100 text-emerald-800"
                                     : "bg-amber-100 text-amber-800"
-                                }`}
+                            }`}
                         >
-                            {exam.status}
+                            {exam.status === "PUBLISHED" ? "Published" : "Draft"}
                         </span>
                         <div
                             className="inline-flex items-center p-0.5 rounded-full bg-slate-100 border border-slate-200"
                             role="group"
-                            aria-label="OMR Marking Mode"
+                            aria-label="Answer Sheet Mode"
                         >
                             <button
                                 type="button"
@@ -640,7 +446,7 @@ export default function OmrExamDetailPage() {
                                         : "text-slate-600 hover:text-slate-900"
                                 }`}
                             >
-                                Manual Marking Mode
+                                Manual Mode
                             </button>
                             <button
                                 type="button"
@@ -657,16 +463,16 @@ export default function OmrExamDetailPage() {
                                 ) : (
                                     <QrCode className="h-2.5 w-2.5" />
                                 )}
-                                Automatic Marking Mode
+                                Automatic Mode
                             </button>
                         </div>
                     </div>
                     <p className="text-xs text-slate-500 font-medium">
                         {exam.subject?.name} • {exam.class?.name}
                         {exam.classArm?.name ? ` (${exam.classArm.name})` : ""} •{" "}
-                        {exam.sessionName || exam.session?.name || "Active Session"} •{" "}
+                        {exam.sessionName || exam.session?.name || "Current Session"} •{" "}
                         {exam.termName || "First Term"} • Time Allowed: {formatOmrDuration(exam.durationMinutes)} •{" "}
-                        {exam.totalQuestions} Questions ({exam.optionsCount} Options) • {students.length} Enrolled Candidates
+                        {exam.totalQuestions} Questions ({exam.optionsCount} Choices) • {students.length} Students in Class
                     </p>
                 </div>
 
@@ -678,7 +484,7 @@ export default function OmrExamDetailPage() {
                         disabled={isPending}
                         className="rounded-xl font-bold text-xs h-10 px-4"
                     >
-                        <Save className="h-4 w-4 mr-1.5" /> Save Answer Key
+                        <Save className="h-4 w-4 mr-1.5" /> Save Answers
                     </Button>
                     {exam.status === "PUBLISHED" ? (
                         <>
@@ -702,7 +508,7 @@ export default function OmrExamDetailPage() {
                                 ) : (
                                     <PackageCheck className="h-4 w-4 mr-1.5" />
                                 )}
-                                Republish .omrpkg
+                                Update Published Exam
                             </Button>
                         </>
                     ) : (
@@ -717,7 +523,7 @@ export default function OmrExamDetailPage() {
                             ) : (
                                 <PackageCheck className="h-4 w-4 mr-1.5" />
                             )}
-                            Publish & Sign .omrpkg
+                            Publish Exam for Marking
                         </Button>
                     )}
                 </div>
@@ -725,10 +531,11 @@ export default function OmrExamDetailPage() {
 
             {statusMessage && (
                 <div
-                    className={`p-4 rounded-2xl border text-xs sm:text-sm font-bold flex items-center justify-between print:hidden ${statusMessage.type === "success"
+                    className={`p-4 rounded-2xl border text-xs sm:text-sm font-bold flex items-center justify-between print:hidden ${
+                        statusMessage.type === "success"
                             ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                             : "bg-rose-50 border-rose-200 text-rose-800"
-                        }`}
+                    }`}
                 >
                     <span>{statusMessage.text}</span>
                     <button
@@ -741,54 +548,46 @@ export default function OmrExamDetailPage() {
                 </div>
             )}
 
-            {/* Tabs */}
-            <div className="flex items-center gap-2 border-b border-slate-200 pb-3 print:hidden">
+            {/* Tabs (2 Sub-sections) */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 print:hidden">
                 <button
                     type="button"
                     onClick={() => setActiveTab("answer-key")}
-                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${activeTab === "answer-key"
+                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
+                        activeTab === "answer-key"
                             ? "bg-primary text-white shadow-xs"
                             : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                        }`}
+                    }`}
                 >
-                    1. Answer Key Grid ({configuredQuestionsCount}/{exam.totalQuestions} Set)
+                    1. Answer Key ({configuredQuestionsCount}/{exam.totalQuestions} Set)
                 </button>
                 <button
                     type="button"
                     onClick={() => setActiveTab("sheet-preview")}
-                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${activeTab === "sheet-preview"
+                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
+                        activeTab === "sheet-preview"
                             ? "bg-primary text-white shadow-xs"
                             : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                        }`}
+                    }`}
                 >
-                    2. Printable OMR Bubble Sheet
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setActiveTab("simulator")}
-                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${activeTab === "simulator"
-                            ? "bg-primary text-white shadow-xs"
-                            : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                        }`}
-                >
-                    3. Web OMR Sheet Grader ({exam.resultItems?.length || 0} Graded)
+                    2. Printable Answer Sheet
                 </button>
             </div>
 
-            {/* TAB 1: ANSWER KEY GRID & BULK UPLOAD */}
+            {/* TAB 1: ANSWER KEY GRID & FILE UPLOAD */}
             {activeTab === "answer-key" && (
                 <div className="space-y-4">
-                    {/* Bulk Upload & Sample Download Card */}
+                    {/* Upload Answers from File Card */}
                     <Card className="rounded-3xl border-slate-200 bg-white shadow-xs">
                         <CardHeader className="border-b border-slate-100 bg-slate-50/50 px-6 py-4">
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                                 <div>
                                     <CardTitle className="text-sm font-black text-slate-900 flex items-center gap-2">
                                         <Upload className="h-4 w-4 text-indigo-600" />
-                                        Bulk Upload Answer Key (.xlsx, .txt, .doc / .docx)
+                                        Upload Answers from a File (Excel, Word, or Text)
                                     </CardTitle>
                                     <CardDescription className="text-xs mt-0.5">
-                                        Download a pre-formatted sample template for this {exam.totalQuestions}-question exam, fill in your answers, and upload to populate the grid automatically.
+                                        Download a sample file for this {exam.totalQuestions}-question exam, fill in the correct answers, and upload it here.
                                     </CardDescription>
                                 </div>
 
@@ -809,7 +608,7 @@ export default function OmrExamDetailPage() {
                                         ) : (
                                             <FileSpreadsheet className="h-3.5 w-3.5 mr-1 text-emerald-600" />
                                         )}
-                                        Sample .xlsx
+                                        Excel Sample
                                     </Button>
                                     <Button
                                         type="button"
@@ -824,7 +623,7 @@ export default function OmrExamDetailPage() {
                                         ) : (
                                             <FileText className="h-3.5 w-3.5 mr-1 text-slate-600" />
                                         )}
-                                        Sample .txt
+                                        Text Sample
                                     </Button>
                                     <Button
                                         type="button"
@@ -839,7 +638,7 @@ export default function OmrExamDetailPage() {
                                         ) : (
                                             <Download className="h-3.5 w-3.5 mr-1 text-blue-600" />
                                         )}
-                                        Sample .docx
+                                        Word Sample
                                     </Button>
 
                                     <input
@@ -859,12 +658,12 @@ export default function OmrExamDetailPage() {
                                         {uploadingKey ? (
                                             <>
                                                 <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                                                Parsing File...
+                                                Uploading...
                                             </>
                                         ) : (
                                             <>
                                                 <Upload className="h-3.5 w-3.5 mr-1.5" />
-                                                Upload Answer Key (.txt / .xlsx / .docx)
+                                                Upload Answer File
                                             </>
                                         )}
                                     </Button>
@@ -878,10 +677,10 @@ export default function OmrExamDetailPage() {
                         <CardHeader className="border-b border-slate-100 bg-slate-50/50 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div>
                                 <CardTitle className="text-base font-black text-slate-900">
-                                    Master OMR Answer Key Matrix ({configuredQuestionsCount} / {exam.totalQuestions} Configured)
+                                    Correct Answers ({configuredQuestionsCount} of {exam.totalQuestions} Set)
                                 </CardTitle>
                                 <CardDescription className="text-xs">
-                                    Click the correct bubble option for each question or use Bulk Upload above. Publishing embeds and signs this key inside the offline `.omrpkg` bundle.
+                                    Click the correct answer choice for each question, then click &ldquo;Save Answers&rdquo; or &ldquo;Publish Exam for Marking&rdquo; above.
                                 </CardDescription>
                             </div>
                             <div className="flex items-center gap-2">
@@ -902,10 +701,11 @@ export default function OmrExamDetailPage() {
                                     return (
                                         <div
                                             key={qNum}
-                                            className={`flex items-center justify-between p-2.5 rounded-xl border ${selected.length > 0
+                                            className={`flex items-center justify-between p-2.5 rounded-xl border ${
+                                                selected.length > 0
                                                     ? "border-slate-300 bg-slate-50/80"
                                                     : "border-dashed border-slate-200 bg-white"
-                                                }`}
+                                            }`}
                                         >
                                             <span className="text-xs font-black text-slate-700 w-7">
                                                 {qNum}.
@@ -917,11 +717,12 @@ export default function OmrExamDetailPage() {
                                                         <button
                                                             key={opt}
                                                             type="button"
-                                                            onClick={() => toggleOption(qNum, opt, "key")}
-                                                            className={`h-7 w-7 rounded-full text-xs font-black transition-all flex items-center justify-center border ${active
+                                                            onClick={() => toggleOption(qNum, opt)}
+                                                            className={`h-7 w-7 rounded-full text-xs font-black transition-all flex items-center justify-center border ${
+                                                                active
                                                                     ? "bg-slate-900 text-white border-slate-900 scale-105 shadow-xs"
                                                                     : "bg-white text-slate-600 border-slate-300 hover:border-slate-500"
-                                                                }`}
+                                                            }`}
                                                         >
                                                             {opt}
                                                         </button>
@@ -937,14 +738,14 @@ export default function OmrExamDetailPage() {
                 </div>
             )}
 
-            {/* TAB 2: PRINTABLE OMR BUBBLE SHEET PREVIEW */}
+            {/* TAB 2: PRINTABLE OMR ANSWER SHEET PREVIEW */}
             {activeTab === "sheet-preview" && (
                 <div className="space-y-4">
                     <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3 print:hidden">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="space-y-1.5">
                                 <div className="text-xs font-medium text-slate-600">
-                                    Includes 4-corner camera fiducial alignment blocks, school logo &amp; theme branding, QR exam manifest header, and high-contrast bubble rows.
+                                    Ready-to-print A4 answer sheet with your school logo, school colors, exam verification code, and clear shading circles.
                                 </div>
                                 <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-600">
                                     <span className="inline-flex items-center gap-1.5">
@@ -952,21 +753,21 @@ export default function OmrExamDetailPage() {
                                             className="h-3.5 w-3.5 rounded-full border border-slate-300 inline-block"
                                             style={{ backgroundColor: sheetPrimary }}
                                         />
-                                        Primary: <span className="font-mono">{sheetPrimary}</span>
+                                        Main Color
                                     </span>
                                     <span className="inline-flex items-center gap-1.5">
                                         <span
                                             className="h-3.5 w-3.5 rounded-full border border-slate-300 inline-block"
                                             style={{ backgroundColor: sheetSecondary }}
                                         />
-                                        Secondary: <span className="font-mono">{sheetSecondary}</span>
+                                        Accent Color
                                     </span>
                                     <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                        {schoolInfo.logoUrl ? "School Logo Active" : "Default Crest (No Logo Uploaded)"}
+                                        {schoolInfo.logoUrl ? "School Logo Added" : "No School Logo Uploaded"}
                                     </span>
                                     {isAutomaticMode && (
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
-                                            <QrCode className="h-3 w-3" /> Automatic Barcode Sheets Active ({automaticCandidates.length})
+                                            <QrCode className="h-3 w-3" /> Personalized Student Sheets ({automaticCandidates.length})
                                         </span>
                                     )}
                                 </div>
@@ -986,8 +787,8 @@ export default function OmrExamDetailPage() {
                                             <Download className="h-4 w-4 mr-1.5" />
                                         )}
                                         {exportingBatchPdf
-                                            ? "Generating Batch PDF..."
-                                            : `Export All Students' Sheets (${automaticCandidates.length} Pages PDF)`}
+                                            ? "Preparing PDF..."
+                                            : `Download All Students' Sheets (${automaticCandidates.length} Pages)`}
                                     </Button>
                                 )}
                                 <Button
@@ -1003,10 +804,10 @@ export default function OmrExamDetailPage() {
                                         <Download className="h-4 w-4 mr-1.5" />
                                     )}
                                     {exportingPdf
-                                        ? "Generating OMR PDF..."
+                                        ? "Preparing PDF..."
                                         : isAutomaticMode && previewCandidate
-                                          ? "Export Selected Student Sheet (A4 PDF)"
-                                          : "Export OMR Bubble Sheet (A4 PDF)"}
+                                          ? "Download Selected Student Sheet (PDF)"
+                                          : "Download Blank Answer Sheet (PDF)"}
                                 </Button>
                             </div>
                         </div>
@@ -1017,7 +818,7 @@ export default function OmrExamDetailPage() {
                                     <>
                                         <div className="flex items-center gap-2 flex-1">
                                             <span className="text-[11px] font-black uppercase text-slate-500 shrink-0">
-                                                Preview Student Sheet:
+                                                Preview Student:
                                             </span>
                                             <select
                                                 value={safePreviewIdx}
@@ -1038,7 +839,7 @@ export default function OmrExamDetailPage() {
                                                 onClick={() => setPreviewStudentIndex((i) => Math.max(0, i - 1))}
                                                 className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-bold inline-flex items-center"
                                             >
-                                                <ChevronLeft className="h-3.5 w-3.5 mr-0.5" /> Prev
+                                                <ChevronLeft className="h-3.5 w-3.5 mr-0.5" /> Previous
                                             </button>
                                             <span className="text-xs font-mono font-bold text-slate-600 px-2">
                                                 {safePreviewIdx + 1} / {automaticCandidates.length}
@@ -1059,7 +860,7 @@ export default function OmrExamDetailPage() {
                                     </>
                                 ) : (
                                     <div className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl w-full">
-                                        No enrolled candidates found in {exam.class?.name || "this class"}. Enroll students in the class to generate dedicated barcoded OMR sheets.
+                                        No students found in {exam.class?.name || "this class"} yet. Add students to this class first so you can print their personalized answer sheets.
                                     </div>
                                 )}
                             </div>
@@ -1075,7 +876,7 @@ export default function OmrExamDetailPage() {
                             printColorAdjust: "exact",
                         }}
                     >
-                        {/* 4 Corner Fiducial Alignment Markers (strictly solid black for OMR camera calibration) */}
+                        {/* 4 Corner Alignment Markers */}
                         <div className="h-6 w-6 bg-black absolute top-4 left-4" />
                         <div className="h-6 w-6 bg-black absolute top-4 right-4" />
                         <div className="h-6 w-6 bg-black absolute bottom-4 left-4" />
@@ -1126,15 +927,16 @@ export default function OmrExamDetailPage() {
                                     )}
 
                                     <div className="min-w-0">
-                                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest mb-1"
+                                        <div
+                                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest mb-1"
                                             style={{
                                                 backgroundColor: sheetSecondary,
                                                 color: sheetSecondaryFg,
                                             }}
                                         >
                                             {isAutomaticMode && previewCandidate
-                                                ? "GENALPHA OMR • AUTOMATIC BARCODE SHEET"
-                                                : "GENALPHA OPTICAL MARK RECOGNITION SHEET"}
+                                                ? "GENALPHA OMR • STUDENT ANSWER SHEET"
+                                                : "GENALPHA OMR ANSWER SHEET"}
                                         </div>
                                         <h2
                                             className="text-xl font-black uppercase leading-tight mt-0.5"
@@ -1247,7 +1049,7 @@ export default function OmrExamDetailPage() {
                                 </div>
                             </div>
 
-                            {/* Candidate Info & Shading Instructions */}
+                            {/* Student Details & Shading Instructions */}
                             <div className="grid grid-cols-12 gap-4 text-xs">
                                 <div
                                     className="col-span-7 border overflow-hidden rounded-sm"
@@ -1265,7 +1067,7 @@ export default function OmrExamDetailPage() {
                                             className="h-2 w-2 rounded-full inline-block"
                                             style={{ backgroundColor: sheetSecondary }}
                                         />
-                                        Candidate Identification
+                                        Student Details
                                     </div>
                                     <div className="p-3 space-y-2.5 bg-white">
                                         {isAutomaticMode && previewCandidate ? (
@@ -1273,7 +1075,7 @@ export default function OmrExamDetailPage() {
                                                 <div className="flex-1 space-y-2 min-w-0">
                                                     <div className="border-b border-dashed border-slate-300 pb-1">
                                                         <span className="font-bold uppercase text-[9px] text-slate-500 block">
-                                                            Candidate Full Name
+                                                            Student Full Name
                                                         </span>
                                                         <span
                                                             className="font-black text-xs uppercase block truncate"
@@ -1284,7 +1086,7 @@ export default function OmrExamDetailPage() {
                                                     </div>
                                                     <div>
                                                         <span className="font-bold uppercase text-[9px] text-slate-500 block">
-                                                            Exam ID (Admission No.)
+                                                            Admission Number
                                                         </span>
                                                         <span className="font-mono font-black text-xs text-slate-900">
                                                             {previewCandidate.admissionNumber}
@@ -1311,7 +1113,7 @@ export default function OmrExamDetailPage() {
                                                             height={84}
                                                             viewBox={`-1 -1 ${candidatePreviewQr.size + 2} ${candidatePreviewQr.size + 2}`}
                                                             className="block"
-                                                            aria-label={`Candidate QR ${previewCandidate.admissionNumber}`}
+                                                            aria-label={`Student QR ${previewCandidate.admissionNumber}`}
                                                         >
                                                             <rect
                                                                 x={-1}
@@ -1344,7 +1146,7 @@ export default function OmrExamDetailPage() {
                                                             )}
                                                         </svg>
                                                         <span className="font-mono text-[8px] font-black tracking-wider text-slate-700 mt-0.5">
-                                                            CANDIDATE EXAM QR
+                                                            STUDENT EXAM QR
                                                         </span>
                                                     </div>
                                                 )}
@@ -1353,7 +1155,7 @@ export default function OmrExamDetailPage() {
                                             <>
                                                 <div className="flex items-center justify-between border-b border-dashed border-slate-300 pb-1.5">
                                                     <span className="font-bold uppercase text-[10px] text-slate-700">
-                                                        Candidate Full Name:
+                                                        Student Full Name:
                                                     </span>
                                                     <span
                                                         className="w-48 border-b inline-block"
@@ -1362,7 +1164,7 @@ export default function OmrExamDetailPage() {
                                                 </div>
                                                 <div className="flex items-center justify-between border-b border-dashed border-slate-300 pb-1.5">
                                                     <span className="font-bold uppercase text-[10px] text-slate-700">
-                                                        Admission / Exam Number:
+                                                        Admission Number:
                                                     </span>
                                                     <span
                                                         className="w-48 border-b inline-block"
@@ -1371,7 +1173,7 @@ export default function OmrExamDetailPage() {
                                                 </div>
                                                 <div className="flex items-center justify-between">
                                                     <span className="font-bold uppercase text-[10px] text-slate-700">
-                                                        Candidate Signature &amp; Date:
+                                                        Signature &amp; Date:
                                                     </span>
                                                     <span
                                                         className="w-48 border-b inline-block"
@@ -1399,11 +1201,11 @@ export default function OmrExamDetailPage() {
                                             Shading Instructions:
                                         </div>
                                         <p className="text-[10px] leading-snug text-slate-700">
-                                            1. Use an HB Pencil or dark ballpoint pen to shade circles completely.
+                                            1. Use an HB Pencil or dark pen to shade circles completely.
                                             <br />
                                             2. Erase cleanly if you wish to change an answer.
                                             <br />
-                                            3. Do NOT fold, tear, or mark the black corner alignment squares.
+                                            3. Do NOT fold, tear, or write over the black corner squares.
                                         </p>
                                     </div>
 
@@ -1436,7 +1238,7 @@ export default function OmrExamDetailPage() {
                                                         <circle cx="12" cy="12" r="8" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.5" />
                                                         <circle cx="12" cy="12" r="3.3" fill="#0F172A" />
                                                     </svg>
-                                                    <div className="text-[7.5px] font-bold text-slate-600 leading-none">Partial</div>
+                                                    <div className="text-[7.5px] font-bold text-slate-600 leading-none">Half</div>
                                                 </div>
                                                 <div className="space-y-0.5">
                                                     <svg viewBox="0 0 24 24" className="h-5 w-5 mx-auto" aria-label="Incorrect messy overflow shading">
@@ -1455,7 +1257,7 @@ export default function OmrExamDetailPage() {
                                             <svg viewBox="0 0 24 24" className="h-5 w-5 mx-auto" aria-label="Correct solid bubble shading">
                                                 <circle cx="12" cy="12" r="8" fill="#0F172A" stroke="#0F172A" strokeWidth="1.5" />
                                             </svg>
-                                            <div className="text-[7.5px] font-black text-emerald-800 leading-none">Solid Fill</div>
+                                            <div className="text-[7.5px] font-black text-emerald-800 leading-none">Full Shade</div>
                                         </div>
                                     </div>
                                 </div>
@@ -1471,7 +1273,7 @@ export default function OmrExamDetailPage() {
                                         borderBottom: `3px solid ${sheetSecondary}`,
                                     }}
                                 >
-                                    <span>OMR Answer Response Grid ({exam.totalQuestions} Questions)</span>
+                                    <span>Answer Bubbles ({exam.totalQuestions} Questions)</span>
                                     <span
                                         className="px-2 py-0.5 rounded text-[9px] font-black"
                                         style={{
@@ -1480,12 +1282,12 @@ export default function OmrExamDetailPage() {
                                         }}
                                     >
                                         {exam.scoringType === "MULTI_SELECT"
-                                            ? "MULTI-SELECT ALLOWED"
-                                            : "SHADE ONE OPTION"}
+                                            ? "MULTIPLE ANSWERS ALLOWED"
+                                            : "SHADE ONE OPTION ONLY"}
                                     </span>
                                 </div>
 
-                                {/* Adaptive Bubble Columns automatically occupying available space */}
+                                {/* Adaptive Bubble Columns */}
                                 <div
                                     className={`flex-1 grid ${htmlGrid.gridGapClass}`}
                                     style={{
@@ -1542,346 +1344,12 @@ export default function OmrExamDetailPage() {
                                     {schoolInfo.slogan && <span>&bull; {schoolInfo.slogan}</span>}
                                 </div>
                                 <div className="font-mono font-bold" style={{ color: sheetPrimary }}>
-                                    PAPER ID: {exam.examCode}
+                                    EXAM CODE: {exam.examCode}
                                 </div>
                             </div>
                         </div>
                     </div>
                 </div>
-            )}
-
-            {/* TAB 3: WEB OMR SHEET GRADER / SIMULATOR */}
-            {activeTab === "simulator" && (
-                <Card className="rounded-3xl border-slate-200 bg-white shadow-xs">
-                    <CardHeader className="border-b border-slate-100 bg-slate-50/50 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                            <CardTitle className="text-base font-black text-slate-900">
-                                {isAutomaticMode
-                                    ? "Automatic Barcode OMR Grader & Scanner"
-                                    : "Interactive OMR Sheet Grader & Sync Simulator"}
-                            </CardTitle>
-                            <CardDescription className="text-xs">
-                                {isAutomaticMode
-                                    ? "Scan a student's dedicated OMR sheet barcode to automatically identify the candidate, grade shaded bubbles, and record the result without manual candidate selection."
-                                    : "Select an enrolled candidate or enter an Admission Number, shade the candidate's bubbles below, and grade against the Master Answer Key. Ungraded sheets start completely blank."}
-                            </CardDescription>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {currentCandidateGradedItem ? (
-                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    Graded: {currentCandidateGradedItem.rawScore}/{currentCandidateGradedItem.totalMarks} ({currentCandidateGradedItem.percentage}%)
-                                </span>
-                            ) : (
-                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                                    Not Yet Graded (Blank Sheet)
-                                </span>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => setSimAnswers({})}
-                                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1"
-                            >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                Clear Sheet
-                            </button>
-                        </div>
-                    </CardHeader>
-                    <CardContent className="p-6 space-y-6">
-                        {isAutomaticMode ? (
-                            <div className="space-y-4">
-                                <div className="bg-indigo-50/60 border border-indigo-200 rounded-2xl p-4 space-y-3">
-                                    <div className="flex flex-col lg:flex-row lg:items-end gap-3">
-                                        <div className="flex-1 space-y-1">
-                                            <label className="text-xs font-black text-indigo-950 uppercase tracking-wide flex items-center gap-1.5">
-                                                <QrCode className="h-3.5 w-3.5 text-indigo-600" />
-                                                Scan Student Sheet Barcode
-                                            </label>
-                                            <div className="flex items-center gap-2">
-                                                <input
-                                                    ref={barcodeInputRef}
-                                                    autoFocus
-                                                    value={scanBarcodeInput}
-                                                    onChange={(e) => {
-                                                        setScanBarcodeInput(e.target.value);
-                                                        if (barcodeError) setBarcodeError(null);
-                                                    }}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === "Enter") {
-                                                            e.preventDefault();
-                                                            handleVerifyBarcode();
-                                                        }
-                                                    }}
-                                                    placeholder="Scan barcode with USB/Bluetooth scanner or paste e.g. GA-OMR202-..."
-                                                    className="w-full h-10 rounded-xl border border-indigo-200 bg-white px-3.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                />
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    onClick={() => handleVerifyBarcode()}
-                                                    className="h-10 rounded-xl font-bold text-xs px-4 border-indigo-300 text-indigo-900 bg-white hover:bg-indigo-50 shrink-0"
-                                                >
-                                                    Verify Barcode
-                                                </Button>
-                                                <input
-                                                    ref={barcodeImageInputRef}
-                                                    type="file"
-                                                    accept="image/*"
-                                                    onChange={handleBarcodeImageUpload}
-                                                    className="hidden"
-                                                />
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    disabled={scanningImageBarcode}
-                                                    onClick={() => barcodeImageInputRef.current?.click()}
-                                                    className="h-10 rounded-xl font-bold text-xs px-3.5 border-slate-300 bg-white text-slate-700 shrink-0"
-                                                    title="Decode Code-128 barcode from scanned sheet image"
-                                                >
-                                                    {scanningImageBarcode ? (
-                                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                                    ) : (
-                                                        <>
-                                                            <Upload className="h-3.5 w-3.5 mr-1.5" /> Scan Image
-                                                        </>
-                                                    )}
-                                                </Button>
-                                            </div>
-                                        </div>
-                                        <div className="shrink-0">
-                                            <Button
-                                                onClick={handleSimulateGrade}
-                                                disabled={isPending || !verifiedSheet}
-                                                className="w-full lg:w-auto h-10 rounded-xl font-bold text-xs px-5 bg-indigo-600 hover:bg-indigo-700 text-white"
-                                            >
-                                                {isPending ? (
-                                                    <>
-                                                        <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Auto-Grading...
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <ScanLine className="h-4 w-4 mr-1.5" /> Auto-Grade &amp; Record Sheet
-                                                    </>
-                                                )}
-                                            </Button>
-                                        </div>
-                                    </div>
-
-                                    {barcodeError && (
-                                        <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
-                                            {barcodeError}
-                                        </div>
-                                    )}
-
-                                    {verifiedSheet ? (
-                                        <div className="p-3 rounded-xl bg-white border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                            <div className="flex items-center gap-2.5">
-                                                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-                                                <div>
-                                                    <div className="text-xs font-black text-slate-900">
-                                                        Verified Candidate: {verifiedSheet.studentName}
-                                                    </div>
-                                                    <div className="text-[11px] font-mono text-slate-600">
-                                                        Admission/Exam ID: <strong>{verifiedSheet.studentIdentifier}</strong> &bull; Sheet Barcode: <strong>{verifiedSheet.barcode}</strong>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <span
-                                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                                    verifiedSheet.status === "GRADED"
-                                                        ? "bg-emerald-100 text-emerald-800"
-                                                        : "bg-blue-100 text-blue-800"
-                                                }`}
-                                            >
-                                                {verifiedSheet.status}
-                                            </span>
-                                        </div>
-                                    ) : (
-                                        <div className="text-[11px] font-semibold text-indigo-800">
-                                            Waiting for sheet barcode scan — candidate identity locks automatically before grading.
-                                        </div>
-                                    )}
-                                </div>
-
-                                {automaticCandidates.length > 0 && (
-                                    <div className="rounded-2xl border border-slate-200 overflow-hidden">
-                                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                                            <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
-                                                Issued Student Barcode Sheets ({automaticCandidates.filter((c) => c.status === "GRADED").length}/{automaticCandidates.length} Graded)
-                                            </span>
-                                            <span className="text-[11px] text-slate-500 font-medium">
-                                                Click &ldquo;Scan / Load&rdquo; to test barcode lookup instantly
-                                            </span>
-                                        </div>
-                                        <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
-                                            {automaticCandidates.map((cand) => (
-                                                <div
-                                                    key={cand.studentId}
-                                                    className={`px-4 py-2 flex items-center justify-between gap-3 text-xs ${
-                                                        verifiedSheet?.studentId === cand.studentId
-                                                            ? "bg-indigo-50/70"
-                                                            : "bg-white hover:bg-slate-50"
-                                                    }`}
-                                                >
-                                                    <div className="min-w-0">
-                                                        <span className="font-bold text-slate-900">{cand.fullName}</span>
-                                                        <span className="text-slate-500 font-mono ml-2">
-                                                            ({cand.admissionNumber})
-                                                        </span>
-                                                    </div>
-                                                    <div className="flex items-center gap-2.5 shrink-0">
-                                                        <code className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-800">
-                                                            {cand.barcode}
-                                                        </code>
-                                                        <span
-                                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                                                cand.status === "GRADED"
-                                                                    ? "bg-emerald-100 text-emerald-800"
-                                                                    : "bg-amber-100 text-amber-800"
-                                                            }`}
-                                                        >
-                                                            {cand.status}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleVerifyBarcode(cand.barcode)}
-                                                            className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold"
-                                                        >
-                                                            Scan / Load
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        ) : (
-                            <div className="grid sm:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200 items-end">
-                                <div className="space-y-1">
-                                    <label className="text-xs font-bold text-slate-700">Select Enrolled Candidate</label>
-                                    <select
-                                        value={simStudentId}
-                                        onChange={(e) => {
-                                            const newId = e.target.value;
-                                            const st = students.find((s) => s.id === newId);
-                                            setSimStudentId(newId);
-                                            if (!st) {
-                                                setSimStudentIdentifier("");
-                                                setSimAnswers({});
-                                                return;
-                                            }
-                                            setSimStudentIdentifier(st.admissionNumber);
-
-                                            const existing = findGradedItemForCandidate(
-                                                exam.resultItems || [],
-                                                newId,
-                                                st.admissionNumber
-                                            );
-                                            setSimAnswers(existing ? existing.answers || {} : {});
-                                        }}
-                                        className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value="">-- Custom Admission Number --</option>
-                                        {students.map((s) => {
-                                            const graded = findGradedItemForCandidate(
-                                                exam.resultItems || [],
-                                                s.id,
-                                                s.admissionNumber
-                                            );
-                                            return (
-                                                <option key={s.id} value={s.id}>
-                                                    {s.fullName} ({s.admissionNumber})
-                                                    {graded ? ` — Graded: ${graded.percentage}%` : " — Ungraded"}
-                                                </option>
-                                            );
-                                        })}
-                                    </select>
-                                </div>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-bold text-slate-700">Candidate Admission Number</label>
-                                    <input
-                                        value={simStudentIdentifier}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            setSimStudentIdentifier(val);
-                                            const matchedStudent = students.find(
-                                                (s) =>
-                                                    String(s.admissionNumber || "").trim().toLowerCase() ===
-                                                    val.trim().toLowerCase()
-                                            );
-                                            const nextStudentId = matchedStudent ? matchedStudent.id : "";
-                                            setSimStudentId(nextStudentId);
-                                            const existing = findGradedItemForCandidate(
-                                                exam.resultItems || [],
-                                                nextStudentId,
-                                                val
-                                            );
-                                            setSimAnswers(existing ? existing.answers || {} : {});
-                                        }}
-                                        placeholder="e.g. ADM/2026/001"
-                                        className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono font-bold"
-                                    />
-                                </div>
-                                <div>
-                                    <Button
-                                        onClick={handleSimulateGrade}
-                                        disabled={isPending}
-                                        className="w-full h-10 rounded-xl font-bold text-xs"
-                                    >
-                                        {isPending ? (
-                                            <>
-                                                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Grading Sheet...
-                                            </>
-                                        ) : (
-                                            <>
-                                                <ScanLine className="h-4 w-4 mr-1.5" /> Grade &amp; Sync Candidate Sheet
-                                            </>
-                                        )}
-                                    </Button>
-                                </div>
-                            </div>
-                        )}
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-                            {questions.map((qNum) => {
-                                const selected = simAnswers[String(qNum)] || [];
-                                const isMulti = selected.length > 1;
-                                return (
-                                    <div
-                                        key={qNum}
-                                        className={`flex items-center justify-between p-2.5 rounded-xl border ${isMulti
-                                                ? "border-amber-400 bg-amber-50"
-                                                : selected.length === 1
-                                                    ? "border-indigo-200 bg-indigo-50/40"
-                                                    : "border-slate-200 bg-slate-50/60"
-                                            }`}
-                                    >
-                                        <span className="text-xs font-black text-slate-700 w-7">{qNum}.</span>
-                                        <div className="flex items-center gap-1.5">
-                                            {options.map((opt) => {
-                                                const active = selected.includes(opt);
-                                                return (
-                                                    <button
-                                                        key={opt}
-                                                        type="button"
-                                                        onClick={() => toggleOption(qNum, opt, "sim")}
-                                                        className={`h-7 w-7 rounded-full text-xs font-black transition-all flex items-center justify-center border ${active
-                                                                ? "bg-indigo-600 text-white border-indigo-600"
-                                                                : "bg-white text-slate-600 border-slate-300"
-                                                            }`}
-                                                    >
-                                                        {opt}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </CardContent>
-                </Card>
             )}
         </div>
     );

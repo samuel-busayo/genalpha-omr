@@ -48,7 +48,7 @@ export default async function DirectorOmrExamsPage() {
                     Group-Wide OMR Examinations ({exams.length})
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-                    Monitor all OMR examinations, published `.omrpkg` packages, and graded sheets across {campuses.length} campus(es).
+                    Monitor all OMR exams, published offline packs, and marked sheets across {campuses.length} campus(es).
                 </p>
             </div>
 
@@ -112,11 +112,10 @@ export default async function DirectorOmrExamsPage() {
                                             </td>
                                             <td className="py-4 px-5">
                                                 <span
-                                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                                        exam.status === "PUBLISHED"
+                                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${exam.status === "PUBLISHED"
                                                             ? "bg-emerald-100 text-emerald-800"
                                                             : "bg-amber-100 text-amber-800"
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {exam.status === "PUBLISHED" ? (
                                                         <CheckCircle2 className="h-3 w-3" />

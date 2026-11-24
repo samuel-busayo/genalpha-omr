@@ -158,7 +158,7 @@ export default function AdminOmrExamsPage() {
     };
 
     const handleDelete = (id: string, examTitle: string) => {
-        if (!confirm(`Delete OMR exam "${examTitle}" and its packages?`)) return;
+        if (!confirm(`Delete "${examTitle}"? This cannot be undone.`)) return;
         startTransition(async () => {
             await deleteOmrExam(id);
             await loadData();
@@ -174,8 +174,8 @@ export default function AdminOmrExamsPage() {
                 setToggleError(
                     res.error ||
                         (nextPublish
-                            ? "Configure the full answer key before publishing."
-                            : "Failed to unpublish exam.")
+                            ? "Please set all correct answers before publishing this exam."
+                            : "Could not unpublish this exam.")
                 );
                 return;
             }
@@ -199,13 +199,13 @@ export default function AdminOmrExamsPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
                 <div className="space-y-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        <ScanLine className="h-3 w-3" /> OMR Assessment Engine
+                        <ScanLine className="h-3 w-3" /> OMR Exams
                     </div>
                     <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-                        OMR Examinations & Answer Keys
+                        OMR Examinations
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                        Create OMR exams, set answer keys and grading rules, print bubble sheets, and publish exams for examiners.
+                        Create exams, set correct answers and marking rules, print answer sheets, and publish exams for examiners.
                     </p>
                 </div>
                 {role !== "EXAMINER" && (
@@ -213,7 +213,7 @@ export default function AdminOmrExamsPage() {
                         onClick={() => setShowCreateModal(true)}
                         className="rounded-xl font-bold text-xs uppercase tracking-wider h-11 px-5 shrink-0"
                     >
-                        <Plus className="h-4 w-4 mr-1.5" /> New OMR Examination
+                        <Plus className="h-4 w-4 mr-1.5" /> New OMR Exam
                     </Button>
                 )}
             </div>
@@ -230,30 +230,30 @@ export default function AdminOmrExamsPage() {
                 <div className="relative max-w-md w-full">
                     <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
                     <Input
-                        placeholder="Search by exam title, code (e.g. OMR-2026), subject, or class..."
+                        placeholder="Search by exam title, code, subject, or class..."
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         className="pl-10 bg-white rounded-xl"
                     />
                 </div>
                 <div className="text-xs font-bold text-slate-500">
-                    Total OMR Papers: <span className="text-slate-900">{filtered.length}</span>
+                    Total Exams: <span className="text-slate-900">{filtered.length}</span>
                 </div>
             </div>
 
             {/* Exam Cards Grid */}
             {loading ? (
                 <div className="p-12 flex items-center justify-center text-slate-500 text-sm font-semibold bg-white rounded-3xl border border-slate-200">
-                    <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading OMR examinations...
+                    <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading exams...
                 </div>
             ) : filtered.length === 0 ? (
                 <Card className="rounded-3xl border-slate-200 bg-white p-12 text-center space-y-3">
                     <div className="h-12 w-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
                         <ScanLine className="h-6 w-6" />
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">No OMR Examinations Found</h3>
+                    <h3 className="text-sm font-bold text-slate-900">No Exams Found</h3>
                     <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                        Create an OMR exam to set up its answer key, print bubble sheets, and publish it for the OMR Examiner App.
+                        Create an exam to set its correct answers, print answer sheets, and publish it for the mobile app.
                     </p>
                 </Card>
             ) : (
@@ -282,7 +282,7 @@ export default function AdminOmrExamsPage() {
                                                 ) : (
                                                     <Clock className="h-3 w-3" />
                                                 )}
-                                                {exam.status}
+                                                {exam.status === "PUBLISHED" ? "Published" : "Draft"}
                                             </span>
                                             <span
                                                 className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
@@ -293,8 +293,8 @@ export default function AdminOmrExamsPage() {
                                             >
                                                 <QrCode className="h-2.5 w-2.5" />
                                                 {exam.markingMode === "AUTOMATIC"
-                                                    ? "Automatic Marking"
-                                                    : "Manual Marking"}
+                                                    ? "Automatic Mode"
+                                                    : "Manual Mode"}
                                             </span>
                                         </div>
                                         <CardTitle className="text-base font-black text-slate-900 mt-1.5">
@@ -329,7 +329,7 @@ export default function AdminOmrExamsPage() {
                                     <div>
                                         <div className="text-[10px] font-bold uppercase text-slate-400">Questions</div>
                                         <div className="text-sm font-black text-slate-900">
-                                            {exam.totalQuestions} ({exam.optionsCount} Opts)
+                                            {exam.totalQuestions} ({exam.optionsCount} Choices)
                                         </div>
                                     </div>
                                     <div>
@@ -339,7 +339,7 @@ export default function AdminOmrExamsPage() {
                                         </div>
                                     </div>
                                     <div>
-                                        <div className="text-[10px] font-bold uppercase text-slate-400">Graded</div>
+                                        <div className="text-[10px] font-bold uppercase text-slate-400">Marked</div>
                                         <div className="text-sm font-black text-emerald-700">
                                             {exam.gradedSheetsCount} Sheets
                                         </div>
@@ -350,12 +350,12 @@ export default function AdminOmrExamsPage() {
                                     <div>
                                         Examiner:{" "}
                                         <strong className="text-slate-800">
-                                            {exam.examiner ? `${exam.examiner.name} (${exam.examiner.examinerCode})` : "Any Campus Examiner"}
+                                            {exam.examiner ? `${exam.examiner.name} (${exam.examiner.examinerCode})` : "Any School Examiner"}
                                         </strong>
                                     </div>
                                     {exam.latestPackage && (
                                         <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">
-                                            <PackageCheck className="h-3 w-3" /> v{exam.latestPackage.version}.omrpkg
+                                            <PackageCheck className="h-3 w-3" /> Pack v{exam.latestPackage.version}
                                         </span>
                                     )}
                                 </div>
@@ -414,9 +414,9 @@ export default function AdminOmrExamsPage() {
                     <div className="w-full max-w-xl max-h-[75vh] flex flex-col bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
                         <div className="p-5 sm:p-6 border-b border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
                             <div>
-                                <h2 className="text-lg font-black text-slate-900">Create OMR Examination</h2>
+                                <h2 className="text-lg font-black text-slate-900">Create OMR Exam</h2>
                                 <p className="text-xs text-slate-500 font-medium">
-                                    Set up the exam details, bubble sheet format, and grading rules.
+                                    Set up exam details, answer sheet layout, and marking rules.
                                 </p>
                             </div>
                             <button
@@ -595,14 +595,14 @@ export default function AdminOmrExamsPage() {
                                     />
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Bubble Options</Label>
+                                    <Label className="text-xs font-bold">Answer Choices</Label>
                                     <select
                                         value={optionsCount}
                                         onChange={(e) => setOptionsCount(Number(e.target.value))}
                                         className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
                                     >
-                                        <option value={4}>4 Options (A - D)</option>
-                                        <option value={5}>5 Options (A - E)</option>
+                                        <option value={4}>4 Choices (A - D)</option>
+                                        <option value={5}>5 Choices (A - E)</option>
                                     </select>
                                 </div>
                                 <div className="space-y-1">
@@ -643,18 +643,18 @@ export default function AdminOmrExamsPage() {
                                     </select>
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Multiple Bubble Rule</Label>
+                                    <Label className="text-xs font-bold">If Student Shades Two Answers</Label>
                                     <select
                                         value={multipleBubbleRule}
                                         onChange={(e) => setMultipleBubbleRule(e.target.value)}
                                         className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
                                     >
-                                        <option value="INVALIDATE">Invalidate & Flag</option>
-                                        <option value="PENALIZE">Penalize Wrong</option>
+                                        <option value="INVALIDATE">Mark Invalid &amp; Flag for Check</option>
+                                        <option value="PENALIZE">Count as Wrong Answer</option>
                                     </select>
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Negative Mark / Wrong</Label>
+                                    <Label className="text-xs font-bold">Marks Deducted per Wrong</Label>
                                     <Input
                                         type="number"
                                         step="0.25"
@@ -666,7 +666,7 @@ export default function AdminOmrExamsPage() {
                             </div>
 
                             <div className="space-y-2">
-                                <Label className="text-xs font-bold">OMR Marking &amp; Sheet Mode</Label>
+                                <Label className="text-xs font-bold">Answer Sheet Mode</Label>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                     <button
                                         type="button"
@@ -679,7 +679,7 @@ export default function AdminOmrExamsPage() {
                                     >
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="text-xs font-black text-slate-900">
-                                                Manual Marking Mode
+                                                Manual Mode
                                             </span>
                                             <span
                                                 className={`h-4 w-4 rounded-full border-2 flex items-center justify-center ${
@@ -694,7 +694,7 @@ export default function AdminOmrExamsPage() {
                                             </span>
                                         </div>
                                         <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                                            Generic OMR sheets where candidates fill Name/ID manually and the examiner picks the student to scan and mark.
+                                            Blank answer sheets where students write their own name and number, and the examiner picks the student when scanning.
                                         </p>
                                     </button>
                                     <button
@@ -709,7 +709,7 @@ export default function AdminOmrExamsPage() {
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="text-xs font-black text-indigo-950 inline-flex items-center gap-1.5">
                                                 <QrCode className="h-3.5 w-3.5 text-indigo-600" />
-                                                Automatic Marking Mode
+                                                Automatic Mode
                                             </span>
                                             <span
                                                 className={`h-4 w-4 rounded-full border-2 flex items-center justify-center ${
@@ -724,7 +724,7 @@ export default function AdminOmrExamsPage() {
                                             </span>
                                         </div>
                                         <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                                            Dedicated OMR sheets pre-printed with each student&apos;s Name, Admission/Exam ID &amp; unique barcode for auto-grading.
+                                            Personalized sheets printed with each student&apos;s name, admission number, and QR/barcode so the app knows them automatically.
                                         </p>
                                     </button>
                                 </div>

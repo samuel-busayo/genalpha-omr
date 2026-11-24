@@ -5,10 +5,10 @@ import Link from "next/link";
 import {
     PackageCheck,
     Download,
-    ShieldCheck,
+    CheckCircle2,
     Loader2,
     Settings2,
-    FileCode2,
+    Smartphone,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,7 @@ export default function AdminOmrPackagesPage() {
         })();
     }, []);
 
-    const downloadManifest = (pkg: any) => {
+    const downloadBackup = (pkg: any) => {
         const payload = {
             packageId: pkg.id,
             version: pkg.version,
@@ -41,7 +41,7 @@ export default function AdminOmrPackagesPage() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `${pkg.exam?.examCode || "exam"}-v${pkg.version}.omrpkg.json`;
+        a.download = `${pkg.exam?.examCode || "exam"}-pack-v${pkg.version}.json`;
         a.click();
         URL.revokeObjectURL(url);
     };
@@ -51,42 +51,42 @@ export default function AdminOmrPackagesPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
                 <div className="space-y-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-teal-50 text-teal-700 border border-teal-200">
-                        <PackageCheck className="h-3 w-3" /> Cryptographic Offline Bundles
+                        <Smartphone className="h-3 w-3" /> Mobile App Offline Marking
                     </div>
                     <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-                        Offline Exam Packages (.omrpkg)
+                        Offline Exam Packs
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                        Signed examination manifests containing candidate rosters, answer keys, and fiducial geometry for offline OMR Examiner App synchronization.
+                        Published exams are saved here so examiners can download them to their phone and mark answer sheets even without internet.
                     </p>
                 </div>
                 <Button variant="outline" className="rounded-xl font-bold text-xs h-10" asChild>
-                    <Link href="/admin/exams">Manage OMR Exams</Link>
+                    <Link href="/admin/exams">Go to OMR Exams</Link>
                 </Button>
             </div>
 
             <Card className="rounded-3xl border-slate-200 bg-white overflow-hidden shadow-xs">
                 <CardHeader className="border-b border-slate-100 bg-slate-50/50 px-6 py-4">
                     <CardTitle className="text-base font-black text-slate-900">
-                        Signed Package Registry
+                        Published Exam Packs
                     </CardTitle>
                     <CardDescription className="text-xs">
-                        Every published OMR exam generates a versioned, SHA-256 hashed, and signed `.omrpkg` bundle.
+                        Whenever you publish or update an exam, a new version is prepared automatically for the mobile app.
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="p-0">
                     {loading ? (
                         <div className="p-12 flex items-center justify-center text-slate-500 text-sm font-semibold">
-                            <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading packages...
+                            <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading offline exam packs...
                         </div>
                     ) : packages.length === 0 ? (
                         <div className="p-12 text-center space-y-3">
                             <div className="h-12 w-12 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center mx-auto">
-                                <FileCode2 className="h-6 w-6" />
+                                <PackageCheck className="h-6 w-6" />
                             </div>
-                            <h3 className="text-sm font-bold text-slate-900">No Offline Packages Generated</h3>
+                            <h3 className="text-sm font-bold text-slate-900">No Offline Exam Packs Yet</h3>
                             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                                Open an OMR Examination and click &ldquo;Publish &amp; Sign .omrpkg&rdquo; to generate a signed offline manifest.
+                                Open an exam and click &ldquo;Publish Exam for Marking&rdquo; so examiners can download it on the mobile app.
                             </p>
                         </div>
                     ) : (
@@ -98,26 +98,29 @@ export default function AdminOmrPackagesPage() {
                                 >
                                     <div className="space-y-1.5 min-w-0">
                                         <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="px-2.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 font-mono text-xs font-black">
-                                                v{pkg.version}.omrpkg
+                                            <span className="px-2.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-xs font-black">
+                                                Pack v{pkg.version}
                                             </span>
                                             <span className="font-black text-sm text-slate-900">
-                                                {pkg.exam?.title || "OMR Examination"}
+                                                {pkg.exam?.title || "OMR Exam"}
                                             </span>
                                             <span className="text-xs font-mono text-slate-500">
                                                 ({pkg.exam?.examCode})
                                             </span>
                                             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                                                <ShieldCheck className="h-3 w-3" /> Signature Verified
+                                                <CheckCircle2 className="h-3 w-3" /> Ready on Mobile App
                                             </span>
                                         </div>
                                         <div className="text-xs text-slate-500">
                                             {pkg.exam?.subject?.name} • {pkg.exam?.class?.name}{" "}
                                             {pkg.exam?.classArm?.name ? `(${pkg.exam.classArm.name})` : ""} •{" "}
                                             {pkg.exam?.totalQuestions} Questions
-                                        </div>
-                                        <div className="text-[11px] font-mono text-slate-400 truncate max-w-2xl">
-                                            SHA-256: {pkg.packageHash}
+                                            {pkg.createdAt && (
+                                                <span>
+                                                    {" "}
+                                                    • Updated {new Date(pkg.createdAt).toLocaleDateString()}
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
 
@@ -130,16 +133,17 @@ export default function AdminOmrPackagesPage() {
                                                 asChild
                                             >
                                                 <Link href={`/admin/exams/${pkg.exam.id}`}>
-                                                    <Settings2 className="h-3.5 w-3.5 mr-1" /> Exam Config
+                                                    <Settings2 className="h-3.5 w-3.5 mr-1" /> Open Exam
                                                 </Link>
                                             </Button>
                                         )}
                                         <Button
                                             size="sm"
-                                            onClick={() => downloadManifest(pkg)}
-                                            className="rounded-xl text-xs font-bold h-9 bg-teal-600 hover:bg-teal-700 text-white"
+                                            variant="outline"
+                                            onClick={() => downloadBackup(pkg)}
+                                            className="rounded-xl text-xs font-bold h-9 border-teal-200 text-teal-800 hover:bg-teal-50"
                                         >
-                                            <Download className="h-3.5 w-3.5 mr-1.5" /> Download .omrpkg
+                                            <Download className="h-3.5 w-3.5 mr-1.5" /> Download Backup
                                         </Button>
                                     </div>
                                 </div>
@@ -151,4 +155,3 @@ export default function AdminOmrPackagesPage() {
         </div>
     );
 }
-

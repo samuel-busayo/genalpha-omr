@@ -33,6 +33,7 @@ interface ScanReviewModalProps {
         isManualOverride: boolean;
     }) => Promise<void>;
     onRetake: () => void;
+    retakeLabel?: string;
     onCancel: () => void;
 }
 
@@ -42,6 +43,7 @@ export function ScanReviewModal({
     existingSheets,
     onConfirmSave,
     onRetake,
+    retakeLabel = "Retake",
     onCancel,
 }: ScanReviewModalProps) {
     const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -802,7 +804,7 @@ export function ScanReviewModal({
                                 onClick={onRetake}
                                 className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
                             >
-                                <RotateCcw className="h-4 w-4" /> Retake
+                                <RotateCcw className="h-4 w-4" /> {retakeLabel}
                             </button>
 
                             <button

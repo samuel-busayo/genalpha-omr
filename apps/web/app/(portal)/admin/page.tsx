@@ -374,30 +374,28 @@ export default async function AdminDashboardPage() {
                 <Card className="border-slate-200/80 shadow-xs hover:shadow-md transition-all bg-white group rounded-2xl">
                     <CardContent className="p-4 sm:p-5">
                         <div className="flex items-center justify-between pb-3">
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">.omrpkg Bundles</span>
+                            <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Offline Exam Packs</span>
                             <div className="p-2 bg-teal-50 text-teal-600 rounded-xl">
                                 <PackageCheck className="h-4 w-4" />
                             </div>
                         </div>
                         <div className="text-2xl sm:text-3xl font-black text-slate-900">{packageCount.toLocaleString()}</div>
                         <div className="flex items-center gap-1 mt-2.5 text-[10px] sm:text-[11px] font-semibold text-teal-600">
-                            <span>Signed offline manifests</span>
+                            <span>Ready for mobile app marking</span>
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card
-                    className={`border-slate-200/80 shadow-xs hover:shadow-md transition-all bg-white group rounded-2xl ${
-                        openConflictsCount > 0 ? "ring-2 ring-amber-400/40 bg-amber-50/20" : ""
-                    }`}
+                    className={`border-slate-200/80 shadow-xs hover:shadow-md transition-all bg-white group rounded-2xl ${openConflictsCount > 0 ? "ring-2 ring-amber-400/40 bg-amber-50/20" : ""
+                        }`}
                 >
                     <CardContent className="p-4 sm:p-5">
                         <div className="flex items-center justify-between pb-3">
                             <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Graded Sheets</span>
                             <div
-                                className={`p-2 rounded-xl ${
-                                    openConflictsCount > 0 ? "bg-amber-100 text-amber-700" : "bg-rose-50 text-rose-600"
-                                }`}
+                                className={`p-2 rounded-xl ${openConflictsCount > 0 ? "bg-amber-100 text-amber-700" : "bg-rose-50 text-rose-600"
+                                    }`}
                             >
                                 <FileCheck2 className="h-4 w-4" />
                             </div>
@@ -424,10 +422,10 @@ export default async function AdminDashboardPage() {
             <div className="space-y-3">
                 <div>
                     <h2 className="text-lg font-black text-slate-900 uppercase tracking-tight">
-                        OMR Operations Command Hub
+                        Quick Actions
                     </h2>
                     <p className="text-xs text-slate-500 font-medium mt-0.5">
-                        Direct shortcuts to OMR exam authoring, answer keys, bubble sheet printing, examiner provisioning, and result reconciliation.
+                        Create exams, set correct answers, print answer sheets, manage examiners, and review student results.
                     </p>
                 </div>
 
@@ -479,9 +477,9 @@ export default async function AdminDashboardPage() {
                             <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-teal-600" />
                         </div>
                         <div className="mt-3">
-                            <h3 className="text-sm font-bold text-slate-900 group-hover:text-teal-600">Offline Packages</h3>
+                            <h3 className="text-sm font-bold text-slate-900 group-hover:text-teal-600">Offline Exam Packs</h3>
                             <p className="text-[11px] text-slate-500 font-medium mt-0.5 line-clamp-1">
-                                Signed .omrpkg manifests for offline grading
+                                Downloadable exams for offline mobile marking
                             </p>
                         </div>
                     </Link>
@@ -590,10 +588,10 @@ export default async function AdminDashboardPage() {
                                 </div>
                                 <div>
                                     <CardTitle className="text-base font-black text-slate-900 tracking-tight">
-                                        OMR Examinations & Answer Keys
+                                        Recent OMR Exams
                                     </CardTitle>
                                     <CardDescription className="text-xs text-slate-500 font-medium">
-                                        Latest OMR papers, offline `.omrpkg` packages, and graded sheets.
+                                        Latest exams, offline packs, and marked sheets.
                                     </CardDescription>
                                 </div>
                             </div>
@@ -623,11 +621,10 @@ export default async function AdminDashboardPage() {
                                                         {exam.examCode}
                                                     </span>
                                                     <span
-                                                        className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
-                                                            exam.status === "PUBLISHED"
+                                                        className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${exam.status === "PUBLISHED"
                                                                 ? "bg-emerald-100 text-emerald-800"
                                                                 : "bg-amber-100 text-amber-800"
-                                                        }`}
+                                                            }`}
                                                     >
                                                         {exam.status}
                                                     </span>

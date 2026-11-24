@@ -42,11 +42,11 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.0.6";
-const BUNDLED_ANDROID_APK_SIZE_BYTES = 63333968;
+const BUNDLED_OMR_VERSION = "0.0.7";
+const BUNDLED_ANDROID_APK_SIZE_BYTES = 63372372;
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.6: Adds strict Wrong & Previous OMR-Sheet safeproofing (blocks mismatched exam codes, previous exam sheets, unissued barcodes, wrong marking modes, and outdated sheet layouts), Light/Dark/System themes, simplified English, and examiner-only sign-in.";
+  "GenAlpha OMR Mobile App v0.0.7: Upload sheet photos from your gallery - one photo to check it, or many photos to scan and grade them all at once. Shows a Scanning Completed badge when every student has been scanned. Plus wrong-sheet checks, Light/Dark/System themes and examiner-only sign-in.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

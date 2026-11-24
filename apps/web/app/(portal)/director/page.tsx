@@ -388,7 +388,7 @@ export default async function DirectorDashboardPage() {
                             </div>
                             <h3 className="text-sm font-bold text-foreground">Campus OMR Exams</h3>
                             <p className="text-xs text-muted-foreground mt-1">
-                                Inspect OMR papers, answer keys, `.omrpkg` bundles &amp; statistical results.
+                                Check exams, answer keys, offline exam packs &amp; student results.
                             </p>
                         </div>
                         <Button asChild variant="outline" size="sm" className="w-full rounded-xl mt-4">
