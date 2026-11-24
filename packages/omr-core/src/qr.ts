@@ -4,6 +4,7 @@ import type { MarkingMode } from "./types.js";
 export interface OmrSheetQrMetadata {
     version: 1;
     kind?: "manifest" | "candidate";
+    examId?: string;
     examCode: string;
     markingMode: MarkingMode;
     totalQuestions?: number;
@@ -17,7 +18,7 @@ export interface OmrSheetQrMetadata {
 
 /**
  * Encodes machine-readable sheet calibration metadata into a compact ASCII string
- * written to the Page 1 top-right QR matrix.
+ * written to the Page 1 top-right QR matrix (and Manual Mode sheet verification QR).
  */
 export function encodeOmrSheetQrPayload(meta: Omit<OmrSheetQrMetadata, "version">): string {
     const modeTag = normalizeMarkingMode(meta.markingMode) === "AUTOMATIC" ? "A" : "M";
@@ -28,8 +29,10 @@ export function encodeOmrSheetQrPayload(meta: Omit<OmrSheetQrMetadata, "version"
     const availHTenths = Math.round((meta.availHeightPage1Mm ?? 169.1) * 10);
     const infoYTenths = Math.round((meta.infoYMm ?? 56.7) * 10);
     const bc = (meta.studentBarcode || "").trim().toUpperCase().replace(/\|/g, "");
+    const examId = (meta.examId || "").trim().replace(/\|/g, "");
 
-    return `GA1|${examCode}|${modeTag}|${totalQ}|${opts}|${gridStartTenths}|${availHTenths}|${infoYTenths}|${bc}`;
+    const base = `GA1|${examCode}|${modeTag}|${totalQ}|${opts}|${gridStartTenths}|${availHTenths}|${infoYTenths}|${bc}`;
+    return examId ? `${base}|${examId}` : base;
 }
 
 /**
@@ -37,6 +40,7 @@ export function encodeOmrSheetQrPayload(meta: Omit<OmrSheetQrMetadata, "version"
  * square QR printed inside the Candidate Identification box on Automatic Marking sheets.
  */
 export function encodeOmrCandidateQrPayload(meta: {
+    examId?: string;
     examCode: string;
     studentIdentifier: string;
     studentBarcode?: string;
@@ -44,7 +48,9 @@ export function encodeOmrCandidateQrPayload(meta: {
     const examCode = (meta.examCode || "OMR").trim().toUpperCase().replace(/\|/g, "-");
     const studentId = (meta.studentIdentifier || "").trim().replace(/\|/g, "-");
     const bc = (meta.studentBarcode || "").trim().toUpperCase().replace(/\|/g, "");
-    return `GA2|${examCode}|${studentId}|${bc}`;
+    const examId = (meta.examId || "").trim().replace(/\|/g, "");
+    const base = `GA2|${examCode}|${studentId}|${bc}`;
+    return examId ? `${base}|${examId}` : base;
 }
 
 /**
@@ -60,11 +66,13 @@ export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null 
         const examCode = parts[1]?.trim().toUpperCase() || "";
         const studentIdentifier = parts[2]?.trim() || undefined;
         const studentBarcode = parts[3]?.trim().toUpperCase() || undefined;
+        const examId = parts[4]?.trim() || undefined;
         if (!examCode || (!studentIdentifier && !studentBarcode)) return null;
 
         return {
             version: 1,
             kind: "candidate",
+            ...(examId ? { examId } : {}),
             examCode,
             markingMode: "AUTOMATIC",
             studentIdentifier,
@@ -85,10 +93,12 @@ export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null 
         const availHTenths = Number(parts[6]);
         const infoYTenths = Number(parts[7]);
         const studentBarcode = parts[8]?.trim().toUpperCase() || undefined;
+        const examId = parts[9]?.trim() || undefined;
 
         return {
             version: 1,
             kind: "manifest",
+            ...(examId ? { examId } : {}),
             examCode,
             markingMode,
             totalQuestions,
@@ -99,6 +109,14 @@ export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null 
             availHeightPage1Mm: Number.isFinite(availHTenths) ? availHTenths / 10 : undefined,
             infoYMm: Number.isFinite(infoYTenths) ? infoYTenths / 10 : undefined,
             studentBarcode,
+        };
+    }
+
+    if (/^https?:\/\//i.test(trimmed)) {
+        return {
+            version: 1,
+            examCode: "EXTERNAL-QR",
+            markingMode: "MANUAL",
         };
     }
 

@@ -42,11 +42,11 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.0.5";
-const BUNDLED_ANDROID_APK_SIZE_BYTES = 63335508;
+const BUNDLED_OMR_VERSION = "0.0.6";
+const BUNDLED_ANDROID_APK_SIZE_BYTES = 63333968;
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.5: Fixes exam download and sync after sign-in, adds Light/Dark/System theme mode, simplifies menus and settings, adds Show/Hide Password on sign-in, and fixes campus name display in the header.";
+  "GenAlpha OMR Mobile App v0.0.6: Adds strict Wrong & Previous OMR-Sheet safeproofing (blocks mismatched exam codes, previous exam sheets, unissued barcodes, wrong marking modes, and outdated sheet layouts), Light/Dark/System themes, simplified English, and examiner-only sign-in.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

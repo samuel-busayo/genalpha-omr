@@ -24,7 +24,7 @@ services:
       - key: PORT
         value: "3001"
       - key: OMR_APP_VERSION
-        value: "0.0.5"
+        value: "0.0.6"
       - key: DATABASE_URL
         sync: false
       - key: NEXTAUTH_SECRET

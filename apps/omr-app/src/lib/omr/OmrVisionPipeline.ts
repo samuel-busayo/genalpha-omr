@@ -235,11 +235,24 @@ function buildReviewPreviewRgba(warpedRgba: Uint8ClampedArray): {
     return { data, width, height, scale };
 }
 
+export type SheetMismatchKind =
+    | "WRONG_EXAM_CODE"
+    | "PREVIOUS_EXAM_SHEET"
+    | "WRONG_SHEET_BARCODE"
+    | "MARKING_MODE_MISMATCH"
+    | "QUESTION_COUNT_MISMATCH"
+    | "OPTION_COUNT_MISMATCH"
+    | "MISSING_SHEET_CODE"
+    | "CORRUPT_SHEET_CODES";
+
 export interface ExpectedExamHint {
+    examId?: string;
     examCode: string;
+    examTitle?: string;
     totalQuestions: number;
     optionsCount: number;
     markingMode?: string;
+    validStudentBarcodes?: string[];
     gridStartYPage1Mm?: number;
     availHeightPage1Mm?: number;
     infoYMm?: number;
@@ -276,6 +289,8 @@ export interface ProcessedOmrSheetResult {
     qrPayload: OmrSheetQrMetadata | null;
     candidateQrPayload?: OmrSheetQrMetadata | null;
     qrExamMismatch: string | null;
+    sheetMismatchKind?: SheetMismatchKind | null;
+    detectedSheetCode?: string | null;
     detectedBarcode: string | null;
     detectedStudentIdentifier?: string | null;
     decoderWarning?: string;
@@ -305,9 +320,177 @@ export interface ProcessOmrFailureResult {
 
 export type OmrVisionProcessOutput = ProcessedOmrSheetResult | ProcessOmrFailureResult;
 
-/**
- * Fast live camera frame probe: checks lighting, sharpness, and 4-corner fiducial lock.
- */
+function buildCleanExamPrefix(examCode: string): string {
+    return (
+        (examCode || "OMR")
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "")
+            .slice(0, 6) || "OMR"
+    );
+}
+
+export function validateScannedSheetAgainstExam(params: {
+    expectedExam?: ExpectedExamHint;
+    qrPayload: OmrSheetQrMetadata | null;
+    candidateQrPayload: OmrSheetQrMetadata | null;
+    detectedBarcode: string | null;
+}): {
+    mismatchReason: string | null;
+    mismatchKind: SheetMismatchKind | null;
+    detectedSheetCode: string | null;
+} {
+    const { expectedExam, qrPayload, candidateQrPayload, detectedBarcode } = params;
+    const headerCode = qrPayload?.examCode?.trim().toUpperCase() || null;
+    const candCode = candidateQrPayload?.examCode?.trim().toUpperCase() || null;
+    const activeQrExamCode = headerCode || candCode || null;
+    const detectedSheetCode = activeQrExamCode || detectedBarcode || null;
+
+    if (!expectedExam) {
+        return {
+            mismatchReason: null,
+            mismatchKind: null,
+            detectedSheetCode,
+        };
+    }
+
+    const expectedCode = expectedExam.examCode.trim().toUpperCase();
+    const expectedPrefix = buildCleanExamPrefix(expectedCode);
+    const expectedMode = normalizeMarkingMode(expectedExam.markingMode);
+
+    // 1. Conflicting QR codes on the same paper
+    if (headerCode && candCode && headerCode !== candCode) {
+        return {
+            mismatchKind: "CORRUPT_SHEET_CODES",
+            detectedSheetCode: `${headerCode} / ${candCode}`,
+            mismatchReason: `Wrong OMR-Sheet! Header code "${headerCode}" and sheet QR code "${candCode}" do not match.`,
+        };
+    }
+
+    // 2. Dedicated Exam Code mismatch (wrong exam or previous exam with a different code)
+    if (activeQrExamCode && activeQrExamCode !== expectedCode) {
+        return {
+            mismatchKind: "WRONG_EXAM_CODE",
+            detectedSheetCode: activeQrExamCode,
+            mismatchReason:
+                activeQrExamCode === "EXTERNAL-QR"
+                    ? `Wrong OMR-Sheet! The QR code on this paper is not a valid GenAlpha OMR sheet for "${expectedCode}".`
+                    : `Wrong OMR-Sheet! This sheet belongs to exam "${activeQrExamCode}", not "${expectedCode}".`,
+        };
+    }
+
+    // 3. Dedicated Exam ID mismatch (catches previous/recreated exams even if examCode was reused)
+    const activeQrExamId =
+        qrPayload?.examId?.trim() || candidateQrPayload?.examId?.trim() || null;
+    const expectedExamId = expectedExam.examId?.trim() || null;
+    if (expectedExamId && activeQrExamId && activeQrExamId !== expectedExamId) {
+        return {
+            mismatchKind: "PREVIOUS_EXAM_SHEET",
+            detectedSheetCode: activeQrExamCode || detectedBarcode,
+            mismatchReason: `Wrong or Previous OMR-Sheet! This sheet was printed for a previous or different exam record, not the current "${expectedCode}" exam.`,
+        };
+    }
+
+    // 4. Missing / unreadable dedicated OMR sheet code
+    if (!activeQrExamCode && !detectedBarcode) {
+        return {
+            mismatchKind: "MISSING_SHEET_CODE",
+            detectedSheetCode: null,
+            mismatchReason: `Wrong or Unverified OMR-Sheet! Dedicated sheet code for "${expectedCode}" was not found on this paper. Ensure you are scanning an official OMR sheet with its QR code clearly visible.`,
+        };
+    }
+
+    // 5. Dedicated student sheet barcode verification (prefix + exact issued sheet list)
+    if (detectedBarcode) {
+        const cleanBc = detectedBarcode.trim().toUpperCase();
+        const bcMatch = /^GA-([A-Z0-9]{1,6})-([A-F0-9]{8})$/i.exec(cleanBc);
+        if (bcMatch && bcMatch[1]!.toUpperCase() !== expectedPrefix) {
+            return {
+                mismatchKind: "WRONG_SHEET_BARCODE",
+                detectedSheetCode: cleanBc,
+                mismatchReason: `Wrong or Previous OMR-Sheet! Dedicated sheet code "${cleanBc}" does not belong to exam "${expectedCode}".`,
+            };
+        }
+
+        if (
+            Array.isArray(expectedExam.validStudentBarcodes) &&
+            expectedExam.validStudentBarcodes.length > 0
+        ) {
+            const issuedSet = new Set(
+                expectedExam.validStudentBarcodes.map((b) => b.trim().toUpperCase())
+            );
+            if (!issuedSet.has(cleanBc)) {
+                return {
+                    mismatchKind: "WRONG_SHEET_BARCODE",
+                    detectedSheetCode: cleanBc,
+                    mismatchReason: `Wrong or Previous OMR-Sheet! Dedicated sheet code "${cleanBc}" was not issued for exam "${expectedCode}" (it belongs to a previous exam or another class).`,
+                };
+            }
+        }
+    }
+
+    // 6. Marking mode mismatch (e.g. Manual generic sheet scanned under Automatic exam or vice versa)
+    const sheetIsAutomatic =
+        qrPayload?.markingMode === "AUTOMATIC" ||
+        candidateQrPayload?.kind === "candidate" ||
+        Boolean(detectedBarcode);
+    const sheetExplicitlyManual =
+        (qrPayload?.kind === "manifest" && qrPayload.markingMode === "MANUAL") ||
+        (candidateQrPayload?.kind === "manifest" && candidateQrPayload.markingMode === "MANUAL");
+
+    if (expectedMode === "AUTOMATIC" && sheetExplicitlyManual && !sheetIsAutomatic) {
+        return {
+            mismatchKind: "MARKING_MODE_MISMATCH",
+            detectedSheetCode,
+            mismatchReason: `Wrong OMR-Sheet! This is a Manual generic sheet, but exam "${expectedCode}" requires Automatic student-dedicated OMR sheets.`,
+        };
+    }
+
+    if (expectedMode === "MANUAL" && sheetIsAutomatic) {
+        return {
+            mismatchKind: "MARKING_MODE_MISMATCH",
+            detectedSheetCode: detectedBarcode || detectedSheetCode,
+            mismatchReason: `Wrong OMR-Sheet! This is an Automatic student-dedicated sheet, but exam "${expectedCode}" uses Manual OMR sheets.`,
+        };
+    }
+
+    // 7. Question count / Option count mismatch (catches outdated draft prints of the exam)
+    const manifestMeta =
+        qrPayload?.kind === "manifest"
+            ? qrPayload
+            : candidateQrPayload?.kind === "manifest"
+                ? candidateQrPayload
+                : qrPayload;
+
+    if (
+        manifestMeta?.totalQuestions &&
+        expectedExam.totalQuestions &&
+        manifestMeta.totalQuestions !== expectedExam.totalQuestions
+    ) {
+        return {
+            mismatchKind: "QUESTION_COUNT_MISMATCH",
+            detectedSheetCode,
+            mismatchReason: `Wrong or Outdated OMR-Sheet! This sheet has ${manifestMeta.totalQuestions} questions, but exam "${expectedCode}" has ${expectedExam.totalQuestions} questions.`,
+        };
+    }
+
+    if (
+        manifestMeta?.optionsCount &&
+        expectedExam.optionsCount &&
+        manifestMeta.optionsCount !== expectedExam.optionsCount
+    ) {
+        return {
+            mismatchKind: "OPTION_COUNT_MISMATCH",
+            detectedSheetCode,
+            mismatchReason: `Wrong or Outdated OMR-Sheet! This sheet has ${manifestMeta.optionsCount} options per question, but exam "${expectedCode}" uses ${expectedExam.optionsCount} options.`,
+        };
+    }
+
+    return {
+        mismatchReason: null,
+        mismatchKind: null,
+        detectedSheetCode,
+    };
+}
 export function probeLiveCameraFrame(
     rgba: Uint8ClampedArray,
     width: number,
@@ -320,10 +503,10 @@ export function probeLiveCameraFrame(
 
     const readyForAutoCapture = Boolean(
         fiducials.corners &&
-            fiducials.perspectiveScore >= 0.72 &&
-            fiducials.confidence >= 0.52 &&
-            lighting.isAcceptable &&
-            blur.isSharp
+        fiducials.perspectiveScore >= 0.72 &&
+        fiducials.confidence >= 0.52 &&
+        lighting.isAcceptable &&
+        blur.isSharp
     );
 
     return {
@@ -451,19 +634,19 @@ export async function processOmrSheetFrame(
         ]);
         const upsideDownCandQr = !upsideDownHeaderQr
             ? await tryDecodeQrFromCandidates(
-                  [
-                      ...extractCandidateQrCropsFromSource(
-                          rgba,
-                          width,
-                          height,
-                          mmToSrcH,
-                          hintInfoYs,
-                          true
-                      ),
-                      extractCandidateQrCropFromCanonical(warpedRgba, hintInfoYs[0], true),
-                  ],
-                  2
-              )
+                [
+                    ...extractCandidateQrCropsFromSource(
+                        rgba,
+                        width,
+                        height,
+                        mmToSrcH,
+                        hintInfoYs,
+                        true
+                    ),
+                    extractCandidateQrCropFromCanonical(warpedRgba, hintInfoYs[0], true),
+                ],
+                2
+            )
             : null;
 
         if (upsideDownHeaderQr || upsideDownCandQr) {
@@ -500,31 +683,30 @@ export async function processOmrSheetFrame(
         }
     }
 
-    const activeQrExamCode =
-        qrPayload?.examCode || candidateQrPayload?.examCode || null;
-    const qrExamMismatch =
-        activeQrExamCode &&
-        expectedExam &&
-        activeQrExamCode.toUpperCase() !== expectedExam.examCode.toUpperCase()
-            ? `Scanned sheet belongs to exam "${activeQrExamCode}", not "${expectedExam.examCode}".`
-            : null;
+    const manifestMeta =
+        qrPayload?.kind === "manifest"
+            ? qrPayload
+            : candidateQrPayload?.kind === "manifest"
+                ? candidateQrPayload
+                : qrPayload;
 
-    const totalQuestions = qrPayload?.totalQuestions || expectedExam?.totalQuestions || 50;
-    const optionsCount = qrPayload?.optionsCount || expectedExam?.optionsCount || 4;
+    const totalQuestions =
+        manifestMeta?.totalQuestions || expectedExam?.totalQuestions || 50;
+    const optionsCount = manifestMeta?.optionsCount || expectedExam?.optionsCount || 4;
     const markingMode = normalizeMarkingMode(
         qrPayload?.markingMode ||
-            candidateQrPayload?.markingMode ||
-            expectedExam?.markingMode
+        candidateQrPayload?.markingMode ||
+        expectedExam?.markingMode
     );
 
     const resolvedSpec = resolveLayoutSpec({
         totalQuestions,
         optionsCount,
         qrGridStartYPage1Mm:
-            qrPayload?.gridStartYPage1Mm ?? expectedExam?.gridStartYPage1Mm,
+            manifestMeta?.gridStartYPage1Mm ?? expectedExam?.gridStartYPage1Mm,
         qrAvailHeightPage1Mm:
-            qrPayload?.availHeightPage1Mm ?? expectedExam?.availHeightPage1Mm,
-        qrInfoYMm: qrPayload?.infoYMm ?? expectedExam?.infoYMm,
+            manifestMeta?.availHeightPage1Mm ?? expectedExam?.availHeightPage1Mm,
+        qrInfoYMm: manifestMeta?.infoYMm ?? expectedExam?.infoYMm,
         markingMode,
     });
 
@@ -534,7 +716,7 @@ export async function processOmrSheetFrame(
 
     if (markingMode === "AUTOMATIC" && !detectedBarcode && !detectedStudentIdentifier) {
         const candidateInfoYs = buildCandidateInfoYs(
-            qrPayload?.infoYMm ?? expectedExam?.infoYMm
+            manifestMeta?.infoYMm ?? expectedExam?.infoYMm
         );
         for (const candidateY of candidateInfoYs) {
             const hiResCrop = extractStudentBarcodeCropFromSource(
@@ -555,6 +737,13 @@ export async function processOmrSheetFrame(
         }
     }
 
+    const validation = validateScannedSheetAgainstExam({
+        expectedExam,
+        qrPayload,
+        candidateQrPayload: candidateQrPayload || null,
+        detectedBarcode,
+    });
+
     const warpedLuma = rgbaToLuma(
         warpedRgba,
         OMR_CANONICAL_WIDTH_PX,
@@ -572,7 +761,9 @@ export async function processOmrSheetFrame(
         isUpsideDownFixed,
         qrPayload: qrPayload || candidateQrPayload,
         candidateQrPayload,
-        qrExamMismatch,
+        qrExamMismatch: validation.mismatchReason,
+        sheetMismatchKind: validation.mismatchKind,
+        detectedSheetCode: validation.detectedSheetCode,
         detectedBarcode,
         detectedStudentIdentifier,
         ...(zxingLoadError ? { decoderWarning: zxingLoadError } : {}),

@@ -23,6 +23,7 @@ export interface OmrSheetCandidate {
 
 export interface OmrSheetPdfInput {
     exam: {
+        id?: string;
         title: string;
         examCode: string;
         totalQuestions: number;
@@ -457,6 +458,7 @@ function renderSingleExamSheetIntoDoc(
     doc.text(exam.examCode, qrBoxX + qrBoxW / 2, qrBoxY + 3.8, { align: "center" });
 
     const qrPayload = encodeOmrSheetQrPayload({
+        examId: exam.id,
         examCode: exam.examCode,
         markingMode: candidate ? "AUTOMATIC" : normalizeMarkingMode(exam.markingMode),
         totalQuestions,
@@ -608,6 +610,7 @@ function renderSingleExamSheetIntoDoc(
         doc.roundedRect(qrTrayX, qrTrayY, qrTrayW, qrTrayH, 0.8, 0.8, "FD");
 
         const candidateQrPayload = encodeOmrCandidateQrPayload({
+            examId: exam.id,
             examCode: exam.examCode,
             studentIdentifier: candidate.admissionNumber,
             studentBarcode: candidate.barcode,
@@ -628,20 +631,50 @@ function renderSingleExamSheetIntoDoc(
         });
     } else {
         const fieldLabels = [
-            "CANDIDATE FULL NAME:",
-            "ADMISSION / EXAM NO.:",
-            "SIGNATURE & DATE:",
+            "FULL NAME:",
+            "EXAM / ADM NO.:",
+            "SIGN & DATE:",
         ];
         fieldLabels.forEach((label, idx) => {
-            const lineY = infoY + 14.5 + idx * 9.5;
+            const lineY = infoY + 13.5 + idx * 8.2;
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(6.6);
+            doc.setFontSize(6.2);
             doc.setTextColor(51, 65, 85);
-            doc.text(label, candX + 3.2, lineY);
+            doc.text(label, candX + 3.0, lineY);
 
             doc.setDrawColor(...primary);
-            doc.setLineWidth(0.35);
-            doc.line(candX + 38.5, lineY + 0.5, candX + candW - 3.5, lineY + 0.5);
+            doc.setLineWidth(0.32);
+            doc.line(candX + 23.0, lineY + 0.5, candX + candW - 34.2, lineY + 0.5);
+        });
+
+        doc.setFont("courier", "bold");
+        doc.setFontSize(6.2);
+        doc.setTextColor(...primary);
+        doc.text(`SHEET CODE: ${exam.examCode}`, candX + 3.0, infoY + 35.6);
+
+        // Dedicated 25mm Square Sheet Verification QR on Manual Mode sheets as well
+        const qrTrayX = candX + candW - 32.0;
+        const qrTrayY = infoY + 7.2;
+        const qrTrayW = 29.5;
+        const qrTrayH = 29.8;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...mixWithWhite(primary, 0.3));
+        doc.setLineWidth(0.28);
+        doc.roundedRect(qrTrayX, qrTrayY, qrTrayW, qrTrayH, 0.8, 0.8, "FD");
+
+        drawQrCodeGraphic(
+            doc,
+            qrTrayX + 2.25,
+            qrTrayY + 0.8,
+            25.0,
+            qrPayload
+        );
+
+        doc.setFont("courier", "bold");
+        doc.setFontSize(5.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text("OMR SHEET CODE", qrTrayX + qrTrayW / 2, qrTrayY + 28.4, {
+            align: "center",
         });
     }
 

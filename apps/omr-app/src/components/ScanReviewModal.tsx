@@ -135,6 +135,30 @@ export function ScanReviewModal({
         scanResult.decoderWarning,
     ]);
 
+    // Live check for wrong/previous dedicated sheet barcode when edited or entered manually
+    const liveBarcodeMismatch = useMemo(() => {
+        const cleanBc = barcodeText.trim().toUpperCase();
+        if (!cleanBc) return null;
+        const expectedPrefix =
+            (exam.examCode || "OMR")
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, "")
+                .slice(0, 6) || "OMR";
+        const bcMatch = /^GA-([A-Z0-9]{1,6})-([A-F0-9]{8})$/i.exec(cleanBc);
+        if (bcMatch && bcMatch[1]!.toUpperCase() !== expectedPrefix) {
+            return `Wrong OMR-Sheet! Dedicated sheet code "${cleanBc}" does not belong to exam "${exam.examCode}".`;
+        }
+        const issuedBarcodes = (exam.students || [])
+            .map((s) => (s.sheetBarcode || "").trim().toUpperCase())
+            .filter(Boolean);
+        if (issuedBarcodes.length > 0 && !issuedBarcodes.includes(cleanBc)) {
+            return `Wrong or Previous OMR-Sheet! Dedicated sheet code "${cleanBc}" was not issued for exam "${exam.examCode}".`;
+        }
+        return null;
+    }, [barcodeText, exam.examCode, exam.students]);
+
+    const wrongSheetError = scanResult.qrExamMismatch || liveBarcodeMismatch;
+
     // Check duplicate local grading warning
     const alreadyGradedEntry = useMemo(() => {
         const cleanIdent = studentIdentifier.trim().toLowerCase();
@@ -188,7 +212,7 @@ export function ScanReviewModal({
         const imgData = new ImageData(new Uint8ClampedArray(data), width, height);
         ctx.putImageData(imgData, 0, 0);
 
-        if (!showBubbleOverlay) return;
+        if (!showBubbleOverlay || Boolean(wrongSheetError)) return;
 
         for (const qReading of scanResult.readings) {
             const currentAns = answers[String(qReading.questionNumber)] || [];
@@ -226,7 +250,7 @@ export function ScanReviewModal({
                 }
             }
         }
-    }, [answers, scanResult, showBubbleOverlay]);
+    }, [answers, scanResult, showBubbleOverlay, wrongSheetError]);
 
     const toggleOption = (qNum: number, opt: string) => {
         setIsManualOverride(true);
@@ -241,6 +265,9 @@ export function ScanReviewModal({
     };
 
     const handleSave = async () => {
+        if (wrongSheetError) {
+            return;
+        }
         const cleanId = studentIdentifier.trim();
         if (!cleanId) {
             setBindingError("Select a student or enter their Admission Number before saving.");
@@ -275,30 +302,58 @@ export function ScanReviewModal({
         <div className="fixed inset-0 z-50 bg-slate-950/75 flex flex-col justify-end sm:justify-center sm:p-4">
             <div className="bg-white rounded-t-3xl sm:rounded-3xl max-h-[94vh] w-full max-w-4xl mx-auto flex flex-col overflow-hidden shadow-2xl">
                 {/* Header */}
-                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+                <div
+                    className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${
+                        wrongSheetError
+                            ? "bg-rose-600 border-rose-700 text-white"
+                            : "border-slate-200"
+                    }`}
+                >
                     <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-base font-black text-slate-900">
-                                Check Scanned Sheet
-                            </h3>
-                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
-                                {Math.round(scanResult.averageConfidence * 100)}% Clear
-                            </span>
-                            {scanResult.isUpsideDownFixed && (
-                                <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold">
-                                    Auto-Rotated
-                                </span>
+                            {wrongSheetError ? (
+                                <>
+                                    <AlertTriangle className="h-5 w-5 text-white shrink-0" />
+                                    <h3 className="text-base font-black text-white uppercase tracking-wide">
+                                        Wrong OMR-Sheet Detected
+                                    </h3>
+                                </>
+                            ) : (
+                                <>
+                                    <h3 className="text-base font-black text-slate-900">
+                                        Check Scanned Sheet
+                                    </h3>
+                                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
+                                        {Math.round(scanResult.averageConfidence * 100)}% Clear
+                                    </span>
+                                    {scanResult.isUpsideDownFixed && (
+                                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                                            Auto-Rotated
+                                        </span>
+                                    )}
+                                </>
                             )}
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                            {exam.title} ({exam.examCode}) • Alignment{" "}
-                            {Math.round(scanResult.perspectiveScore * 100)}%
+                        <p
+                            className={`text-xs mt-0.5 ${
+                                wrongSheetError ? "text-rose-100 font-semibold" : "text-slate-500"
+                            }`}
+                        >
+                            {wrongSheetError
+                                ? `Selected Exam: ${exam.title} (${exam.examCode})`
+                                : `${exam.title} (${exam.examCode}) • Alignment ${Math.round(
+                                      scanResult.perspectiveScore * 100
+                                  )}%`}
                         </p>
                     </div>
                     <button
                         type="button"
                         onClick={onCancel}
-                        className="h-9 w-9 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600"
+                        className={`h-9 w-9 rounded-xl flex items-center justify-center ${
+                            wrongSheetError
+                                ? "bg-white/15 hover:bg-white/25 text-white"
+                                : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                        }`}
                     >
                         <X className="h-4 w-4" />
                     </button>
@@ -306,13 +361,62 @@ export function ScanReviewModal({
 
                 {/* Body */}
                 <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-                    {/* Wrong Exam Guard Banner */}
-                    {scanResult.qrExamMismatch && (
-                        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 flex items-start gap-2.5 text-xs text-rose-900 font-bold">
-                            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
-                            <div>{scanResult.qrExamMismatch}</div>
+                    {wrongSheetError ? (
+                        <div className="grid md:grid-cols-2 gap-4 items-start">
+                            <div className="rounded-2xl bg-rose-50 border-2 border-rose-300 p-5 space-y-4">
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider">
+                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                    Grading Blocked • Wrong OMR-Sheet
+                                </div>
+
+                                <p className="text-sm font-black text-rose-950 leading-snug">
+                                    {wrongSheetError}
+                                </p>
+
+                                <div className="grid grid-cols-1 gap-2.5 text-xs">
+                                    <div className="p-3 rounded-xl bg-white border border-rose-200">
+                                        <div className="text-[10px] font-bold uppercase text-slate-500">
+                                            Expected Dedicated Sheet Code
+                                        </div>
+                                        <div className="font-mono font-black text-slate-900 mt-0.5">
+                                            {exam.examCode} — {exam.title}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 mt-0.5">
+                                            {exam.totalQuestions} Questions • {exam.optionsCount} Options •{" "}
+                                            {exam.markingMode || "MANUAL"} Mode
+                                        </div>
+                                    </div>
+
+                                    <div className="p-3 rounded-xl bg-white border border-rose-200">
+                                        <div className="text-[10px] font-bold uppercase text-rose-700">
+                                            Detected on Scanned Paper
+                                        </div>
+                                        <div className="font-mono font-black text-rose-700 mt-0.5">
+                                            {scanResult.detectedSheetCode ||
+                                                barcodeText.trim() ||
+                                                "No Valid OMR Sheet Code Detected"}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <p className="text-xs font-medium text-rose-900 leading-relaxed">
+                                    To prevent saving scores under the wrong exam or a previous exam, this scan cannot be saved. Place the official printed OMR sheet for{" "}
+                                    <strong className="font-mono">{exam.examCode}</strong> under the camera, or switch to the matching exam first.
+                                </p>
+                            </div>
+
+                            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                                <span className="text-[11px] font-black uppercase text-slate-600 block">
+                                    Captured Paper Preview
+                                </span>
+                                <canvas
+                                    ref={previewCanvasRef}
+                                    className="w-full rounded-xl border border-slate-200 bg-white shadow-xs"
+                                />
+                            </div>
                         </div>
-                    )}
+                    ) : (
+                        <>
 
                     {/* Duplicate Candidate Sheet Warning */}
                     {alreadyGradedEntry && (
@@ -667,37 +771,61 @@ export function ScanReviewModal({
                             </div>
                         </div>
                     </div>
+                        </>
+                    )}
                 </div>
 
                 {/* Sticky Footer Actions */}
                 <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-                    <button
-                        type="button"
-                        onClick={onRetake}
-                        className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
-                    >
-                        <RotateCcw className="h-4 w-4" /> Retake
-                    </button>
+                    {wrongSheetError ? (
+                        <>
+                            <button
+                                type="button"
+                                onClick={onCancel}
+                                className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
+                            >
+                                <X className="h-4 w-4" /> Close
+                            </button>
 
-                    <button
-                        type="button"
-                        disabled={isSaving || Boolean(scanResult.qrExamMismatch)}
-                        onClick={handleSave}
-                        className="flex-1 sm:flex-none sm:min-w-[220px] h-11 px-5 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50"
-                    >
-                        {isSaving ? (
-                            "Saving..."
-                        ) : (
-                            <>
-                                {alreadyGradedEntry ? (
-                                    <CheckCircle2 className="h-4 w-4" />
+                            <button
+                                type="button"
+                                onClick={onRetake}
+                                className="flex-1 sm:flex-none sm:min-w-[220px] h-11 px-5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm"
+                            >
+                                <RotateCcw className="h-4 w-4" /> Scan Correct Sheet
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                onClick={onRetake}
+                                className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
+                            >
+                                <RotateCcw className="h-4 w-4" /> Retake
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={handleSave}
+                                className="flex-1 sm:flex-none sm:min-w-[220px] h-11 px-5 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50"
+                            >
+                                {isSaving ? (
+                                    "Saving..."
                                 ) : (
-                                    <Save className="h-4 w-4" />
+                                    <>
+                                        {alreadyGradedEntry ? (
+                                            <CheckCircle2 className="h-4 w-4" />
+                                        ) : (
+                                            <Save className="h-4 w-4" />
+                                        )}
+                                        Confirm &amp; Save Score ({liveScore.rawScore}/{liveScore.totalMarks})
+                                    </>
                                 )}
-                                Confirm &amp; Save Score ({liveScore.rawScore}/{liveScore.totalMarks})
-                            </>
-                        )}
-                    </button>
+                            </button>
+                        </>
+                    )}
                 </div>
             </div>
         </div>

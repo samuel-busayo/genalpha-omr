@@ -48,7 +48,7 @@ export default function PortalNotFound() {
                 </div>
 
                 <p className="text-xs text-slate-400 font-medium">
-                    GenAlpha OMR Engine v0.0.5 &bull; A product of{" "}
+                    GenAlpha OMR Engine v0.0.6 &bull; A product of{" "}
                     <strong className="text-slate-500">GenAlpha EdTech Solution</strong>
                 </p>
             </div>

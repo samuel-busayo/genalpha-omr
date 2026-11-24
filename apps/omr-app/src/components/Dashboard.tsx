@@ -122,7 +122,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.5");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.6");
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
     const hasAutoSyncedRef = useRef(false);
 
@@ -420,12 +420,16 @@ export function Dashboard({
             isManualOverride: params.isManualOverride,
             scanMetadata: pendingReviewScan
                 ? {
+                    scannedExamCode:
+                        pendingReviewScan.qrPayload?.examCode || selectedExam.examCode,
                     perspectiveScore: pendingReviewScan.perspectiveScore,
                     isUpsideDownFixed: pendingReviewScan.isUpsideDownFixed,
                     lighting: pendingReviewScan.lighting.recommendation,
                     sharpness: pendingReviewScan.blur.sharpnessScore,
                 }
-                : undefined,
+                : {
+                    scannedExamCode: selectedExam.examCode,
+                },
             synced: false,
             scannedAt: new Date().toISOString(),
         };
@@ -484,7 +488,7 @@ export function Dashboard({
         setBarcodeError(null);
         if (!clean) {
             setVerifiedBarcode("");
-            setBarcodeError("Enter or scan the Code-128 student sheet barcode.");
+            setBarcodeError("Enter or scan the dedicated student sheet barcode.");
             return;
         }
         const matched = (selectedExam.students || []).find(
@@ -492,7 +496,22 @@ export function Dashboard({
         );
         if (!matched) {
             setVerifiedBarcode("");
-            setBarcodeError(`No candidate sheet in ${selectedExam.examCode} has barcode "${clean}".`);
+            const otherExam = exams.find(
+                (ex) =>
+                    ex.id !== selectedExam.id &&
+                    (ex.students || []).some(
+                        (s) => String(s.sheetBarcode || "").trim().toUpperCase() === clean
+                    )
+            );
+            if (otherExam) {
+                setBarcodeError(
+                    `Wrong OMR-Sheet! Dedicated code "${clean}" belongs to "${otherExam.title}" (${otherExam.examCode}), not "${selectedExam.examCode}".`
+                );
+            } else {
+                setBarcodeError(
+                    `Wrong or Previous OMR-Sheet! Dedicated code "${clean}" does not belong to exam "${selectedExam.examCode}".`
+                );
+            }
             return;
         }
         setSheetBarcodeInput(matched.sheetBarcode || clean);
@@ -1646,10 +1665,15 @@ export function Dashboard({
             {showCamera && selectedExam && (
                 <ScannerCamera
                     expectedExam={{
+                        examId: selectedExam.id,
                         examCode: selectedExam.examCode,
+                        examTitle: selectedExam.title,
                         totalQuestions: selectedExam.totalQuestions,
                         optionsCount: selectedExam.optionsCount,
                         markingMode: selectedExam.markingMode,
+                        validStudentBarcodes: (selectedExam.students || [])
+                            .map((s) => s.sheetBarcode)
+                            .filter((b): b is string => Boolean(b)),
                         gridStartYPage1Mm:
                             selectedExam.layoutConfig?.sheetGeometry?.gridStartYPage1Mm,
                         availHeightPage1Mm:

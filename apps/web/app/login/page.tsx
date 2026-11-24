@@ -146,7 +146,7 @@ export default async function LoginPage() {
                     <div className="mt-4 mb-4 sm:mb-6 pt-3 sm:pt-4 border-t border-slate-100 w-full">
                         <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            {schoolName ? `Powered by GenAlpha OMR Engine v0.0.5` : `GenAlpha OMR Engine v0.0.5`}
+                            {schoolName ? `Powered by GenAlpha OMR Engine v0.0.6` : `GenAlpha OMR Engine v0.0.6`}
                         </p>
                     </div>
                 </div>

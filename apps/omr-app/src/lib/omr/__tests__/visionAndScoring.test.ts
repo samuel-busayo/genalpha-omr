@@ -18,7 +18,10 @@ import {
     OMR_CANONICAL_PX_PER_MM,
     OMR_CANONICAL_WIDTH_PX,
 } from "../VisionGeometryEngine";
-import { processOmrSheetFrame } from "../OmrVisionPipeline";
+import {
+    processOmrSheetFrame,
+    validateScannedSheetAgainstExam,
+} from "../OmrVisionPipeline";
 import {
     OmrExamPackage,
     buildQuestionCrossCheck,
@@ -891,6 +894,116 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
         expect(mismatchRes.ok).toBe(true);
         if (mismatchRes.ok) {
             expect(mismatchRes.qrExamMismatch).toContain("OTHER-EXAM-999");
+            expect(mismatchRes.sheetMismatchKind).toBe("WRONG_EXAM_CODE");
         }
     }, 15000);
+
+    it("flags wrong exam, previous exam ID, unissued barcode, wrong marking mode, outdated layout, and missing sheet code as Wrong OMR-Sheet", () => {
+        const expectedExam = {
+            examId: "exam_2026_term2_mth",
+            examCode: "OMR-2026-4410",
+            totalQuestions: 50,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            validStudentBarcodes: ["GA-OMR202-11223344", "GA-OMR202-55667788"],
+        };
+
+        // 1. Valid matching sheet tallies cleanly
+        const validCheck = validateScannedSheetAgainstExam({
+            expectedExam,
+            qrPayload: {
+                version: 1,
+                kind: "manifest",
+                examId: "exam_2026_term2_mth",
+                examCode: "OMR-2026-4410",
+                markingMode: "AUTOMATIC",
+                totalQuestions: 50,
+                optionsCount: 4,
+            },
+            candidateQrPayload: {
+                version: 1,
+                kind: "candidate",
+                examId: "exam_2026_term2_mth",
+                examCode: "OMR-2026-4410",
+                markingMode: "AUTOMATIC",
+                studentIdentifier: "STD/26/0001",
+                studentBarcode: "GA-OMR202-11223344",
+            },
+            detectedBarcode: "GA-OMR202-11223344",
+        });
+        expect(validCheck.mismatchReason).toBeNull();
+        expect(validCheck.mismatchKind).toBeNull();
+
+        // 2. Previous exam that reused the same examCode but has a different examId
+        const previousExamIdCheck = validateScannedSheetAgainstExam({
+            expectedExam,
+            qrPayload: {
+                version: 1,
+                kind: "manifest",
+                examId: "exam_2025_term1_old",
+                examCode: "OMR-2026-4410",
+                markingMode: "AUTOMATIC",
+                totalQuestions: 50,
+                optionsCount: 4,
+            },
+            candidateQrPayload: null,
+            detectedBarcode: "GA-OMR202-11223344",
+        });
+        expect(previousExamIdCheck.mismatchKind).toBe("PREVIOUS_EXAM_SHEET");
+        expect(previousExamIdCheck.mismatchReason).toContain("Wrong or Previous OMR-Sheet");
+
+        // 3. Dedicated barcode from a previous exam (same prefix GA-OMR202, different SHA256 digest)
+        const previousExamBarcodeCheck = validateScannedSheetAgainstExam({
+            expectedExam,
+            qrPayload: null,
+            candidateQrPayload: null,
+            detectedBarcode: "GA-OMR202-DEADBEEF",
+        });
+        expect(previousExamBarcodeCheck.mismatchKind).toBe("WRONG_SHEET_BARCODE");
+        expect(previousExamBarcodeCheck.mismatchReason).toContain("GA-OMR202-DEADBEEF");
+
+        // 4. Manual generic sheet scanned under an Automatic dedicated exam
+        const wrongModeCheck = validateScannedSheetAgainstExam({
+            expectedExam,
+            qrPayload: {
+                version: 1,
+                kind: "manifest",
+                examId: "exam_2026_term2_mth",
+                examCode: "OMR-2026-4410",
+                markingMode: "MANUAL",
+                totalQuestions: 50,
+                optionsCount: 4,
+            },
+            candidateQrPayload: null,
+            detectedBarcode: null,
+        });
+        expect(wrongModeCheck.mismatchKind).toBe("MARKING_MODE_MISMATCH");
+
+        // 5. Outdated draft sheet with 40 questions scanned under 50-question exam
+        const outdatedCountCheck = validateScannedSheetAgainstExam({
+            expectedExam: { ...expectedExam, markingMode: "MANUAL", validStudentBarcodes: [] },
+            qrPayload: {
+                version: 1,
+                kind: "manifest",
+                examId: "exam_2026_term2_mth",
+                examCode: "OMR-2026-4410",
+                markingMode: "MANUAL",
+                totalQuestions: 40,
+                optionsCount: 4,
+            },
+            candidateQrPayload: null,
+            detectedBarcode: null,
+        });
+        expect(outdatedCountCheck.mismatchKind).toBe("QUESTION_COUNT_MISMATCH");
+
+        // 6. Blank / non-OMR paper with no dedicated QR or barcode
+        const missingCodeCheck = validateScannedSheetAgainstExam({
+            expectedExam,
+            qrPayload: null,
+            candidateQrPayload: null,
+            detectedBarcode: null,
+        });
+        expect(missingCodeCheck.mismatchKind).toBe("MISSING_SHEET_CODE");
+        expect(missingCodeCheck.mismatchReason).toContain("Wrong or Unverified OMR-Sheet");
+    });
 });

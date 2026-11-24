@@ -31,19 +31,19 @@ interface ScannerCameraProps {
 
 type WorkerCallPayload =
     | {
-          type: "PROBE_FRAME";
-          buffer: ArrayBuffer;
-          width: number;
-          height: number;
-      }
+        type: "PROBE_FRAME";
+        buffer: ArrayBuffer;
+        width: number;
+        height: number;
+    }
     | {
-          type: "PROCESS_SHEET";
-          buffer: ArrayBuffer;
-          width: number;
-          height: number;
-          expectedExam?: ExpectedExamHint;
-          forceProcess?: boolean;
-      };
+        type: "PROCESS_SHEET";
+        buffer: ArrayBuffer;
+        width: number;
+        height: number;
+        expectedExam?: ExpectedExamHint;
+        forceProcess?: boolean;
+    };
 
 export function ScannerCamera({
     expectedExam,
@@ -99,6 +99,32 @@ export function ScannerCamera({
         },
         []
     );
+
+    const playWrongSheetBuzz = useCallback(() => {
+        try {
+            const Ctx =
+                window.AudioContext ||
+                (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            [280, 185].forEach((freq, idx) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = "sawtooth";
+                const t0 = ctx.currentTime + idx * 0.16;
+                osc.frequency.setValueAtTime(freq, t0);
+                gain.gain.setValueAtTime(0.11, t0);
+                gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(t0);
+                osc.stop(t0 + 0.15);
+            });
+            setTimeout(() => ctx.close().catch(() => undefined), 420);
+        } catch {
+            // Audio alert is optional
+        }
+    }, []);
 
     const playShutterChime = useCallback(() => {
         try {
@@ -251,10 +277,14 @@ export function ScannerCamera({
                 return;
             }
 
-            playShutterChime();
+            if (res.payload.qrExamMismatch) {
+                playWrongSheetBuzz();
+            } else {
+                playShutterChime();
+            }
             onScanComplete(res.payload);
         },
-        [callWorker, expectedExam, onScanComplete, playShutterChime]
+        [callWorker, expectedExam, onScanComplete, playShutterChime, playWrongSheetBuzz]
     );
 
     const captureAndProcessFrame = useCallback(
@@ -365,7 +395,7 @@ export function ScannerCamera({
             } catch (err: any) {
                 setCameraError(
                     err?.message ||
-                        "Camera permission denied or unavailable. Grant Camera access or use 'Upload / Take Photo'."
+                    "Camera permission denied or unavailable. Grant Camera access or use 'Upload / Take Photo'."
                 );
             }
         }
@@ -432,26 +462,26 @@ export function ScannerCamera({
 
                 const mappedProbe: LiveFrameProbeResult = payload.corners
                     ? {
-                          ...payload,
-                          corners: {
-                              topLeft: {
-                                  x: payload.corners.topLeft.x * invScale,
-                                  y: payload.corners.topLeft.y * invScale,
-                              },
-                              topRight: {
-                                  x: payload.corners.topRight.x * invScale,
-                                  y: payload.corners.topRight.y * invScale,
-                              },
-                              bottomRight: {
-                                  x: payload.corners.bottomRight.x * invScale,
-                                  y: payload.corners.bottomRight.y * invScale,
-                              },
-                              bottomLeft: {
-                                  x: payload.corners.bottomLeft.x * invScale,
-                                  y: payload.corners.bottomLeft.y * invScale,
-                              },
-                          },
-                      }
+                        ...payload,
+                        corners: {
+                            topLeft: {
+                                x: payload.corners.topLeft.x * invScale,
+                                y: payload.corners.topLeft.y * invScale,
+                            },
+                            topRight: {
+                                x: payload.corners.topRight.x * invScale,
+                                y: payload.corners.topRight.y * invScale,
+                            },
+                            bottomRight: {
+                                x: payload.corners.bottomRight.x * invScale,
+                                y: payload.corners.bottomRight.y * invScale,
+                            },
+                            bottomLeft: {
+                                x: payload.corners.bottomLeft.x * invScale,
+                                y: payload.corners.bottomLeft.y * invScale,
+                            },
+                        },
+                    }
                     : payload;
 
                 setProbeState(mappedProbe);
@@ -580,11 +610,10 @@ export function ScannerCamera({
                     <button
                         type="button"
                         onClick={() => setAutoMode((v) => !v)}
-                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${
-                            autoMode
+                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${autoMode
                                 ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
                                 : "bg-white/10 text-slate-300 border-white/15"
-                        }`}
+                            }`}
                     >
                         <Sparkles className="h-3 w-3" />
                         Auto {autoMode ? "ON" : "OFF"}
@@ -595,11 +624,10 @@ export function ScannerCamera({
                             type="button"
                             onClick={toggleTorch}
                             aria-label="Toggle Flashlight"
-                            className={`h-8 w-8 rounded-lg flex items-center justify-center border ${
-                                torchOn
+                            className={`h-8 w-8 rounded-lg flex items-center justify-center border ${torchOn
                                     ? "bg-amber-500 text-slate-950 border-amber-400"
                                     : "bg-white/10 text-white border-white/15"
-                            }`}
+                                }`}
                         >
                             {torchOn ? (
                                 <Flashlight className="h-4 w-4" />
@@ -712,11 +740,10 @@ export function ScannerCamera({
                     type="button"
                     disabled={isProcessing || !cameraReady}
                     onClick={() => captureAndProcessFrame(true)}
-                    className={`flex-1 max-w-[260px] h-12 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${
-                        probeState?.readyForAutoCapture
+                    className={`flex-1 max-w-[260px] h-12 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
                             ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
                             : "bg-primary hover:bg-primary/90"
-                    }`}
+                        }`}
                 >
                     <Camera className="h-4 w-4 shrink-0" />
                     <span>{isProcessing ? "Grading Sheet..." : "Scan & Grade"}</span>

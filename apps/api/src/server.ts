@@ -17,7 +17,7 @@ dotenv.config();
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 3001;
-const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.5";
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.6";
 
 const allowedCorsOrigins = (process.env.CORS_ALLOWED_ORIGINS || "")
     .split(",")
@@ -568,7 +568,7 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
 
         const exam = await (prisma as any).omrExam.findFirst({
             where: { id: String(examId), schoolId },
-            select: { id: true, totalMarks: true },
+            select: { id: true, examCode: true, markingMode: true, totalMarks: true },
         });
         if (!exam) {
             return res.status(404).json({ error: "Exam does not exist in your campus." });
@@ -634,43 +634,147 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
             let resolvedStudentId: string | null = item.studentId ? String(item.studentId) : null;
             let matchedSheetId: string | null = null;
 
+            const scannedExamCode = String(
+                (item.scanMetadata && typeof item.scanMetadata === "object"
+                    ? (item.scanMetadata as any).scannedExamCode
+                    : "") || ""
+            )
+                .trim()
+                .toUpperCase();
+            const expectedExamCode = String(exam.examCode || "").trim().toUpperCase();
+
+            if (scannedExamCode && expectedExamCode && scannedExamCode !== expectedExamCode) {
+                conflictsCount++;
+                await (prisma as any).resultConflict.create({
+                    data: {
+                        examId: String(examId),
+                        studentId: resolvedStudentId,
+                        studentIdentifier: resolvedStudentIdentifier || "UNKNOWN-SHEET",
+                        conflictType: "WRONG_OMR_SHEET",
+                        conflictingPackageId: resultPkg.id,
+                        conflictingAnswers: item.answers || {},
+                        conflictingScore: Number(item.rawScore) || 0,
+                        conflictingExaminerId: resolvedUserId,
+                        conflictingDeviceId: cleanDeviceId,
+                        status: "OPEN",
+                        incomingPayload: {
+                            scannedExamCode,
+                            expectedExamCode,
+                            ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
+                            reason: `Scanned OMR sheet belongs to "${scannedExamCode}", not "${expectedExamCode}".`,
+                        },
+                        schoolId,
+                    },
+                });
+                continue;
+            }
+
             if (rawBarcode) {
                 const matchedSheet = await (prisma as any).omrStudentSheet.findFirst({
                     where: { schoolId, barcode: rawBarcode },
                 });
-                if (matchedSheet) {
-                    if (matchedSheet.examId !== String(examId)) {
-                        conflictsCount++;
-                        await (prisma as any).resultConflict.create({
-                            data: {
-                                examId: String(examId),
-                                studentId: matchedSheet.studentId,
-                                studentIdentifier:
-                                    resolvedStudentIdentifier || matchedSheet.studentIdentifier,
-                                conflictType: "BARCODE_EXAM_MISMATCH",
-                                conflictingPackageId: resultPkg.id,
-                                conflictingAnswers: item.answers || {},
-                                conflictingScore: Number(item.rawScore) || 0,
-                                conflictingExaminerId: resolvedUserId,
-                                conflictingDeviceId: cleanDeviceId,
-                                status: "OPEN",
-                                incomingPayload: {
-                                    sheetBarcode: rawBarcode,
-                                    expectedExamId: String(examId),
-                                    sheetExamId: matchedSheet.examId,
-                                    rawScore: Number(item.rawScore) || 0,
-                                    answers: item.answers || {},
-                                },
-                                schoolId,
+                if (!matchedSheet) {
+                    conflictsCount++;
+                    await (prisma as any).resultConflict.create({
+                        data: {
+                            examId: String(examId),
+                            studentId: resolvedStudentId,
+                            studentIdentifier: resolvedStudentIdentifier || rawBarcode,
+                            conflictType: "WRONG_OMR_SHEET",
+                            conflictingPackageId: resultPkg.id,
+                            conflictingAnswers: item.answers || {},
+                            conflictingScore: Number(item.rawScore) || 0,
+                            conflictingExaminerId: resolvedUserId,
+                            conflictingDeviceId: cleanDeviceId,
+                            status: "OPEN",
+                            incomingPayload: {
+                                sheetBarcode: rawBarcode,
+                                expectedExamId: String(examId),
+                                expectedExamCode,
+                                reason: `Dedicated sheet barcode "${rawBarcode}" does not belong to exam "${expectedExamCode}".`,
                             },
-                        });
-                        continue;
-                    }
-                    matchedSheetId = matchedSheet.id;
-                    resolvedStudentId = matchedSheet.studentId;
-                    resolvedStudentIdentifier =
-                        matchedSheet.studentIdentifier || resolvedStudentIdentifier;
+                            schoolId,
+                        },
+                    });
+                    continue;
                 }
+                if (matchedSheet.examId !== String(examId)) {
+                    conflictsCount++;
+                    await (prisma as any).resultConflict.create({
+                        data: {
+                            examId: String(examId),
+                            studentId: matchedSheet.studentId,
+                            studentIdentifier:
+                                resolvedStudentIdentifier || matchedSheet.studentIdentifier,
+                            conflictType: "BARCODE_EXAM_MISMATCH",
+                            conflictingPackageId: resultPkg.id,
+                            conflictingAnswers: item.answers || {},
+                            conflictingScore: Number(item.rawScore) || 0,
+                            conflictingExaminerId: resolvedUserId,
+                            conflictingDeviceId: cleanDeviceId,
+                            status: "OPEN",
+                            incomingPayload: {
+                                sheetBarcode: rawBarcode,
+                                expectedExamId: String(examId),
+                                sheetExamId: matchedSheet.examId,
+                                rawScore: Number(item.rawScore) || 0,
+                                answers: item.answers || {},
+                            },
+                            schoolId,
+                        },
+                    });
+                    continue;
+                }
+                matchedSheetId = matchedSheet.id;
+                resolvedStudentId = matchedSheet.studentId;
+                resolvedStudentIdentifier =
+                    matchedSheet.studentIdentifier || resolvedStudentIdentifier;
+            } else if (normalizeMarkingMode(exam.markingMode) === "AUTOMATIC") {
+                const issuedForStudent = await (prisma as any).omrStudentSheet.findFirst({
+                    where: {
+                        examId: String(examId),
+                        schoolId,
+                        OR: [
+                            ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
+                            ...(resolvedStudentIdentifier
+                                ? [
+                                      {
+                                          studentIdentifier: {
+                                              equals: resolvedStudentIdentifier,
+                                              mode: "insensitive",
+                                          },
+                                      },
+                                  ]
+                                : []),
+                        ],
+                    },
+                });
+                if (!issuedForStudent) {
+                    conflictsCount++;
+                    await (prisma as any).resultConflict.create({
+                        data: {
+                            examId: String(examId),
+                            studentId: resolvedStudentId,
+                            studentIdentifier: resolvedStudentIdentifier || "UNVERIFIED-SHEET",
+                            conflictType: "WRONG_OMR_SHEET",
+                            conflictingPackageId: resultPkg.id,
+                            conflictingAnswers: item.answers || {},
+                            conflictingScore: Number(item.rawScore) || 0,
+                            conflictingExaminerId: resolvedUserId,
+                            conflictingDeviceId: cleanDeviceId,
+                            status: "OPEN",
+                            incomingPayload: {
+                                expectedExamId: String(examId),
+                                expectedExamCode,
+                                reason: `Candidate has no issued OMR sheet in exam "${expectedExamCode}".`,
+                            },
+                            schoolId,
+                        },
+                    });
+                    continue;
+                }
+                matchedSheetId = issuedForStudent.id;
+                resolvedStudentId = issuedForStudent.studentId;
             }
 
             if (!resolvedStudentIdentifier) continue;

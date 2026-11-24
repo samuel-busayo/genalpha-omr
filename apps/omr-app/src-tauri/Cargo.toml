@@ -1,6 +1,6 @@
 [package]
 name = "genalpha-omr"
-version = "0.0.5"
+version = "0.0.6"
 description = "GenAlpha OMR Mobile Examiner Application (Android & iOS)"
 authors = ["GenAlpha OMR"]
 edition = "2021"

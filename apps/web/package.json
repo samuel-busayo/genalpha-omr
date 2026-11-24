@@ -5,7 +5,7 @@
   "packageManager": "npm@11.11.0",
   "scripts": {
     "dev": "next dev --webpack --port 3000",
-    "prebuild": "npx prisma@6.19.3 generate --schema=../../packages/db/prisma/schema.prisma",
+    "prebuild": "npm --prefix ../../packages/omr-core run build && npx prisma@6.19.3 generate --schema=../../packages/db/prisma/schema.prisma",
     "db:push": "npx prisma@6.19.3 db push --schema=../../packages/db/prisma/schema.prisma",
     "db:deploy": "npx prisma@6.19.3 migrate deploy --schema=../../packages/db/prisma/schema.prisma",
     "build": "next build",
