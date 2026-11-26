@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.0.9";
+const BUNDLED_OMR_VERSION = "0.1.0";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 63411556,
-  "windows-exe": 8160433,
-  "windows-msi": 10002432,
+  android: 65857468,
+  "windows-exe": 8730928,
+  "windows-msi": 10547200,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.0.9: Branded GenAlpha OMR desktop installers & native camera consent, 75vh scanner workspace with Maximize/Reduce & Cancel controls, vertical plain-white OMR sheet bubble grid, and automatic Completed Exam Grading lock with Admin rejection reopening.";
+  "GenAlpha OMR v0.1.0: Unified Desktop & Mobile Ecosystem integrating Onboarding Gateway, In-App School Registration, dedicated Director & Campus Admin Portals, Examiner Portal & Offline Vision Scanner, Built-In App Browser with In-Suite PDF Downloads, and Facebook-style Saved Logins.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

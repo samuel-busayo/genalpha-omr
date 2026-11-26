@@ -177,6 +177,19 @@ export const ENDPOINTS = {
     get version() {
         return `${getPortalBaseUrl()}/api/omr/version`;
     },
+    get register() {
+        return `${getPortalBaseUrl()}/api/auth/register`;
+    },
+    registerCheckSubdomain(subdomain: string) {
+        return `${getPortalBaseUrl()}/api/auth/register?subdomain=${encodeURIComponent(subdomain)}`;
+    },
+    get portalHandoff() {
+        return `${getPortalBaseUrl()}/api/omr/portal-handoff`;
+    },
+    portalPath(path: string) {
+        const clean = path.startsWith("/") ? path : `/${path}`;
+        return `${getPortalBaseUrl()}/api/omr/portal${clean}`;
+    },
 };
 
 if (IS_DEV_BUILD) {

@@ -11,7 +11,8 @@ const OMR_AUTH_USER_SELECT = {
     schoolId: true,
     isActive: true,
     hashedPassword: true,
-    directorProfile: { select: { groupId: true } },
+    adminProfile: { select: { isApproved: true, roleTitle: true } },
+    directorProfile: { select: { id: true, groupId: true, roleTitle: true } },
     examinerProfile: { select: { id: true, schoolId: true, examinerCode: true } },
 } as const;
 
@@ -26,6 +27,7 @@ export async function POST(req: Request) {
             password,
             pin,
             campusId,
+            loginMode,
         } = body || {};
 
         const rawSub = String(subdomain || "")
@@ -44,27 +46,40 @@ export async function POST(req: Request) {
         const cleanIdentifier = String(identifier || email || examinerCode || "").trim();
         const cleanPassword = String(password || pin || "").trim();
         const cleanCampusId = String(campusId || "").trim();
+        const requestedMode = String(loginMode || "").trim().toUpperCase();
 
         if (!cleanSubdomain || !cleanIdentifier || !cleanPassword) {
             return NextResponse.json(
-                { error: "School subdomain, Examiner ID/Email, and Password are required." },
+                { error: "School subdomain, Email or ID, and Password are required." },
                 { status: 400 }
             );
         }
 
         const isEmail = cleanIdentifier.includes("@");
 
-        // Fetch tenant metadata and user record in a single parallel DB round-trip
         const [group, schoolDirect, emailUser, examinerMatches] = await Promise.all([
             (prisma as any).schoolGroup.findFirst({
                 where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
                 select: {
                     id: true,
+                    subdomain: true,
                     name: true,
+                    status: true,
                     logoUrl: true,
+                    themePrimary: true,
+                    themeSecondary: true,
                     campuses: {
                         where: { status: "ACTIVE" },
-                        select: { id: true, name: true, campusName: true, logoUrl: true },
+                        orderBy: { createdAt: "asc" },
+                        select: {
+                            id: true,
+                            subdomain: true,
+                            name: true,
+                            campusName: true,
+                            logoUrl: true,
+                            themePrimary: true,
+                            themeSecondary: true,
+                        },
                     },
                 },
             }),
@@ -72,11 +87,24 @@ export async function POST(req: Request) {
                 where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
                 select: {
                     id: true,
+                    subdomain: true,
                     name: true,
                     campusName: true,
                     status: true,
                     logoUrl: true,
-                    group: { select: { id: true, logoUrl: true } },
+                    themePrimary: true,
+                    themeSecondary: true,
+                    group: {
+                        select: {
+                            id: true,
+                            subdomain: true,
+                            name: true,
+                            status: true,
+                            logoUrl: true,
+                            themePrimary: true,
+                            themeSecondary: true,
+                        },
+                    },
                 },
             }),
             isEmail
@@ -99,99 +127,157 @@ export async function POST(req: Request) {
         ]);
 
         let targetSchool: any = null;
+        let user: any = null;
 
         if (group) {
-            if (!cleanCampusId) {
+            if (group.status === "SUSPENDED") {
                 return NextResponse.json(
-                    {
-                        error: "Please select your campus before signing in.",
-                        code: "CAMPUS_REQUIRED",
-                    },
-                    { status: 400 }
+                    { error: "This school portal network is currently suspended." },
+                    { status: 403 }
                 );
             }
-            const matchedCampus = group.campuses.find((c: any) => c.id === cleanCampusId);
-            if (!matchedCampus) {
-                return NextResponse.json(
-                    {
-                        error: "The selected campus is not available. Please choose your campus again.",
-                        code: "CAMPUS_INVALID",
-                    },
-                    { status: 400 }
-                );
+
+            const directorCandidate =
+                isEmail &&
+                emailUser?.role === "DIRECTOR" &&
+                emailUser.directorProfile?.groupId === group.id
+                    ? emailUser
+                    : null;
+
+            if (
+                requestedMode === "DIRECTOR" ||
+                (directorCandidate && requestedMode !== "CAMPUS" && !cleanCampusId)
+            ) {
+                user = directorCandidate;
+                if (!user) {
+                    return NextResponse.json(
+                        { error: "Invalid School Director email or password for this school network." },
+                        { status: 401 }
+                    );
+                }
+            } else {
+                const campusIdToUse =
+                    cleanCampusId ||
+                    (group.campuses.length === 1 ? group.campuses[0]?.id : "");
+
+                if (!campusIdToUse) {
+                    return NextResponse.json(
+                        {
+                            error:
+                                directorCandidate
+                                    ? 'This is a School Director account. Switch to "School Director" mode above to sign in.'
+                                    : "Please select your campus before signing in.",
+                            code: directorCandidate ? "DIRECTOR_MODE_REQUIRED" : "CAMPUS_REQUIRED",
+                        },
+                        { status: 400 }
+                    );
+                }
+
+                const matchedCampus = group.campuses.find((c: any) => c.id === campusIdToUse);
+                if (!matchedCampus) {
+                    return NextResponse.json(
+                        {
+                            error: "The selected campus is not available. Please choose your campus again.",
+                            code: "CAMPUS_INVALID",
+                        },
+                        { status: 400 }
+                    );
+                }
+                targetSchool = matchedCampus;
+
+                if (isEmail) {
+                    user = emailUser && emailUser.schoolId === targetSchool.id ? emailUser : null;
+                    if (!user && directorCandidate) {
+                        return NextResponse.json(
+                            {
+                                error: 'This is a School Director account. Switch to "School Director" mode above to sign in.',
+                                code: "DIRECTOR_MODE_REQUIRED",
+                            },
+                            { status: 400 }
+                        );
+                    }
+                } else {
+                    const prof = examinerMatches.find(
+                        (p: any) => p.schoolId === targetSchool.id && p.user
+                    );
+                    if (prof) {
+                        user = {
+                            ...prof.user,
+                            examinerProfile: {
+                                id: prof.id,
+                                schoolId: prof.schoolId,
+                                examinerCode: prof.examinerCode,
+                            },
+                        };
+                    }
+                }
             }
-            targetSchool = matchedCampus;
         } else {
             targetSchool = schoolDirect;
             if (!targetSchool) {
                 return NextResponse.json({ error: "School not found." }, { status: 404 });
             }
-            if (targetSchool.status === "SUSPENDED") {
+            if (targetSchool.status === "SUSPENDED" || targetSchool.group?.status === "SUSPENDED") {
                 return NextResponse.json(
                     { error: "This school portal is currently suspended." },
                     { status: 403 }
                 );
             }
-        }
 
-        const EXAMINER_ONLY_MSG =
-            "Access denied: Only Authorized Examiners can sign in to the OMR Mobile App. School Administrators and Directors should sign in on the Web Portal.";
-
-        let user: any = null;
-        if (isEmail) {
-            if (emailUser && emailUser.schoolId === targetSchool.id) {
+            const directGroupId = targetSchool.group?.id || null;
+            if (
+                isEmail &&
+                directGroupId &&
+                emailUser?.role === "DIRECTOR" &&
+                emailUser.directorProfile?.groupId === directGroupId
+            ) {
                 user = emailUser;
-            }
-        } else {
-            const prof = examinerMatches.find(
-                (p: any) => p.schoolId === targetSchool.id && p.user
-            );
-            if (prof) {
-                user = {
-                    ...prof.user,
-                    examinerProfile: {
-                        id: prof.id,
-                        schoolId: prof.schoolId,
-                        examinerCode: prof.examinerCode,
-                    },
-                };
+            } else if (isEmail) {
+                user = emailUser && emailUser.schoolId === targetSchool.id ? emailUser : null;
+            } else {
+                const prof = examinerMatches.find(
+                    (p: any) => p.schoolId === targetSchool.id && p.user
+                );
+                if (prof) {
+                    user = {
+                        ...prof.user,
+                        examinerProfile: {
+                            id: prof.id,
+                            schoolId: prof.schoolId,
+                            examinerCode: prof.examinerCode,
+                        },
+                    };
+                }
             }
         }
 
         if (!user) {
-            const groupId = group?.id || targetSchool?.group?.id || null;
-            const campusIdSet = group
-                ? new Set(group.campuses.map((c: any) => c.id))
-                : new Set([targetSchool.id]);
-            const isNonExaminerInTenant =
-                isEmail &&
-                emailUser &&
-                (emailUser.role === "SUPERADMIN" ||
-                    (groupId && emailUser.directorProfile?.groupId === groupId) ||
-                    (emailUser.schoolId && campusIdSet.has(emailUser.schoolId) && emailUser.role !== "EXAMINER"));
-
-            if (isNonExaminerInTenant) {
-                return NextResponse.json(
-                    { error: EXAMINER_ONLY_MSG, code: "EXAMINER_ONLY" },
-                    { status: 403 }
-                );
-            }
             return NextResponse.json(
-                { error: "No examiner account matched that email or ID for this school." },
+                { error: "No matching account found for that Email/ID and school." },
                 { status: 401 }
             );
         }
 
-        if (user.role !== "EXAMINER") {
+        const roleUpper = String(user.role || "").toUpperCase();
+        if (!["EXAMINER", "ADMIN", "DIRECTOR"].includes(roleUpper)) {
             return NextResponse.json(
-                { error: EXAMINER_ONLY_MSG, code: "EXAMINER_ONLY" },
+                {
+                    error: "Access denied: Only Examiners, School Admins, and Directors can sign in here.",
+                },
                 { status: 403 }
             );
         }
 
         if (user.isActive === false) {
             return NextResponse.json(
-                { error: "This examiner account has been disabled by an administrator." },
+                { error: "This account has been deactivated by an administrator." },
+                { status: 403 }
+            );
+        }
+
+        if (roleUpper === "ADMIN" && user.adminProfile?.isApproved === false) {
+            return NextResponse.json(
+                { error: "Your administrator account is pending approval by the School Director." },
                 { status: 403 }
             );
         }
@@ -204,7 +290,6 @@ export async function POST(req: Request) {
             );
         }
 
-        // Non-blocking audit update so login response is never delayed by extra DB round-trip
         (prisma as any).user
             .update({
                 where: { id: user.id },
@@ -212,36 +297,110 @@ export async function POST(req: Request) {
             })
             .catch(() => null);
 
-        const resolvedCode = user.examinerProfile?.examinerCode || "EXAMINER";
+        if (roleUpper === "DIRECTOR") {
+            const directorGroup =
+                group ||
+                (await (prisma as any).schoolGroup.findUnique({
+                    where: { id: user.directorProfile?.groupId || targetSchool?.group?.id },
+                    select: {
+                        id: true,
+                        subdomain: true,
+                        name: true,
+                        logoUrl: true,
+                        themePrimary: true,
+                        themeSecondary: true,
+                        campuses: {
+                            where: { status: "ACTIVE" },
+                            orderBy: { createdAt: "asc" },
+                            select: { id: true, name: true, campusName: true, subdomain: true },
+                        },
+                    },
+                }));
+
+            const token = signOmrSessionToken({
+                sub: user.id,
+                examinerProfileId: null,
+                schoolId: null,
+                groupId: directorGroup?.id || user.directorProfile?.groupId || null,
+                role: "DIRECTOR",
+            });
+
+            const profilePayload = {
+                id: user.directorProfile?.id || user.id,
+                userId: user.id,
+                name: user.name || cleanIdentifier,
+                email: user.email,
+                examinerCode: "DIRECTOR",
+                role: "DIRECTOR",
+                schoolName: directorGroup?.name || targetSchool?.name || "School Network",
+                schoolId: "",
+                groupId: directorGroup?.id || null,
+                groupName: directorGroup?.name || null,
+                subdomain: directorGroup?.subdomain || cleanSubdomain,
+                campusName: "Executive Network",
+                schoolLogoUrl: directorGroup?.logoUrl || null,
+                themePrimary: directorGroup?.themePrimary || null,
+                themeSecondary: directorGroup?.themeSecondary || null,
+                campuses: (directorGroup?.campuses || []).map((c: any) => ({
+                    id: c.id,
+                    name: c.name,
+                    campusName: c.campusName || c.name,
+                    subdomain: c.subdomain,
+                })),
+            };
+
+            return NextResponse.json({
+                token,
+                user: profilePayload,
+                examiner: profilePayload,
+            });
+        }
+
+        const resolvedCode =
+            roleUpper === "ADMIN"
+                ? user.adminProfile?.roleTitle || "ADMIN"
+                : user.examinerProfile?.examinerCode || "EXAMINER";
         const schoolLogoUrl =
             targetSchool.logoUrl || group?.logoUrl || targetSchool.group?.logoUrl || null;
+        const themePrimary =
+            targetSchool.themePrimary || group?.themePrimary || targetSchool.group?.themePrimary || null;
+        const themeSecondary =
+            targetSchool.themeSecondary || group?.themeSecondary || targetSchool.group?.themeSecondary || null;
 
         const token = signOmrSessionToken({
             sub: user.id,
             examinerProfileId: user.examinerProfile?.id || null,
             schoolId: targetSchool.id,
-            role: user.role,
+            groupId: group?.id || targetSchool.group?.id || null,
+            role: roleUpper,
         });
+
+        const profilePayload = {
+            id: user.examinerProfile?.id || user.id,
+            userId: user.id,
+            name: user.name || cleanIdentifier,
+            email: user.email,
+            examinerCode: resolvedCode,
+            role: roleUpper,
+            schoolName: targetSchool.name,
+            schoolId: targetSchool.id,
+            groupId: group?.id || targetSchool.group?.id || null,
+            subdomain: group?.subdomain || targetSchool.group?.subdomain || targetSchool.subdomain || cleanSubdomain,
+            campusName: targetSchool.campusName || null,
+            schoolLogoUrl,
+            themePrimary,
+            themeSecondary,
+        };
 
         return NextResponse.json({
             token,
-            examiner: {
-                id: user.examinerProfile?.id || user.id,
-                userId: user.id,
-                name: user.name || cleanIdentifier,
-                email: user.email,
-                examinerCode: resolvedCode,
-                role: user.role,
-                schoolName: targetSchool.name,
-                schoolId: targetSchool.id,
-                campusName: targetSchool.campusName || null,
-                schoolLogoUrl,
-            },
+            user: profilePayload,
+            examiner: profilePayload,
         });
     } catch (error) {
         console.error("[Web OMR Auth] Error:", error);
         return NextResponse.json(
-            { error: "Server error during examiner login." },
+            { error: "Server error during login." },
             { status: 500 }
         );
     }

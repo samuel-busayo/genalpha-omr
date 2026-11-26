@@ -6,7 +6,7 @@ This guide walks through deploying the **GenAlpha OMR Monorepo Platform** end-to
 2. **Companion Mobile Sync API (`apps/api`)** — Render Web Service (`https://genalpha-omr-api.onrender.com`)
 3. **Multi-Tenant Web Portal (`apps/web`)** — Vercel (`https://omrtech.app`, `https://www.omrtech.app` & wildcard `*.omrtech.app`)
 4. **Transactional Email Engine (`apps/web/lib/email.ts`)** — Resend (`noreply@omrtech.app`)
-5. **Offline-First Mobile Scanner App (`apps/omr-app`)** — Tauri v2 signed universal Android release APK (`v0.0.9`)
+5. **Offline-First Unified App (`apps/omr-app`)** — Tauri v2 signed universal Android APK & Windows Desktop Setup (`v0.1.0`)
 
 ---
 

@@ -24,9 +24,9 @@ interface FloatingReleaseState {
 export function CbtDownloadButton({ role }: { role?: string }) {
   const [isVisible, setIsVisible] = useState(false);
   const [release, setRelease] = useState<FloatingReleaseState>({
-    version: "0.0.9",
+    version: "0.1.0",
     downloads: {
-      android: "/downloads/omrtech-android-0.0.9.apk",
+      android: "/downloads/omrtech-android-0.1.0.apk",
       ios: "/api/omr/download/ios",
       windowsExe: "/api/omr/download/windows-exe",
       windowsMsi: "/api/omr/download/windows-msi",

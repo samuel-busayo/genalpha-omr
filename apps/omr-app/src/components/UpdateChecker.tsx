@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrlInAppBrowser } from "../lib/inAppBrowser";
 import {
     ENDPOINTS,
     IS_DEV_BUILD,
@@ -52,7 +52,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.9");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.1.0");
     const [runtimePlatform, setRuntimePlatform] = useState<AppPlatform>(() => {
         if (typeof navigator === "undefined") return "android";
         const ua = navigator.userAgent || "";
@@ -110,7 +110,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
         try {
             const runtime = await getAppRuntimeInfo();
-            const current = runtime.version || currentVersion || "0.0.9";
+            const current = runtime.version || currentVersion || "0.1.0";
             setCurrentVersion(current);
             setRuntimePlatform(runtime.platform);
 
@@ -120,9 +120,9 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 `${portalBase}/api/omr/version`,
                 ...(!IS_DEV_BUILD
                     ? [
-                          "https://www.omrtech.app/api/omr/version",
-                          "https://omrtech.app/api/omr/version",
-                      ]
+                        "https://www.omrtech.app/api/omr/version",
+                        "https://omrtech.app/api/omr/version",
+                    ]
                     : []),
             ]);
 
@@ -214,8 +214,8 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             ? "windows-msi"
             : "windows-exe"
         : selectedTarget === "ios"
-          ? "ios"
-          : "android";
+            ? "ios"
+            : "android";
     const downloadUrl = versionInfo ? resolveTargetDownloadUrl(activeTarget) : "";
 
     const handleDownload = async () => {
@@ -223,10 +223,9 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setIsDownloading(true);
 
         try {
-            await openUrl(downloadUrl);
+            await openUrlInAppBrowser(downloadUrl, "GenAlpha OMR Update");
         } catch (openErr) {
-            console.warn("[OMR] plugin-opener openUrl failed:", openErr);
-            window.open(downloadUrl, "_blank");
+            console.warn("[OMR] In-app update download failed:", openErr);
         } finally {
             setTimeout(() => setIsDownloading(false), 1800);
         }
@@ -234,22 +233,22 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
     const platformChoices: Array<{ id: UpdateTarget; label: string }> = isWindowsRuntime
         ? [
-              { id: "windows-exe", label: "Windows (.EXE Setup)" },
-              { id: "windows-msi", label: "Windows (.MSI Installer)" },
-          ]
+            { id: "windows-exe", label: "Windows (.EXE Setup)" },
+            { id: "windows-msi", label: "Windows (.MSI Installer)" },
+        ]
         : [
-              { id: "android", label: "Android (.APK)" },
-              { id: "ios", label: "iOS (iPhone / iPad)" },
-          ];
+            { id: "android", label: "Android (.APK)" },
+            { id: "ios", label: "iOS (iPhone / iPad)" },
+        ];
 
     const downloadButtonLabel =
         activeTarget === "windows-exe"
             ? "Download Windows .EXE"
             : activeTarget === "windows-msi"
-              ? "Download Windows .MSI"
-              : activeTarget === "ios"
-                ? "Download iOS Update"
-                : "Download Android APK";
+                ? "Download Windows .MSI"
+                : activeTarget === "ios"
+                    ? "Download iOS Update"
+                    : "Download Android APK";
 
     return (
         <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -445,8 +444,8 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                             type="button"
                                             onClick={() => setSelectedTarget(p.id)}
                                             className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${activeTarget === p.id
-                                                    ? "bg-white text-slate-900 shadow-sm"
-                                                    : "text-slate-600 hover:text-slate-900"
+                                                ? "bg-white text-slate-900 shadow-sm"
+                                                : "text-slate-600 hover:text-slate-900"
                                                 }`}
                                         >
                                             {p.label}

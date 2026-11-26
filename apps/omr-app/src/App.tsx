@@ -1,28 +1,47 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Login } from "./components/Login";
 import { Dashboard } from "./components/Dashboard";
+import { DirectorDashboard } from "./components/director/DirectorDashboard";
+import { AdminDashboard } from "./components/admin/AdminDashboard";
+import { WelcomeGateway } from "./components/onboarding/WelcomeGateway";
+import { InAppRegister } from "./components/onboarding/InAppRegister";
+import { InAppWebFallbackHost } from "./components/InAppDocumentViewer";
 import {
-    Examiner,
+    AppUserSession,
     SchoolConfig,
     clearStoredAuth,
-    getStoredAuth,
-    getSchoolConfig,
     fetchSchoolMetadata,
-    saveSchoolConfig,
+    getOnboardingState,
+    getSchoolConfig,
+    getStoredAuth,
     mergeSchoolConfig,
+    saveOnboardingState,
+    saveSchoolConfig,
+    type RegisterSchoolResult,
 } from "./lib/auth";
 import { syncOmrPackages, pushPendingOmrResults } from "./lib/omrSync";
 import { UpdateChecker } from "./components/UpdateChecker";
 import { initThemeListener } from "./lib/theme";
 
+type RootScreenState =
+    | "loading"
+    | "onboarding"
+    | "register"
+    | "auth"
+    | "syncing"
+    | "examiner"
+    | "admin"
+    | "director";
+
 function App() {
-    const [examiner, setExaminer] = useState<Examiner | null>(null);
+    const [currentUser, setCurrentUser] = useState<AppUserSession | null>(null);
+    const [authToken, setAuthToken] = useState<string>("");
     const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
-    const [appState, setAppState] = useState<"loading" | "auth" | "syncing" | "dashboard">(
-        "loading"
-    );
+    const [appState, setAppState] = useState<RootScreenState>("loading");
+    const [personaHint, setPersonaHint] = useState<"EXAMINER" | "OWNER" | null>(null);
+    const [prefillSubdomain, setPrefillSubdomain] = useState<string | null>(null);
     const [syncedOnLogin, setSyncedOnLogin] = useState(false);
-    const [syncMessage, setSyncMessage] = useState("Downloading your exams...");
+    const [syncMessage, setSyncMessage] = useState("Refreshing school portal...");
     const [syncProgressPercent, setSyncProgressPercent] = useState<number>(0);
 
     useEffect(() => {
@@ -33,33 +52,47 @@ function App() {
         let active = true;
 
         const restoreSession = async () => {
-            const [config, auth] = await Promise.all([
+            const [config, auth, onboarding] = await Promise.all([
                 getSchoolConfig(),
                 getStoredAuth(),
+                getOnboardingState(),
             ]);
             if (!active) return;
 
             if (config) setSchoolConfig(config);
+            if (onboarding.persona) setPersonaHint(onboarding.persona);
+            if (onboarding.lastSubdomain || config?.subdomain) {
+                setPrefillSubdomain(onboarding.lastSubdomain || config?.subdomain || null);
+            }
 
             if (auth?.examiner) {
-                setExaminer(auth.examiner);
-                setAppState("dashboard");
+                const restored = auth.examiner;
+                setCurrentUser(restored);
+                setAuthToken(auth.token);
+                const roleUpper = String(restored.role || "EXAMINER").toUpperCase();
+                if (roleUpper === "DIRECTOR") {
+                    setAppState("director");
+                } else if (roleUpper === "ADMIN" || roleUpper === "SUPERADMIN") {
+                    setAppState("admin");
+                } else {
+                    setAppState("examiner");
+                }
+            } else if (!onboarding.completed && !config) {
+                setAppState("onboarding");
             } else {
                 setAppState("auth");
             }
 
-            // Refresh school branding/campus metadata in the background so startup & login never block on network fallback
-            if (config && navigator.onLine) {
+            // Refresh school branding/campus metadata in the background on every reopen
+            if (config && (typeof navigator === "undefined" || navigator.onLine)) {
                 fetchSchoolMetadata(config.subdomain)
                     .then(async (fresh) => {
                         if (!active || !fresh.success || !fresh.config) return;
                         const merged = mergeSchoolConfig(config, fresh.config);
-                        await saveSchoolConfig(merged).catch(() => {});
+                        await saveSchoolConfig(merged).catch(() => { });
                         if (active) setSchoolConfig(merged);
                     })
-                    .catch(() => {
-                        // Ignore background metadata refresh errors
-                    });
+                    .catch(() => { });
             }
         };
 
@@ -69,45 +102,60 @@ function App() {
         };
     }, []);
 
-    // Update brand colors dynamically
+    // Dynamic institution theme variables across all role workspaces
     useEffect(() => {
-        if (schoolConfig?.themePrimary) {
-            document.documentElement.style.setProperty("--primary-color", schoolConfig.themePrimary);
+        const primary = currentUser?.themePrimary || schoolConfig?.themePrimary;
+        const secondary = currentUser?.themeSecondary || schoolConfig?.themeSecondary;
+        if (primary) {
+            document.documentElement.style.setProperty("--primary-color", primary);
         } else {
             document.documentElement.style.removeProperty("--primary-color");
         }
-        if (schoolConfig?.themeSecondary) {
-            document.documentElement.style.setProperty("--secondary-color", schoolConfig.themeSecondary);
+        if (secondary) {
+            document.documentElement.style.setProperty("--secondary-color", secondary);
         } else {
             document.documentElement.style.removeProperty("--secondary-color");
         }
-    }, [schoolConfig]);
+    }, [schoolConfig, currentUser]);
 
-    const handleLoginSuccess = async (loggedInExaminer: Examiner) => {
-        setExaminer(loggedInExaminer);
+    const handleLoginSuccess = async (loggedInUser: AppUserSession) => {
+        setCurrentUser(loggedInUser);
+        const stored = await getStoredAuth().catch(() => null);
+        if (stored?.token) setAuthToken(stored.token);
         setSyncedOnLogin(false);
-        getSchoolConfig().then(async (config: SchoolConfig | null) => {
-            if (config && loggedInExaminer.schoolLogoUrl && config.logoUrl !== loggedInExaminer.schoolLogoUrl) {
-                const updated = { ...config, logoUrl: loggedInExaminer.schoolLogoUrl };
-                await saveSchoolConfig(updated).catch(() => { });
-                setSchoolConfig(updated);
-            } else {
-                setSchoolConfig(config);
-            }
-        });
 
-        if (navigator.onLine) {
+        const existingCfg = await getSchoolConfig().catch(() => null);
+        if (existingCfg && loggedInUser.schoolLogoUrl && existingCfg.logoUrl !== loggedInUser.schoolLogoUrl) {
+            const updated = { ...existingCfg, logoUrl: loggedInUser.schoolLogoUrl };
+            await saveSchoolConfig(updated).catch(() => { });
+            setSchoolConfig(updated);
+        } else if (existingCfg) {
+            setSchoolConfig(existingCfg);
+        }
+
+        const roleUpper = String(loggedInUser.role || "EXAMINER").toUpperCase();
+        if (roleUpper === "DIRECTOR") {
+            setAppState("director");
+            return;
+        }
+        if (roleUpper === "ADMIN" || roleUpper === "SUPERADMIN") {
+            setAppState("admin");
+            return;
+        }
+
+        // EXAMINER workflow: sync pending uploads & download signed exam packages cleanly
+        if (typeof navigator === "undefined" || navigator.onLine) {
             setAppState("syncing");
             setSyncProgressPercent(15);
             setSyncMessage("Connecting to your school...");
 
             const timeout = setTimeout(() => {
-                setAppState("dashboard");
+                setAppState("examiner");
             }, 10000);
 
             try {
-                await pushPendingOmrResults(loggedInExaminer.schoolId, loggedInExaminer.userId);
-                await syncOmrPackages(loggedInExaminer.schoolId, (msg: string, pct: number) => {
+                await pushPendingOmrResults(loggedInUser.schoolId, loggedInUser.userId);
+                await syncOmrPackages(loggedInUser.schoolId, (msg: string, pct: number) => {
                     setSyncMessage(msg);
                     setSyncProgressPercent(pct);
                 });
@@ -116,18 +164,24 @@ function App() {
                 console.warn("[OMR-App] Auto-sync on login failed:", e);
             } finally {
                 clearTimeout(timeout);
-                setAppState("dashboard");
+                setAppState("examiner");
             }
         } else {
-            setAppState("dashboard");
+            setAppState("examiner");
         }
     };
 
     const handleLogout = async () => {
-        if (examiner && navigator.onLine) {
+        if (
+            currentUser &&
+            String(currentUser.role).toUpperCase() === "EXAMINER" &&
+            (typeof navigator === "undefined" || navigator.onLine)
+        ) {
             try {
-                await pushPendingOmrResults(examiner.schoolId, examiner.userId);
-            } catch { }
+                await pushPendingOmrResults(currentUser.schoolId, currentUser.userId);
+            } catch {
+                // Ignore upload error on sign out
+            }
         }
         try {
             await clearStoredAuth();
@@ -135,7 +189,38 @@ function App() {
             // Ignore clear failures
         }
         setSyncedOnLogin(false);
-        setExaminer(null);
+        setCurrentUser(null);
+        setAuthToken("");
+        setAppState("auth");
+    };
+
+    const handleSelectExaminerOnboarding = async () => {
+        setPersonaHint("EXAMINER");
+        await saveOnboardingState({ completed: true, persona: "EXAMINER", ownerType: "EXISTING" });
+        setAppState("auth");
+    };
+
+    const handleSelectExistingOwnerOnboarding = async () => {
+        setPersonaHint("OWNER");
+        await saveOnboardingState({ completed: true, persona: "OWNER", ownerType: "EXISTING" });
+        setAppState("auth");
+    };
+
+    const handleSelectNewOwnerOnboarding = () => {
+        setPersonaHint("OWNER");
+        setAppState("register");
+    };
+
+    const handleSkipOnboarding = async () => {
+        await saveOnboardingState({ completed: true });
+        setAppState("auth");
+    };
+
+    const handleRegistrationContinueInApp = async (result: RegisterSchoolResult) => {
+        setPersonaHint("OWNER");
+        if (result.subdomain) setPrefillSubdomain(result.subdomain);
+        const cfg = await getSchoolConfig().catch(() => null);
+        if (cfg) setSchoolConfig(cfg);
         setAppState("auth");
     };
 
@@ -148,6 +233,22 @@ function App() {
                         Starting GenAlpha OMR...
                     </p>
                 </div>
+            )}
+
+            {appState === "onboarding" && (
+                <WelcomeGateway
+                    onSelectExaminer={handleSelectExaminerOnboarding}
+                    onSelectExistingOwner={handleSelectExistingOwnerOnboarding}
+                    onSelectNewOwner={handleSelectNewOwnerOnboarding}
+                    onSkipToLogin={handleSkipOnboarding}
+                />
+            )}
+
+            {appState === "register" && (
+                <InAppRegister
+                    onBack={() => setAppState("onboarding")}
+                    onContinueToLogin={handleRegistrationContinueInApp}
+                />
             )}
 
             {appState === "syncing" && (
@@ -177,17 +278,48 @@ function App() {
                 </div>
             )}
 
-            {appState === "auth" && <Login onLoginSuccess={handleLoginSuccess} />}
+            {appState === "auth" && (
+                <Login
+                    personaHint={personaHint}
+                    prefillSubdomain={prefillSubdomain}
+                    onLoginSuccess={handleLoginSuccess}
+                    onOpenWelcomeGateway={() => setAppState("onboarding")}
+                    onOpenRegister={() => setAppState("register")}
+                />
+            )}
 
-            {appState === "dashboard" && examiner && (
+            {appState === "director" && currentUser && (
+                <DirectorDashboard
+                    user={currentUser}
+                    token={authToken}
+                    onUserUpdated={(patch) =>
+                        setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev))
+                    }
+                    onSignOut={handleLogout}
+                />
+            )}
+
+            {appState === "admin" && currentUser && (
+                <AdminDashboard
+                    user={currentUser}
+                    token={authToken}
+                    onUserUpdated={(patch) =>
+                        setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev))
+                    }
+                    onSignOut={handleLogout}
+                />
+            )}
+
+            {appState === "examiner" && currentUser && (
                 <Dashboard
-                    examiner={examiner}
-                    schoolLogoUrl={examiner.schoolLogoUrl || schoolConfig?.logoUrl}
+                    examiner={currentUser}
+                    schoolLogoUrl={currentUser.schoolLogoUrl || schoolConfig?.logoUrl}
                     autoSyncOnMount={!syncedOnLogin}
                     onSignOut={handleLogout}
                 />
             )}
 
+            <InAppWebFallbackHost />
             <UpdateChecker isOnline={typeof navigator !== "undefined" ? navigator.onLine : true} />
         </div>
     );

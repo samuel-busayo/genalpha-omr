@@ -1,11 +1,15 @@
 {
   "identifier": "default",
-  "description": "Capability for GenAlpha OMR mobile examiner app",
+  "description": "Capability for GenAlpha OMR unified desktop and mobile app",
   "windows": [
-    "main"
+    "main",
+    "inapp-browser"
   ],
   "permissions": [
     "core:default",
+    "core:window:allow-set-title",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
     "opener:default",
     "sql:default",
     "sql:allow-execute",

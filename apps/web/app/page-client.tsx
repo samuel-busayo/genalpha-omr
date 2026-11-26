@@ -7,6 +7,8 @@ import {
   ShieldCheck,
   Zap,
   ArrowRight,
+  Download,
+  Package,
   Menu,
   Lock,
   Monitor,
@@ -92,9 +94,34 @@ export default function MarketingPageClient() {
   const [sheetQuestionCount, setSheetQuestionCount] = useState<25 | 50 | 100>(50);
   const [sheetOptionsCount, setSheetOptionsCount] = useState<4 | 5>(4);
   const [portalSubdomain, setPortalSubdomain] = useState("");
+  const [appRelease, setAppRelease] = useState<{
+    version: string;
+    artifacts: Array<{
+      target: string;
+      downloadUrl?: string;
+      sizeLabel?: string;
+      available?: boolean;
+    }>;
+  }>({
+    version: "0.1.0",
+    artifacts: [
+      { target: "windows-exe", downloadUrl: "/api/omr/download/windows-exe", sizeLabel: "Setup .EXE", available: true },
+      { target: "windows-msi", downloadUrl: "/api/omr/download/windows-msi", sizeLabel: "Installer .MSI", available: true },
+      { target: "android", downloadUrl: "/api/omr/download/android", sizeLabel: "Universal .APK", available: true },
+      { target: "ios", downloadUrl: "/api/omr/download/ios", sizeLabel: "iOS Build", available: false },
+    ],
+  });
 
   useEffect(() => {
     setMounted(true);
+    fetch("/api/omr/version", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.version && Array.isArray(data?.artifacts)) {
+          setAppRelease({ version: data.version, artifacts: data.artifacts });
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -164,6 +191,10 @@ export default function MarketingPageClient() {
             <Link href="#multi-campus" className="text-sm font-semibold text-slate-600 hover:text-primary transition-colors whitespace-nowrap">
               Multi-Campus
             </Link>
+            <Link href="#download" className="inline-flex items-center gap-1 text-sm font-bold text-primary hover:opacity-80 transition-opacity whitespace-nowrap">
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              Download App
+            </Link>
 
             <div className="h-5 w-px bg-slate-200" />
 
@@ -226,6 +257,14 @@ export default function MarketingPageClient() {
                     className="text-base font-semibold text-slate-700 hover:text-primary"
                   >
                     Single & Multi-Campus
+                  </Link>
+                  <Link
+                    href="#download"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="text-base font-bold text-primary flex items-center gap-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download Unified App
                   </Link>
                   <div className="border-t my-2" />
                   <Button
@@ -323,7 +362,10 @@ export default function MarketingPageClient() {
                   className="w-full sm:w-auto h-12 sm:h-[52px] px-6 rounded-xl text-sm sm:text-base font-semibold bg-white/5 border-white/20 text-white hover:bg-white/10 hover:text-white backdrop-blur-sm transition-all hover:-translate-y-0.5"
                   asChild
                 >
-                  <Link href="#in-action">See Live OMR Demo</Link>
+                  <Link href="#download">
+                    <Download className="mr-2 h-4 w-4 shrink-0" />
+                    Download Unified App
+                  </Link>
                 </Button>
               </div>
 
@@ -1101,7 +1143,7 @@ export default function MarketingPageClient() {
                           <ScanLine className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">GenAlpha OMR Examiner App v0.0.9</div>
+                          <div className="text-xs font-bold truncate">GenAlpha OMR Unified App v0.1.0</div>
                           <div className="text-[10px] text-slate-400 truncate">
                             Provisioned: kings-college.omrtech.app
                           </div>
@@ -1222,6 +1264,162 @@ export default function MarketingPageClient() {
           </div>
         </section>
 
+        {/* ─── UNIFIED OMR SYSTEM APP DOWNLOAD SECTION ────────────────────────── */}
+        <section id="download" className="w-full py-16 sm:py-20 lg:py-24 bg-slate-950 text-white relative overflow-hidden">
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-10 sm:space-y-12">
+            <div className="text-center max-w-3xl mx-auto space-y-3.5">
+              <div className="inline-flex items-center gap-2 rounded-full border border-secondary/30 bg-secondary/10 px-4 py-1 text-xs font-extrabold uppercase tracking-wider text-secondary">
+                <Download className="h-3.5 w-3.5" />
+                Unified OMR System App &bull; v{appRelease.version}
+              </div>
+              <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white leading-tight">
+                Download the Complete GenAlpha OMR Ecosystem
+              </h2>
+              <p className="text-slate-300 text-sm sm:text-base lg:text-lg leading-relaxed">
+                Install one unified suite for Windows Desktop and Android. Includes Guided School Registration,
+                dedicated Director &amp; Campus Admin Portals, Built-In App Browser with In-Suite PDF Downloads, and
+                Offline Examiner OMR Vision Scanning.
+              </p>
+            </div>
+
+            {(() => {
+              const findArtifact = (target: string, fallbackUrl: string) => {
+                const hit = appRelease.artifacts.find((a) => a.target === target);
+                return {
+                  url: hit?.downloadUrl || fallbackUrl,
+                  sizeLabel: hit?.sizeLabel || "",
+                  available: hit?.available ?? target !== "ios",
+                };
+              };
+              const winExe = findArtifact("windows-exe", "/api/omr/download/windows-exe");
+              const winMsi = findArtifact("windows-msi", "/api/omr/download/windows-msi");
+              const android = findArtifact("android", "/api/omr/download/android");
+              const ios = findArtifact("ios", "/api/omr/download/ios");
+
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {/* Windows Desktop Card */}
+                  <div className="rounded-2xl border border-white/15 bg-slate-900/90 p-6 sm:p-7 flex flex-col justify-between space-y-6 shadow-xl">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="h-11 w-11 rounded-xl bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 flex items-center justify-center">
+                          <Monitor className="h-6 w-6" />
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-[11px] font-bold border border-emerald-500/30">
+                          Windows 10 / 11 (x64)
+                        </span>
+                      </div>
+                      <h3 className="text-xl font-extrabold text-white">Windows Desktop Suite</h3>
+                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        Full-screen Admin/Director command console, USB &amp; wireless camera OMR grading, and
+                        built-in WebView2 browser with in-suite printing.
+                      </p>
+                    </div>
+                    <div className="space-y-2.5">
+                      <a
+                        href={winExe.url}
+                        className="w-full h-11 rounded-xl bg-secondary hover:bg-secondary/90 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition"
+                      >
+                        <Download className="h-4 w-4 shrink-0" />
+                        <span>Download .EXE Setup</span>
+                        {winExe.sizeLabel && (
+                          <span className="text-[11px] font-bold opacity-80">({winExe.sizeLabel})</span>
+                        )}
+                      </a>
+                      <a
+                        href={winMsi.url}
+                        className="w-full h-10 rounded-xl border border-white/20 bg-white/5 hover:bg-white/10 text-white font-bold text-xs flex items-center justify-center gap-2 transition"
+                      >
+                        <Package className="h-3.5 w-3.5 shrink-0" />
+                        <span>Download .MSI Enterprise Package</span>
+                        {winMsi.sizeLabel && (
+                          <span className="text-[11px] text-slate-300">({winMsi.sizeLabel})</span>
+                        )}
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Android Mobile Card */}
+                  <div className="rounded-2xl border-2 border-secondary/60 bg-slate-900 p-6 sm:p-7 flex flex-col justify-between space-y-6 shadow-2xl">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="h-11 w-11 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center">
+                          <Smartphone className="h-6 w-6" />
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-secondary/20 text-secondary text-[11px] font-bold border border-secondary/30">
+                          Android 8.0+ APK
+                        </span>
+                      </div>
+                      <h3 className="text-xl font-extrabold text-white">Android Mobile App</h3>
+                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        Signed universal APK with Examiner camera OMR scanner, multi-role Director &amp; Admin mobile
+                        workspaces, Light/Dark modes, and MediaStore Downloads.
+                      </p>
+                    </div>
+                    <div className="space-y-2.5">
+                      <a
+                        href={android.url}
+                        className="w-full h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition"
+                      >
+                        <Download className="h-4 w-4 shrink-0" />
+                        <span>Download Android .APK</span>
+                        {android.sizeLabel && (
+                          <span className="text-[11px] font-bold opacity-85">({android.sizeLabel})</span>
+                        )}
+                      </a>
+                      <p className="text-[11px] text-slate-400 text-center">
+                        Universal APK (ARM64 + ARMv7 + x86_64) &bull; Offline ready
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Web + iOS Companion Card */}
+                  <div className="rounded-2xl border border-white/15 bg-slate-900/90 p-6 sm:p-7 flex flex-col justify-between space-y-6 shadow-xl">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="h-11 w-11 rounded-xl bg-white/10 border border-white/20 text-white flex items-center justify-center">
+                          <Globe className="h-6 w-6" />
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-white/10 text-slate-200 text-[11px] font-bold border border-white/15">
+                          Cloud Portal &amp; iOS
+                        </span>
+                      </div>
+                      <h3 className="text-xl font-extrabold text-white">Web Portal &amp; iPhone</h3>
+                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        Create your dedicated school domain right inside the app or online. Sign in seamlessly on any
+                        browser at <span className="text-secondary font-mono">yourschool.omrtech.app</span>.
+                      </p>
+                    </div>
+                    <div className="space-y-2.5">
+                      {ios.available ? (
+                        <a
+                          href={ios.url}
+                          className="w-full h-11 rounded-xl bg-white text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition hover:bg-slate-100"
+                        >
+                          <Download className="h-4 w-4 shrink-0" />
+                          <span>Download iOS Package</span>
+                        </a>
+                      ) : (
+                        <Button
+                          asChild
+                          className="w-full h-11 rounded-xl bg-white text-slate-950 hover:bg-slate-100 font-black text-xs sm:text-sm"
+                        >
+                          <Link href="/register">
+                            Provision Your School Domain <ArrowRight className="ml-1.5 h-4 w-4" />
+                          </Link>
+                        </Button>
+                      )}
+                      <p className="text-[11px] text-slate-400 text-center">
+                        Or register inside the Desktop / Android app on first launch
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </section>
+
         {/* ─── FINAL CTA SECTION ──────────────────────────────────────────────── */}
         <section className="w-full py-16 sm:py-20 lg:py-24 bg-white relative overflow-hidden border-t border-slate-200">
           <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6 sm:space-y-8 relative z-10">
@@ -1290,6 +1488,11 @@ export default function MarketingPageClient() {
               <li>
                 <Link href="#in-action" className="hover:text-white transition-colors">
                   Interactive Previews
+                </Link>
+              </li>
+              <li>
+                <Link href="#download" className="hover:text-white transition-colors">
+                  Download Unified App
                 </Link>
               </li>
               <li>

@@ -29,6 +29,10 @@ function inferPlatformFromUserAgent(): { platform: AppPlatform; isDesktop: boole
     return { platform: "web", isDesktop: false };
 }
 
+export function getRuntimePlatformSync(): AppPlatform {
+    return inferPlatformFromUserAgent().platform;
+}
+
 let cachedRuntimePromise: Promise<AppRuntimeInfo> | null = null;
 
 /**
@@ -60,13 +64,13 @@ export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
                       normalizedPlatform === "linux";
 
             return {
-                version: raw?.version || "0.0.9",
+                version: raw?.version || "0.1.0",
                 platform: normalizedPlatform,
                 isDesktop,
             };
         } catch {
             return {
-                version: "0.0.9",
+                version: "0.1.0",
                 platform: fallback.platform,
                 isDesktop: fallback.isDesktop,
             };

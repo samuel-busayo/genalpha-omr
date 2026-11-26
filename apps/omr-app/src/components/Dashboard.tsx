@@ -9,7 +9,9 @@ import {
     ChevronRight,
     Clock,
     CloudUpload,
+    Download,
     FileCheck2,
+    Globe,
     History,
     ImagePlus,
     LogOut,
@@ -31,7 +33,11 @@ import {
     WifiOff,
     X,
 } from "lucide-react";
-import { Examiner } from "../lib/auth";
+import { Examiner, getStoredAuth } from "../lib/auth";
+import { openPortalInAppBrowser } from "../lib/inAppBrowser";
+import { generateOmrSheetPdfBlob } from "../lib/omrPdfExport";
+import { portalFetch } from "../lib/portalApi";
+import { InAppDocumentViewer, type InAppPdfPreviewPayload } from "./InAppDocumentViewer";
 import { getAppRuntimeInfo } from "../lib/runtimePlatform";
 import { filterImageFileList, filterImageFilesFromDrop } from "../lib/cameraDevices";
 import {
@@ -133,7 +139,14 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.9");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.1.0");
+    const [portalSummary, setPortalSummary] = useState<{
+        publishedExams: number;
+        assignedToMe: number;
+        totalGraded: number;
+        openConflicts: number;
+    } | null>(null);
+    const [pdfPreview, setPdfPreview] = useState<InAppPdfPreviewPayload | null>(null);
     const [runtimePlatform, setRuntimePlatform] = useState<string>(() =>
         typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
             ? "windows"
@@ -244,13 +257,22 @@ export function Dashboard({
                 prev ? freshExams.find((e) => e.id === prev.id) || null : null
             );
 
-            const [updatedSheets, cloudState] = await Promise.all([
+            const [updatedSheets, cloudState, exOverview] = await Promise.all([
                 getLocalGradedSheets(examiner.schoolId),
                 fetchCloudExaminerState(examiner.schoolId, examiner.userId),
+                portalFetch<any>("/examiner/overview", { campusId: examiner.schoolId }).catch(() => null),
             ]);
             setSheets(updatedSheets);
             setCloudHistory(cloudState.packages);
             setRejectedSheets(cloudState.rejectedItems);
+            if (exOverview?.summary) {
+                setPortalSummary({
+                    publishedExams: exOverview.summary.publishedExams || 0,
+                    assignedToMe: exOverview.summary.assignedToMe || 0,
+                    totalGraded: exOverview.summary.totalGraded || 0,
+                    openConflicts: exOverview.summary.openConflicts || 0,
+                });
+            }
 
             const newlyRejected = cloudState.rejectedItems.filter(
                 (r) => !prevRejectedIdsRef.current.has(r.id)
@@ -481,13 +503,22 @@ export function Dashboard({
 
             const freshExams = await syncOmrPackages(examiner.schoolId);
             setExams(freshExams);
-            const [updatedSheets, cloudState] = await Promise.all([
+            const [updatedSheets, cloudState, exOverview] = await Promise.all([
                 getLocalGradedSheets(examiner.schoolId),
                 fetchCloudExaminerState(examiner.schoolId, examiner.userId),
+                portalFetch<any>("/examiner/overview", { campusId: examiner.schoolId }).catch(() => null),
             ]);
             setSheets(updatedSheets);
             setCloudHistory(cloudState.packages);
             setRejectedSheets(cloudState.rejectedItems);
+            if (exOverview?.summary) {
+                setPortalSummary({
+                    publishedExams: exOverview.summary.publishedExams || 0,
+                    assignedToMe: exOverview.summary.assignedToMe || 0,
+                    totalGraded: exOverview.summary.totalGraded || 0,
+                    openConflicts: exOverview.summary.openConflicts || 0,
+                });
+            }
             prevRejectedIdsRef.current = new Set(cloudState.rejectedItems.map((r) => r.id));
 
             setSelectedExam(null);
@@ -846,6 +877,63 @@ export function Dashboard({
         setVerifiedBarcode("");
     };
 
+    const handleOpenExaminerPortalWeb = async (nextPath = "/examiner") => {
+        const stored = await getStoredAuth().catch(() => null);
+        await openPortalInAppBrowser({
+            token: stored?.token || null,
+            nextPath,
+            campusId: examiner.schoolId,
+            subdomain: examiner.subdomain,
+            title: `${examiner.schoolName} — Examiner Web Portal`,
+        });
+    };
+
+    const handlePreviewExamPdf = async (exam: OmrExamPackage) => {
+        try {
+            const { blob, fileName } = await generateOmrSheetPdfBlob({
+                exam: {
+                    id: exam.id,
+                    title: exam.title,
+                    examCode: exam.examCode,
+                    totalQuestions: exam.totalQuestions,
+                    optionsCount: exam.optionsCount,
+                    totalMarks: exam.totalMarks,
+                    durationMinutes: exam.durationMinutes,
+                    sessionName: exam.sessionName,
+                    termName: exam.termName,
+                    scoringType: exam.scoringType,
+                    markingMode: exam.markingMode,
+                    subject: { name: exam.subjectName, code: exam.subjectCode },
+                    class: { name: exam.className },
+                    classArm: { name: exam.classArmName },
+                },
+                schoolName: examiner.schoolName,
+                schoolInfo: {
+                    logoUrl: resolvePortalAssetUrl(schoolLogoUrl) || undefined,
+                    themePrimary: examiner.themePrimary || undefined,
+                    themeSecondary: examiner.themeSecondary || undefined,
+                },
+            });
+            setPdfPreview({
+                title: `${exam.examCode} — Master OMR Answer Sheet`,
+                subtitle: `${exam.title} • ${exam.subjectName}`,
+                filename: fileName,
+                pdfBlob: blob,
+                summaryRows: [
+                    { label: "Exam Code", value: exam.examCode },
+                    { label: "Questions", value: `${exam.totalQuestions} (${exam.optionsCount} opts)` },
+                    { label: "Class", value: exam.className },
+                    { label: "Students", value: String(exam.students?.length || 0) },
+                ],
+            });
+        } catch (err: any) {
+            setBannerMsg({
+                text: err?.message || "Failed to generate OMR sheet PDF.",
+                tone: "error",
+            });
+        }
+    };
+
     const navItems = [
         { id: "exams", label: "Exams", icon: FileCheck2, badge: exams.length },
         { id: "scan", label: "Scan & Grade", mobileLabel: "Scan", icon: Camera, badge: 0 },
@@ -1085,6 +1173,14 @@ export function Dashboard({
                     <div className="space-y-2 pt-4 border-t border-slate-200">
                         <button
                             type="button"
+                            onClick={() => handleOpenExaminerPortalWeb("/examiner")}
+                            className="w-full h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                        >
+                            <Globe className="h-3.5 w-3.5 text-amber-400" />
+                            <span>Built-In Web Portal</span>
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => triggerAppUpdateCheck()}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                         >
@@ -1105,1013 +1201,902 @@ export function Dashboard({
                 {/* Main Scrollable Content */}
                 <main className="flex-1 min-w-0 overflow-y-auto px-4 lg:px-6 py-4 lg:py-5">
                     <div className="max-w-3xl lg:max-w-7xl mx-auto space-y-4 pb-4">
-                    {/* TAB 1: EXAMS */}
-                    {activeTab === "exams" && (
-                        <>
-                            <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
-                                <div className="relative flex-1">
-                                    <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                                    <input
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        placeholder="Search exam code, subject, class..."
-                                        className="w-full h-10 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-primary/20"
-                                    />
-                                </div>
-
-                                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1 flex-wrap">
-                                    {(
-                                        [
-                                            ["ALL", "Active Exams"],
-                                            ["ASSIGNED_TO_YOU", "Assigned to Me"],
-                                            ["OPEN_CAMPUS", "Open to All"],
-                                            ["COMPLETED", "Completed Exam Grading"],
-                                        ] as const
-                                    ).map(([key, label]) => (
-                                        <button
-                                            key={key}
-                                            type="button"
-                                            onClick={() => setScopeFilter(key)}
-                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1.5 ${scopeFilter === key
-                                                ? key === "COMPLETED"
-                                                    ? "bg-purple-700 text-white"
-                                                    : "bg-primary text-white"
-                                                : "text-slate-600 hover:bg-slate-100"
-                                                }`}
-                                        >
-                                            <span>{label}</span>
-                                            <span
-                                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${scopeFilter === key
-                                                    ? "bg-white/20 text-white"
-                                                    : "bg-slate-100 text-slate-600"
-                                                    }`}
-                                            >
-                                                {examScopeCounts[key]}
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {filteredExams.length === 0 ? (
-                                <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
-                                    <PackageCheck className="h-9 w-9 text-primary mx-auto" />
-                                    <h3 className="text-sm font-black text-slate-900">
-                                        {exams.length === 0
-                                            ? "No Exams Downloaded Yet"
-                                            : scopeFilter === "COMPLETED"
-                                              ? "No Completed Exam Grading Yet"
-                                              : "No Active Exams Match This Filter"}
-                                    </h3>
-                                    <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-                                        {exams.length === 0
-                                            ? "Tap below to download your school's published exams and student list so you can scan answer sheets offline."
-                                            : scopeFilter === "COMPLETED"
-                                              ? "Submitted and finalized exams will appear under Completed Exam Grading unless reopened by an admin script rejection."
-                                              : "Clear your search or switch between Active Exams and Completed Exam Grading above."}
-                                    </p>
-                                    {exams.length === 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={handleSyncCloud}
-                                            className="h-10 px-5 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider inline-flex items-center gap-2"
-                                        >
-                                            <RefreshCw className="h-3.5 w-3.5" /> Download Exams
-                                        </button>
-                                    )}
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                                    {filteredExams.map((exam) => {
-                                        const progress = scanProgressByExam.get(exam.id);
-                                        const lifecycle = examLifecycleByExam.get(exam.id);
-                                        const isClosed = Boolean(lifecycle?.closed);
-                                        const rejectedLeft = lifecycle?.rejectedRemaining || 0;
-                                        return (
-                                            <div
-                                                key={exam.id}
-                                                className={`bg-white rounded-2xl border p-4 space-y-3 shadow-xs ${
-                                                    isClosed
-                                                        ? "border-purple-200 bg-purple-50/20"
-                                                        : rejectedLeft > 0
-                                                          ? "border-rose-300"
-                                                          : "border-slate-200"
-                                                }`}
-                                            >
-                                                <div className="flex items-start justify-between gap-2">
-                                                    <div className="min-w-0">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                                            <span className="font-mono text-[11px] font-black text-primary bg-slate-100 px-2 py-0.5 rounded">
-                                                                {exam.examCode}
-                                                            </span>
-                                                            <span
-                                                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${exam.markingMode === "AUTOMATIC"
-                                                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                                                    : "bg-slate-100 text-slate-700"
-                                                                    }`}
-                                                            >
-                                                                {exam.markingMode || "MANUAL"}
-                                                            </span>
-                                                            {exam.isAssignedToMe && (
-                                                                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase">
-                                                                    Assigned to You
-                                                                </span>
-                                                            )}
-                                                            {rejectedLeft > 0 && (
-                                                                <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black uppercase">
-                                                                    Reopened • {rejectedLeft} Re-Scan
-                                                                </span>
-                                                            )}
-                                                            {isClosed ? (
-                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-700 text-white text-[10px] font-black uppercase">
-                                                                    <CheckCircle2 className="h-3 w-3" />
-                                                                    Completed • Closed
-                                                                </span>
-                                                            ) : progress?.complete ? (
-                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase">
-                                                                    <CheckCircle2 className="h-3 w-3" />
-                                                                    {lifecycle && lifecycle.pendingUploadCount > 0
-                                                                        ? "Ready to Upload"
-                                                                        : "Scanning Completed"}
-                                                                </span>
-                                                            ) : null}
-                                                        </div>
-                                                        <h3 className="text-sm font-black text-slate-900 mt-1.5">
-                                                            {exam.title}
-                                                        </h3>
-                                                        <p className="text-xs text-slate-500 font-medium">
-                                                            {exam.subjectName} • {exam.className}
-                                                            {exam.classArmName ? ` (${exam.classArmName})` : ""}
-                                                        </p>
-                                                    </div>
-
-                                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-1 rounded-lg shrink-0">
-                                                        <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                                                        v{exam.packageVersion}
-                                                    </span>
-                                                </div>
-
-                                                <div className="grid grid-cols-4 gap-2 bg-slate-50 rounded-xl p-2.5 text-center border border-slate-100">
-                                                    <div>
-                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                                            Questions
-                                                        </div>
-                                                        <div className="text-xs font-black text-slate-900">
-                                                            {exam.totalQuestions}
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                                            Time
-                                                        </div>
-                                                        <div className="text-xs font-black text-slate-900">
-                                                            {exam.durationMinutes || 60}m
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                                            Students
-                                                        </div>
-                                                        <div className="text-xs font-black text-slate-900">
-                                                            {exam.students?.length || 0}
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                                            Scanned
-                                                        </div>
-                                                        <div
-                                                            className={`text-xs font-black ${
-                                                                isClosed
-                                                                    ? "text-purple-700"
-                                                                    : progress?.complete
-                                                                      ? "text-emerald-600"
-                                                                      : "text-primary"
-                                                            }`}
-                                                        >
-                                                            {progress?.scanned ?? 0}/{progress?.total ?? 0}
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {isClosed ? (
-                                                    <div className="w-full h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2">
-                                                        <CheckCircle2 className="h-4 w-4 text-purple-700" />
-                                                        Completed &amp; Submitted — Regrading Locked
-                                                    </div>
-                                                ) : (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => openExamForScanning(exam)}
-                                                        className={`w-full h-11 rounded-xl text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 ${
-                                                            rejectedLeft > 0 ? "bg-rose-600 hover:bg-rose-700" : "bg-primary"
-                                                        }`}
-                                                    >
-                                                        <Camera className="h-4 w-4" />
-                                                        {rejectedLeft > 0
-                                                            ? `Re-Scan Rejected Script (${rejectedLeft})`
-                                                            : "Scan & Grade Sheets"}
-                                                        <ChevronRight className="h-4 w-4" />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </>
-                    )}
-
-                    {/* TAB 2: SCAN */}
-                    {activeTab === "scan" && (
-                        <>
-                            {!selectedExam ? (
-                                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-                                    <div className="text-center space-y-1.5">
-                                        <ScanLine className="h-8 w-8 text-primary mx-auto" />
-                                        <h3 className="text-sm font-black text-slate-900">
-                                            Choose an Exam to Scan
-                                        </h3>
-                                        <p className="text-xs text-slate-500">
-                                            Pick an active exam below to open the camera scanner.
-                                        </p>
-                                    </div>
-                                    {activeSelectableExams.length === 0 ? (
-                                        <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center space-y-3">
-                                            <div className="text-xs font-bold text-slate-700">
-                                                All downloaded exams are currently in Completed Exam Grading.
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setScopeFilter("COMPLETED");
-                                                    setActiveTab("exams");
-                                                }}
-                                                className="h-9 px-4 rounded-xl bg-purple-700 text-white text-xs font-black uppercase tracking-wider"
-                                            >
-                                                View Completed Exam Grading
-                                            </button>
+                        {/* TAB 1: EXAMS */}
+                        {activeTab === "exams" && (
+                            <>
+                                {portalSummary && (
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                        <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
+                                            <p className="text-[10px] font-black uppercase text-slate-400">
+                                                Assigned to Me
+                                            </p>
+                                            <p className="text-lg font-black text-slate-900">
+                                                {portalSummary.assignedToMe}
+                                            </p>
                                         </div>
-                                    ) : (
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                                            {activeSelectableExams.map((exam) => {
-                                                const rej = examLifecycleByExam.get(exam.id)?.rejectedRemaining || 0;
-                                                return (
-                                                    <button
-                                                        key={exam.id}
-                                                        type="button"
-                                                        onClick={() => openExamForScanning(exam)}
-                                                        className={`w-full p-3.5 rounded-2xl border flex items-center justify-between text-left ${
-                                                            rej > 0
-                                                                ? "border-rose-300 bg-rose-50 hover:bg-rose-100"
-                                                                : "border-slate-200 bg-slate-50 hover:bg-slate-100"
-                                                        }`}
-                                                    >
-                                                        <div>
-                                                            <div className="text-xs font-black text-slate-900 flex items-center gap-2 flex-wrap">
-                                                                <span>{exam.title}</span>
-                                                                {rej > 0 && (
-                                                                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
-                                                                        {rej} Rejected
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <div className="text-[11px] font-mono text-slate-500">
-                                                                {exam.examCode} • {exam.totalQuestions} Qs •{" "}
-                                                                {exam.markingMode || "MANUAL"}
-                                                            </div>
-                                                        </div>
-                                                        <ChevronRight className="h-4 w-4 text-slate-400" />
-                                                    </button>
-                                                );
-                                            })}
+                                        <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
+                                            <p className="text-[10px] font-black uppercase text-slate-400">
+                                                Published Exams
+                                            </p>
+                                            <p className="text-lg font-black text-slate-900">
+                                                {portalSummary.publishedExams}
+                                            </p>
                                         </div>
-                                    )}
-                                </div>
-                            ) : selectedExamLifecycle?.closed ? (
-                                <div className="bg-white rounded-3xl border border-purple-200 p-8 max-w-2xl mx-auto text-center space-y-4 shadow-xs">
-                                    <div className="h-12 w-12 rounded-2xl bg-purple-100 text-purple-700 mx-auto flex items-center justify-center">
-                                        <CheckCircle2 className="h-6 w-6" />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <span className="inline-flex px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black uppercase tracking-wider">
-                                            Completed Exam Grading
-                                        </span>
-                                        <h3 className="text-base font-black text-slate-900">
-                                            {selectedExam.title} ({selectedExam.examCode})
-                                        </h3>
-                                        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                                            All submitted scripts ({selectedExamLifecycle.scanned}/{selectedExamLifecycle.total || selectedExamLifecycle.scanned}) have been graded and finalized. Regrading is locked unless an administrator rejects a specific script for re-scanning.
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                                        <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
+                                            <p className="text-[10px] font-black uppercase text-slate-400">
+                                                Cloud Graded
+                                            </p>
+                                            <p className="text-lg font-black text-emerald-700">
+                                                {portalSummary.totalGraded}
+                                            </p>
+                                        </div>
                                         <button
                                             type="button"
-                                            onClick={() => setSelectedExam(null)}
-                                            className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black uppercase tracking-wider"
+                                            onClick={() => handleOpenExaminerPortalWeb("/examiner")}
+                                            className="rounded-2xl bg-slate-900 text-white px-3.5 py-2.5 text-left hover:bg-slate-800 transition flex items-center justify-between"
                                         >
-                                            Switch Active Exam
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setSelectedExam(null);
-                                                setScopeFilter("COMPLETED");
-                                                setActiveTab("exams");
-                                            }}
-                                            className="h-10 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black uppercase tracking-wider"
-                                        >
-                                            View Completed Exam Grading
-                                        </button>
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
-                                    {/* Left Desktop Camera Stage (wide desktop only; mobile uses fullscreen modal) */}
-                                    <div className="hidden lg:block lg:col-span-7 xl:col-span-8">
-                                        {showEmbeddedDesktopScanner ? (
-                                            <ScannerCamera
-                                                variant="embedded"
-                                                isDesktop={isDesktopRuntime || isWideDesktop}
-                                                expectedExam={buildExpectedExam(selectedExam)}
-                                                onScanComplete={(res) => setPendingReviewScan(res)}
-                                                onGalleryFiles={(files) => setGalleryFiles(files)}
-                                                onClose={() => {
-                                                    setSelectedExam(null);
-                                                    setActiveTab("exams");
-                                                }}
-                                            />
-                                        ) : (
-                                            <div className="rounded-3xl border border-slate-200 bg-slate-950 text-white h-[75vh] min-h-[420px] flex flex-col items-center justify-center p-6 text-center space-y-3">
-                                                <Camera className="h-9 w-9 text-slate-400" />
-                                                <div className="text-sm font-black">
-                                                    {pendingReviewScan
-                                                        ? "Reviewing scanned sheet..."
-                                                        : galleryFiles
-                                                          ? "Grading uploaded sheet image(s)..."
-                                                          : "Camera running in fullscreen"}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* Right Inspector (and primary mobile stack) */}
-                                    <div className="lg:col-span-5 xl:col-span-4 space-y-4">
-                                        {/* Selected Exam Summary Card + Image Upload */}
-                                        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div>
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="font-mono text-xs font-black text-primary">
-                                                            {selectedExam.examCode}
-                                                        </span>
-                                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase">
-                                                            {selectedExam.markingMode || "MANUAL"} MODE
-                                                        </span>
-                                                    </div>
-                                                    <h2 className="text-base font-black text-slate-900 mt-1">
-                                                        {selectedExam.title}
-                                                    </h2>
-                                                    <p className="text-xs text-slate-500">
-                                                        {selectedExam.sessionName || "Current Session"} •{" "}
-                                                        {selectedExam.termName || "First Term"} •{" "}
-                                                        {selectedExam.totalQuestions} Questions (
-                                                        {selectedExam.optionsCount} Options)
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSelectedExam(null)}
-                                                    className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
-                                                >
-                                                    Switch Exam
-                                                </button>
-                                            </div>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowCamera(true)}
-                                                className="lg:hidden w-full h-14 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-md active:scale-[0.99] transition-transform"
-                                            >
-                                                <Camera className="h-5 w-5" />
-                                                Scan Paper Sheet with Camera
-                                            </button>
-
-                                            <div
-                                                onDragOver={(e) => {
-                                                    e.preventDefault();
-                                                    setIsDropOverUpload(true);
-                                                }}
-                                                onDragLeave={() => setIsDropOverUpload(false)}
-                                                onDrop={(e) => {
-                                                    e.preventDefault();
-                                                    setIsDropOverUpload(false);
-                                                    handleDroppedImageFiles(e.dataTransfer);
-                                                }}
-                                                className={`rounded-2xl border-2 border-dashed p-3.5 transition-colors space-y-2 ${isDropOverUpload
-                                                    ? "border-primary bg-primary/5"
-                                                    : "border-primary/30 bg-slate-50/70"
-                                                    }`}
-                                            >
-                                                <label className="w-full h-11 rounded-xl bg-white border border-slate-200 hover:border-primary/40 text-primary text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-all shadow-xs">
-                                                    <ImagePlus className="h-4 w-4" />
-                                                    <span>
-                                                        {isWideDesktop
-                                                            ? "Upload Sheet Image(s)"
-                                                            : "Upload Sheet Photos from Gallery"}
-                                                    </span>
-                                                    <input
-                                                        type="file"
-                                                        accept="image/*"
-                                                        multiple
-                                                        className="hidden"
-                                                        onChange={(e) => {
-                                                            handleSelectedImageFiles(e.target.files);
-                                                            e.target.value = "";
-                                                        }}
-                                                    />
-                                                </label>
-                                                <p className="text-[11px] text-slate-500 text-center flex items-center justify-center gap-1.5">
-                                                    <Upload className="h-3 w-3 shrink-0" />
-                                                    <span>
-                                                        {isWideDesktop
-                                                            ? "Select or drop 1 image to inspect, or multiple images to batch grade (no folders)."
-                                                            : "Pick one photo to check it, or many photos to scan them all at once."}
-                                                    </span>
+                                            <div>
+                                                <p className="text-[10px] font-black uppercase text-amber-300">
+                                                    Examiner Portal
+                                                </p>
+                                                <p className="text-xs font-extrabold mt-0.5">
+                                                    Open Web View
                                                 </p>
                                             </div>
-
-                                            {(selectedExamLifecycle?.rejectedRemaining || 0) > 0 && (
-                                                <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 text-xs font-black text-rose-800">
-                                                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
-                                                    Reopened: {selectedExamLifecycle!.rejectedRemaining} admin-rejected script(s) available to re-grade.
-                                                </div>
-                                            )}
-
-                                            {scanProgressByExam.get(selectedExam.id)?.complete && (
-                                                <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-black text-emerald-800">
-                                                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                                                    Scanning Completed — every student has been scanned.
-                                                </div>
-                                            )}
-
-                                            {!selectedExamLifecycle?.closed &&
-                                                (selectedExamLifecycle?.scanned || 0) > 0 &&
-                                                (selectedExamLifecycle?.pendingUploadCount || 0) === 0 &&
-                                                (selectedExamLifecycle?.rejectedRemaining || 0) === 0 && (
-                                                    <button
-                                                        type="button"
-                                                        disabled={isSyncing || !isOnline}
-                                                        onClick={() => handleFinishExamGrading(selectedExam)}
-                                                        className="w-full h-10 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
-                                                    >
-                                                        <CheckCircle2 className="h-4 w-4" />
-                                                        Finish &amp; Move to Completed Exam Grading
-                                                    </button>
-                                                )}
-
-                                            <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                                                <span>
-                                                    Scanned:{" "}
-                                                    <strong className="text-slate-900">
-                                                        {scanProgressByExam.get(selectedExam.id)?.scanned ?? 0}
-                                                    </strong>{" "}
-                                                    / {selectedExam.students?.length || 0} students
-                                                </span>
-                                                <span className="font-mono">
-                                                    Pass: {selectedExam.passingScore}%
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                    {lastGradedSheet && lastGradedSheet.examId === selectedExam.id && (
-                                        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div className="min-w-0">
-                                                    <div className="text-[10px] font-black uppercase tracking-wider text-primary">
-                                                        Last Scanned Sheet
-                                                    </div>
-                                                    <h3 className="text-sm font-black text-slate-900 truncate">
-                                                        {lastGradedSheet.studentName} (
-                                                        {lastGradedSheet.studentIdentifier})
-                                                    </h3>
-                                                    <div className="text-xs font-bold text-slate-600">
-                                                        Score:{" "}
-                                                        <span className="text-slate-950 font-black">
-                                                            {lastGradedSheet.rawScore}/
-                                                            {lastGradedSheet.totalMarks}
-                                                        </span>{" "}
-                                                        ({lastGradedSheet.percentage}% • Grade{" "}
-                                                        {lastGradedSheet.grade || "-"})
-                                                    </div>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setLastGradedSheet(null)}
-                                                    aria-label="Dismiss last graded breakdown"
-                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                                                >
-                                                    <X className="h-4 w-4" />
-                                                </button>
-                                            </div>
-
-                                            <QuestionAnalysisGrid
-                                                answers={lastGradedSheet.answers}
-                                                exam={selectedExam}
-                                                correctCount={lastGradedSheet.correctCount}
-                                                wrongCount={lastGradedSheet.wrongCount}
-                                                blankCount={lastGradedSheet.blankCount}
-                                                invalidCount={lastGradedSheet.invalidCount}
-                                            />
-                                        </div>
-                                    )}
-
-                                    {/* Collapsible Manual / Hardware Barcode Fallback */}
-                                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowManualFallback((v) => !v)}
-                                            className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50"
-                                        >
-                                            <span className="flex items-center gap-2">
-                                                <SlidersHorizontal className="h-4 w-4 text-slate-500" />
-                                                Enter Answers Manually
-                                            </span>
-                                            <ChevronDown
-                                                className={`h-4 w-4 transition-transform ${showManualFallback ? "rotate-180" : ""
-                                                    }`}
-                                            />
+                                            <Globe className="h-4 w-4 text-amber-400 shrink-0" />
                                         </button>
+                                    </div>
+                                )}
 
-                                        {showManualFallback && (
-                                            <div className="p-4 space-y-4 border-t border-slate-200">
-                                                {selectedExam.markingMode === "AUTOMATIC" && (
-                                                    <div className="space-y-2">
-                                                        <label className="text-[11px] font-black uppercase text-slate-600 flex items-center gap-1.5">
-                                                            <QrCode className="h-3.5 w-3.5 text-primary" />
-                                                            Sheet Barcode
-                                                        </label>
-                                                        <div className="flex gap-2">
-                                                            <input
-                                                                ref={barcodeInputRef}
-                                                                value={sheetBarcodeInput}
-                                                                onChange={(e) => {
-                                                                    setSheetBarcodeInput(e.target.value);
-                                                                    setBarcodeError(null);
-                                                                }}
-                                                                placeholder="e.g. GA-OMR101-A1B2C3D4"
-                                                                className="flex-1 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleVerifyManualBarcode()}
-                                                                className="h-10 px-3 rounded-xl border border-slate-300 text-xs font-bold"
-                                                            >
-                                                                Verify
-                                                            </button>
-                                                        </div>
-                                                        {barcodeError && (
-                                                            <p className="text-xs font-bold text-rose-600">
-                                                                {barcodeError}
-                                                            </p>
-                                                        )}
-                                                        {verifiedBarcode && (
-                                                            <p className="text-xs font-bold text-emerald-700">
-                                                                Verified: {studentName} ({studentIdentifier})
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                )}
+                                <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+                                    <div className="relative flex-1">
+                                        <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                        <input
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            placeholder="Search exam code, subject, class..."
+                                            className="w-full h-10 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
 
-                                                <div className="grid sm:grid-cols-2 gap-3">
-                                                    <div>
-                                                        <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                                                            Select Student
-                                                        </label>
-                                                        <select
-                                                            value={selectedStudentId}
-                                                            onChange={(e) => {
-                                                                const st = (selectedExam.students || []).find(
-                                                                    (s) => s.id === e.target.value
-                                                                );
-                                                                setSelectedStudentId(e.target.value);
-                                                                if (st) {
-                                                                    setStudentIdentifier(st.admissionNumber);
-                                                                    setStudentName(st.fullName);
-                                                                    if (st.sheetBarcode) {
-                                                                        setSheetBarcodeInput(st.sheetBarcode);
-                                                                        setVerifiedBarcode(st.sheetBarcode);
-                                                                    }
-                                                                }
-                                                            }}
-                                                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                                                        >
-                                                            <option value="">-- Select Student --</option>
-                                                            {(selectedExam.students || []).map((s) => (
-                                                                <option key={s.id} value={s.id}>
-                                                                    {s.fullName} ({s.admissionNumber})
-                                                                </option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                                                            Admission ID
-                                                        </label>
-                                                        <input
-                                                            value={studentIdentifier}
-                                                            onChange={(e) => setStudentIdentifier(e.target.value)}
-                                                            placeholder="Enter Admission Number"
-                                                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
-                                                        />
-                                                    </div>
-                                                </div>
-
-                                                <div className="max-h-60 overflow-y-auto space-y-1.5 border border-slate-200 rounded-xl p-2.5">
-                                                    {Array.from(
-                                                        { length: selectedExam.totalQuestions },
-                                                        (_, i) => i + 1
-                                                    ).map((qNum) => {
-                                                        const cur = bubbleAnswers[String(qNum)] || [];
-                                                        const opts = Array.from(
-                                                            { length: selectedExam.optionsCount || 4 },
-                                                            (_, i) => String.fromCharCode(65 + i)
-                                                        );
-                                                        return (
-                                                            <div
-                                                                key={qNum}
-                                                                className="flex items-center justify-between gap-2 py-1"
-                                                            >
-                                                                <span className="font-mono text-xs font-bold text-slate-600 w-9">
-                                                                    Q{qNum}
-                                                                </span>
-                                                                <div className="flex items-center gap-1.5">
-                                                                    {opts.map((opt) => (
-                                                                        <button
-                                                                            key={opt}
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                setBubbleAnswers((prev) => {
-                                                                                    const list =
-                                                                                        prev[String(qNum)] || [];
-                                                                                    return {
-                                                                                        ...prev,
-                                                                                        [String(qNum)]: list.includes(
-                                                                                            opt
-                                                                                        )
-                                                                                            ? list.filter(
-                                                                                                (x) => x !== opt
-                                                                                            )
-                                                                                            : [...list, opt],
-                                                                                    };
-                                                                                })
-                                                                            }
-                                                                            className={`h-7 w-7 rounded-full text-[11px] font-black ${cur.includes(opt)
-                                                                                ? "bg-primary text-white"
-                                                                                : "bg-slate-100 text-slate-600"
-                                                                                }`}
-                                                                        >
-                                                                            {opt}
-                                                                        </button>
-                                                                    ))}
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-
-                                                <button
-                                                    type="button"
-                                                    onClick={handleSaveManualFallback}
-                                                    className="w-full h-11 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider"
+                                    <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1 flex-wrap">
+                                        {(
+                                            [
+                                                ["ALL", "Active Exams"],
+                                                ["ASSIGNED_TO_YOU", "Assigned to Me"],
+                                                ["OPEN_CAMPUS", "Open to All"],
+                                                ["COMPLETED", "Completed Exam Grading"],
+                                            ] as const
+                                        ).map(([key, label]) => (
+                                            <button
+                                                key={key}
+                                                type="button"
+                                                onClick={() => setScopeFilter(key)}
+                                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1.5 ${scopeFilter === key
+                                                    ? key === "COMPLETED"
+                                                        ? "bg-purple-700 text-white"
+                                                        : "bg-primary text-white"
+                                                    : "text-slate-600 hover:bg-slate-100"
+                                                    }`}
+                                            >
+                                                <span>{label}</span>
+                                                <span
+                                                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${scopeFilter === key
+                                                        ? "bg-white/20 text-white"
+                                                        : "bg-slate-100 text-slate-600"
+                                                        }`}
                                                 >
-                                                    Save Manual Entry Score
-                                                </button>
-                                            </div>
+                                                    {examScopeCounts[key]}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {filteredExams.length === 0 ? (
+                                    <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
+                                        <PackageCheck className="h-9 w-9 text-primary mx-auto" />
+                                        <h3 className="text-sm font-black text-slate-900">
+                                            {exams.length === 0
+                                                ? "No Exams Downloaded Yet"
+                                                : scopeFilter === "COMPLETED"
+                                                    ? "No Completed Exam Grading Yet"
+                                                    : "No Active Exams Match This Filter"}
+                                        </h3>
+                                        <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+                                            {exams.length === 0
+                                                ? "Tap below to download your school's published exams and student list so you can scan answer sheets offline."
+                                                : scopeFilter === "COMPLETED"
+                                                    ? "Submitted and finalized exams will appear under Completed Exam Grading unless reopened by an admin script rejection."
+                                                    : "Clear your search or switch between Active Exams and Completed Exam Grading above."}
+                                        </p>
+                                        {exams.length === 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={handleSyncCloud}
+                                                className="h-10 px-5 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider inline-flex items-center gap-2"
+                                            >
+                                                <RefreshCw className="h-3.5 w-3.5" /> Download Exams
+                                            </button>
                                         )}
                                     </div>
-                                    </div>
-                                </div>
-                            )}
-                        </>
-                    )}
-
-                    {/* TAB 3: QUEUE & SYNC HISTORY */}
-                    {activeTab === "queue" && (
-                        <>
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1 flex-wrap">
-                                    {(
-                                        [
-                                            ["PENDING", `Pending (${pendingSheets.length})`],
-                                            ["SYNCED", `Uploaded (${syncedSheets.length})`],
-                                            ["REJECTED", `Re-Scan (${rejectedSheets.length})`],
-                                            ["CLOUD", `History (${cloudHistory.length})`],
-                                        ] as const
-                                    ).map(([k, label]) => (
-                                        <button
-                                            key={k}
-                                            type="button"
-                                            onClick={() => {
-                                                setQueueFilter(k);
-                                                if (k === "REJECTED") setRejectedAlertCount(0);
-                                            }}
-                                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${queueFilter === k
-                                                ? k === "REJECTED"
-                                                    ? "bg-rose-600 text-white"
-                                                    : "bg-primary text-white"
-                                                : k === "REJECTED" && rejectedSheets.length > 0
-                                                    ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
-                                                    : "text-slate-600 hover:bg-slate-100"
-                                                }`}
-                                        >
-                                            {label}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                {pendingSheets.length > 0 && (
-                                    <button
-                                        type="button"
-                                        disabled={isSyncing}
-                                        onClick={handleSyncCloud}
-                                        className="h-9 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-black flex items-center gap-1.5"
-                                    >
-                                        <CloudUpload className="h-3.5 w-3.5" />
-                                        Upload {pendingSheets.length} Pending
-                                    </button>
-                                )}
-                            </div>
-
-                            {queueFilter === "REJECTED" ? (
-                                rejectedSheets.length === 0 ? (
-                                    <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                                        No answer sheets need re-scanning right now. Tap Sync when online to check for updates.
-                                    </div>
                                 ) : (
-                                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                                        {rejectedSheets.map((r) => {
-                                            const matchingExam = exams.find(
-                                                (e) => e.id === r.examId
-                                            );
-                                            const isExpanded = expandedRejectedId === r.id;
+                                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                                        {filteredExams.map((exam) => {
+                                            const progress = scanProgressByExam.get(exam.id);
+                                            const lifecycle = examLifecycleByExam.get(exam.id);
+                                            const isClosed = Boolean(lifecycle?.closed);
+                                            const rejectedLeft = lifecycle?.rejectedRemaining || 0;
                                             return (
                                                 <div
-                                                    key={r.id}
-                                                    className="bg-white rounded-2xl border border-rose-200 p-4 space-y-2.5 shadow-xs"
+                                                    key={exam.id}
+                                                    className={`bg-white rounded-2xl border p-4 space-y-3 shadow-xs ${isClosed
+                                                            ? "border-purple-200 bg-purple-50/20"
+                                                            : rejectedLeft > 0
+                                                                ? "border-rose-300"
+                                                                : "border-slate-200"
+                                                        }`}
                                                 >
                                                     <div className="flex items-start justify-between gap-2">
-                                                        <div>
+                                                        <div className="min-w-0">
                                                             <div className="flex items-center gap-1.5 flex-wrap">
-                                                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black uppercase">
-                                                                    Rejected • Re-Grade Required
+                                                                <span className="font-mono text-[11px] font-black text-primary bg-slate-100 px-2 py-0.5 rounded">
+                                                                    {exam.examCode}
                                                                 </span>
-                                                                <span className="text-[11px] font-mono font-bold text-primary">
-                                                                    {r.examCode}
+                                                                <span
+                                                                    className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${exam.markingMode === "AUTOMATIC"
+                                                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                                        : "bg-slate-100 text-slate-700"
+                                                                        }`}
+                                                                >
+                                                                    {exam.markingMode || "MANUAL"}
                                                                 </span>
+                                                                {exam.isAssignedToMe && (
+                                                                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase">
+                                                                        Assigned to You
+                                                                    </span>
+                                                                )}
+                                                                {rejectedLeft > 0 && (
+                                                                    <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black uppercase">
+                                                                        Reopened • {rejectedLeft} Re-Scan
+                                                                    </span>
+                                                                )}
+                                                                {isClosed ? (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-700 text-white text-[10px] font-black uppercase">
+                                                                        <CheckCircle2 className="h-3 w-3" />
+                                                                        Completed • Closed
+                                                                    </span>
+                                                                ) : progress?.complete ? (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase">
+                                                                        <CheckCircle2 className="h-3 w-3" />
+                                                                        {lifecycle && lifecycle.pendingUploadCount > 0
+                                                                            ? "Ready to Upload"
+                                                                            : "Scanning Completed"}
+                                                                    </span>
+                                                                ) : null}
                                                             </div>
-                                                            <div className="text-xs font-black text-slate-900 mt-1">
-                                                                {r.studentName}
-                                                            </div>
-                                                            <div className="text-[11px] font-mono text-slate-500">
-                                                                {r.studentIdentifier}
-                                                                {r.sheetBarcode
-                                                                    ? ` • ${r.sheetBarcode}`
-                                                                    : ""}
-                                                            </div>
+                                                            <h3 className="text-sm font-black text-slate-900 mt-1.5">
+                                                                {exam.title}
+                                                            </h3>
+                                                            <p className="text-xs text-slate-500 font-medium">
+                                                                {exam.subjectName} • {exam.className}
+                                                                {exam.classArmName ? ` (${exam.classArmName})` : ""}
+                                                            </p>
                                                         </div>
 
-                                                        <div className="text-right shrink-0">
-                                                            <div className="text-sm font-black text-slate-900">
-                                                                {r.rawScore}/{r.totalMarks} (
-                                                                {r.percentage}%)
+                                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-1 rounded-lg shrink-0">
+                                                            <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                                                            v{exam.packageVersion}
+                                                        </span>
+                                                    </div>
+
+                                                    <div className="grid grid-cols-4 gap-2 bg-slate-50 rounded-xl p-2.5 text-center border border-slate-100">
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                                Questions
                                                             </div>
-                                                            <div className="text-[10px] font-mono text-slate-500">
-                                                                {r.correctCount}C / {r.wrongCount}W /{" "}
-                                                                {r.blankCount}B • {r.grade || "-"}
+                                                            <div className="text-xs font-black text-slate-900">
+                                                                {exam.totalQuestions}
+                                                            </div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                                Time
+                                                            </div>
+                                                            <div className="text-xs font-black text-slate-900">
+                                                                {exam.durationMinutes || 60}m
+                                                            </div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                                Students
+                                                            </div>
+                                                            <div className="text-xs font-black text-slate-900">
+                                                                {exam.students?.length || 0}
+                                                            </div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                                Scanned
+                                                            </div>
+                                                            <div
+                                                                className={`text-xs font-black ${isClosed
+                                                                        ? "text-purple-700"
+                                                                        : progress?.complete
+                                                                            ? "text-emerald-600"
+                                                                            : "text-primary"
+                                                                    }`}
+                                                            >
+                                                                {progress?.scanned ?? 0}/{progress?.total ?? 0}
                                                             </div>
                                                         </div>
                                                     </div>
 
-                                                    <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-900">
-                                                        <div className="font-black text-[10px] uppercase tracking-wider text-rose-700 mb-0.5">
-                                                            Admin Rejection Note
-                                                            {r.rejectedByName
-                                                                ? ` • ${r.rejectedByName}`
-                                                                : ""}
-                                                        </div>
-                                                        <p className="font-semibold leading-snug">
-                                                            {r.rejectionReason ||
-                                                                "Please re-scan and verify this candidate sheet."}
-                                                        </p>
-                                                    </div>
-
-                                                    <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                                                        {matchingExam ? (
+                                                    <div className="flex items-center gap-2">
+                                                        {isClosed ? (
+                                                            <div className="flex-1 h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2 px-3">
+                                                                <CheckCircle2 className="h-4 w-4 text-purple-700 shrink-0" />
+                                                                <span className="truncate">
+                                                                    Completed &amp; Submitted
+                                                                </span>
+                                                            </div>
+                                                        ) : (
                                                             <button
                                                                 type="button"
-                                                                onClick={() =>
-                                                                    setExpandedRejectedId(
-                                                                        isExpanded ? null : r.id
-                                                                    )
-                                                                }
-                                                                className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
+                                                                onClick={() => openExamForScanning(exam)}
+                                                                className={`flex-1 h-11 rounded-xl text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 ${rejectedLeft > 0 ? "bg-rose-600 hover:bg-rose-700" : "bg-primary"
+                                                                    }`}
                                                             >
-                                                                {isExpanded
-                                                                    ? "Hide Previous Q&A"
-                                                                    : "Inspect Previous Q&A"}
+                                                                <Camera className="h-4 w-4" />
+                                                                {rejectedLeft > 0
+                                                                    ? `Re-Scan Rejected (${rejectedLeft})`
+                                                                    : "Scan & Grade Sheets"}
+                                                                <ChevronRight className="h-4 w-4" />
                                                             </button>
-                                                        ) : (
-                                                            <span className="text-[10px] text-slate-400 font-semibold">
-                                                                Sync exam package to inspect answers
-                                                            </span>
                                                         )}
-
                                                         <button
                                                             type="button"
-                                                            onClick={() =>
-                                                                handleRegradeRejectedScript(r)
-                                                            }
-                                                            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase flex items-center gap-1.5 shadow-xs"
+                                                            onClick={() => handlePreviewExamPdf(exam)}
+                                                            title="Preview & Save Master OMR Sheet PDF"
+                                                            className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 shrink-0"
                                                         >
-                                                            <RotateCcw className="h-3.5 w-3.5" />
-                                                            Re-Grade Script Now
+                                                            <Download className="h-4 w-4 text-primary" />
+                                                            <span className="hidden sm:inline">PDF</span>
                                                         </button>
                                                     </div>
-
-                                                    {isExpanded && matchingExam && (
-                                                        <div className="pt-2 border-t border-rose-100">
-                                                            <QuestionAnalysisGrid
-                                                                answers={r.answers}
-                                                                exam={matchingExam}
-                                                                correctCount={r.correctCount}
-                                                                wrongCount={r.wrongCount}
-                                                                blankCount={r.blankCount}
-                                                                invalidCount={r.invalidCount}
-                                                            />
-                                                        </div>
-                                                    )}
                                                 </div>
                                             );
                                         })}
                                     </div>
-                                )
-                            ) : queueFilter === "CLOUD" ? (
-                                cloudHistory.length === 0 ? (
-                                    <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                                        Tap Sync when online to see your past uploads.
+                                )}
+                            </>
+                        )}
+
+                        {/* TAB 2: SCAN */}
+                        {activeTab === "scan" && (
+                            <>
+                                {!selectedExam ? (
+                                    <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+                                        <div className="text-center space-y-1.5">
+                                            <ScanLine className="h-8 w-8 text-primary mx-auto" />
+                                            <h3 className="text-sm font-black text-slate-900">
+                                                Choose an Exam to Scan
+                                            </h3>
+                                            <p className="text-xs text-slate-500">
+                                                Pick an active exam below to open the camera scanner.
+                                            </p>
+                                        </div>
+                                        {activeSelectableExams.length === 0 ? (
+                                            <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center space-y-3">
+                                                <div className="text-xs font-bold text-slate-700">
+                                                    All downloaded exams are currently in Completed Exam Grading.
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setScopeFilter("COMPLETED");
+                                                        setActiveTab("exams");
+                                                    }}
+                                                    className="h-9 px-4 rounded-xl bg-purple-700 text-white text-xs font-black uppercase tracking-wider"
+                                                >
+                                                    View Completed Exam Grading
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                                {activeSelectableExams.map((exam) => {
+                                                    const rej = examLifecycleByExam.get(exam.id)?.rejectedRemaining || 0;
+                                                    return (
+                                                        <button
+                                                            key={exam.id}
+                                                            type="button"
+                                                            onClick={() => openExamForScanning(exam)}
+                                                            className={`w-full p-3.5 rounded-2xl border flex items-center justify-between text-left ${rej > 0
+                                                                    ? "border-rose-300 bg-rose-50 hover:bg-rose-100"
+                                                                    : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                                                }`}
+                                                        >
+                                                            <div>
+                                                                <div className="text-xs font-black text-slate-900 flex items-center gap-2 flex-wrap">
+                                                                    <span>{exam.title}</span>
+                                                                    {rej > 0 && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
+                                                                            {rej} Rejected
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-[11px] font-mono text-slate-500">
+                                                                    {exam.examCode} • {exam.totalQuestions} Qs •{" "}
+                                                                    {exam.markingMode || "MANUAL"}
+                                                                </div>
+                                                            </div>
+                                                            <ChevronRight className="h-4 w-4 text-slate-400" />
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                ) : selectedExamLifecycle?.closed ? (
+                                    <div className="bg-white rounded-3xl border border-purple-200 p-8 max-w-2xl mx-auto text-center space-y-4 shadow-xs">
+                                        <div className="h-12 w-12 rounded-2xl bg-purple-100 text-purple-700 mx-auto flex items-center justify-center">
+                                            <CheckCircle2 className="h-6 w-6" />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <span className="inline-flex px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black uppercase tracking-wider">
+                                                Completed Exam Grading
+                                            </span>
+                                            <h3 className="text-base font-black text-slate-900">
+                                                {selectedExam.title} ({selectedExam.examCode})
+                                            </h3>
+                                            <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                                                All submitted scripts ({selectedExamLifecycle.scanned}/{selectedExamLifecycle.total || selectedExamLifecycle.scanned}) have been graded and finalized. Regrading is locked unless an administrator rejects a specific script for re-scanning.
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedExam(null)}
+                                                className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black uppercase tracking-wider"
+                                            >
+                                                Switch Active Exam
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedExam(null);
+                                                    setScopeFilter("COMPLETED");
+                                                    setActiveTab("exams");
+                                                }}
+                                                className="h-10 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black uppercase tracking-wider"
+                                            >
+                                                View Completed Exam Grading
+                                            </button>
+                                        </div>
                                     </div>
                                 ) : (
-                                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
-                                        {cloudHistory.map((pkg) => (
-                                            <div
-                                                key={pkg.id}
-                                                className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3"
-                                            >
-                                                <div>
-                                                    <div className="text-xs font-black text-slate-900">
-                                                        {pkg.examTitle} ({pkg.examCode})
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                                                        <Clock className="h-3 w-3" />
-                                                        {new Date(pkg.uploadedAt).toLocaleString()}
+                                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
+                                        {/* Left Desktop Camera Stage (wide desktop only; mobile uses fullscreen modal) */}
+                                        <div className="hidden lg:block lg:col-span-7 xl:col-span-8">
+                                            {showEmbeddedDesktopScanner ? (
+                                                <ScannerCamera
+                                                    variant="embedded"
+                                                    isDesktop={isDesktopRuntime || isWideDesktop}
+                                                    expectedExam={buildExpectedExam(selectedExam)}
+                                                    onScanComplete={(res) => setPendingReviewScan(res)}
+                                                    onGalleryFiles={(files) => setGalleryFiles(files)}
+                                                    onClose={() => {
+                                                        setSelectedExam(null);
+                                                        setActiveTab("exams");
+                                                    }}
+                                                />
+                                            ) : (
+                                                <div className="rounded-3xl border border-slate-200 bg-slate-950 text-white h-[75vh] min-h-[420px] flex flex-col items-center justify-center p-6 text-center space-y-3">
+                                                    <Camera className="h-9 w-9 text-slate-400" />
+                                                    <div className="text-sm font-black">
+                                                        {pendingReviewScan
+                                                            ? "Reviewing scanned sheet..."
+                                                            : galleryFiles
+                                                                ? "Grading uploaded sheet image(s)..."
+                                                                : "Camera running in fullscreen"}
                                                     </div>
                                                 </div>
-                                                <div className="text-right">
-                                                    <div className="text-xs font-black text-slate-900">
-                                                        {pkg.processedSheets} / {pkg.totalSheets} sheets
+                                            )}
+                                        </div>
+
+                                        {/* Right Inspector (and primary mobile stack) */}
+                                        <div className="lg:col-span-5 xl:col-span-4 space-y-4">
+                                            {/* Selected Exam Summary Card + Image Upload */}
+                                            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="font-mono text-xs font-black text-primary">
+                                                                {selectedExam.examCode}
+                                                            </span>
+                                                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase">
+                                                                {selectedExam.markingMode || "MANUAL"} MODE
+                                                            </span>
+                                                        </div>
+                                                        <h2 className="text-base font-black text-slate-900 mt-1">
+                                                            {selectedExam.title}
+                                                        </h2>
+                                                        <p className="text-xs text-slate-500">
+                                                            {selectedExam.sessionName || "Current Session"} •{" "}
+                                                            {selectedExam.termName || "First Term"} •{" "}
+                                                            {selectedExam.totalQuestions} Questions (
+                                                            {selectedExam.optionsCount} Options)
+                                                        </p>
                                                     </div>
-                                                    <span className="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
-                                                        {pkg.status}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSelectedExam(null)}
+                                                        className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
+                                                    >
+                                                        Switch Exam
+                                                    </button>
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowCamera(true)}
+                                                    className="lg:hidden w-full h-14 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-md active:scale-[0.99] transition-transform"
+                                                >
+                                                    <Camera className="h-5 w-5" />
+                                                    Scan Paper Sheet with Camera
+                                                </button>
+
+                                                <div
+                                                    onDragOver={(e) => {
+                                                        e.preventDefault();
+                                                        setIsDropOverUpload(true);
+                                                    }}
+                                                    onDragLeave={() => setIsDropOverUpload(false)}
+                                                    onDrop={(e) => {
+                                                        e.preventDefault();
+                                                        setIsDropOverUpload(false);
+                                                        handleDroppedImageFiles(e.dataTransfer);
+                                                    }}
+                                                    className={`rounded-2xl border-2 border-dashed p-3.5 transition-colors space-y-2 ${isDropOverUpload
+                                                        ? "border-primary bg-primary/5"
+                                                        : "border-primary/30 bg-slate-50/70"
+                                                        }`}
+                                                >
+                                                    <label className="w-full h-11 rounded-xl bg-white border border-slate-200 hover:border-primary/40 text-primary text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-all shadow-xs">
+                                                        <ImagePlus className="h-4 w-4" />
+                                                        <span>
+                                                            {isWideDesktop
+                                                                ? "Upload Sheet Image(s)"
+                                                                : "Upload Sheet Photos from Gallery"}
+                                                        </span>
+                                                        <input
+                                                            type="file"
+                                                            accept="image/*"
+                                                            multiple
+                                                            className="hidden"
+                                                            onChange={(e) => {
+                                                                handleSelectedImageFiles(e.target.files);
+                                                                e.target.value = "";
+                                                            }}
+                                                        />
+                                                    </label>
+                                                    <p className="text-[11px] text-slate-500 text-center flex items-center justify-center gap-1.5">
+                                                        <Upload className="h-3 w-3 shrink-0" />
+                                                        <span>
+                                                            {isWideDesktop
+                                                                ? "Select or drop 1 image to inspect, or multiple images to batch grade (no folders)."
+                                                                : "Pick one photo to check it, or many photos to scan them all at once."}
+                                                        </span>
+                                                    </p>
+                                                </div>
+
+                                                {(selectedExamLifecycle?.rejectedRemaining || 0) > 0 && (
+                                                    <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 text-xs font-black text-rose-800">
+                                                        <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                                                        Reopened: {selectedExamLifecycle!.rejectedRemaining} admin-rejected script(s) available to re-grade.
+                                                    </div>
+                                                )}
+
+                                                {scanProgressByExam.get(selectedExam.id)?.complete && (
+                                                    <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-black text-emerald-800">
+                                                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                                        Scanning Completed — every student has been scanned.
+                                                    </div>
+                                                )}
+
+                                                {!selectedExamLifecycle?.closed &&
+                                                    (selectedExamLifecycle?.scanned || 0) > 0 &&
+                                                    (selectedExamLifecycle?.pendingUploadCount || 0) === 0 &&
+                                                    (selectedExamLifecycle?.rejectedRemaining || 0) === 0 && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={isSyncing || !isOnline}
+                                                            onClick={() => handleFinishExamGrading(selectedExam)}
+                                                            className="w-full h-10 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
+                                                        >
+                                                            <CheckCircle2 className="h-4 w-4" />
+                                                            Finish &amp; Move to Completed Exam Grading
+                                                        </button>
+                                                    )}
+
+                                                <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                                                    <span>
+                                                        Scanned:{" "}
+                                                        <strong className="text-slate-900">
+                                                            {scanProgressByExam.get(selectedExam.id)?.scanned ?? 0}
+                                                        </strong>{" "}
+                                                        / {selectedExam.students?.length || 0} students
+                                                    </span>
+                                                    <span className="font-mono">
+                                                        Pass: {selectedExam.passingScore}%
                                                     </span>
                                                 </div>
                                             </div>
+
+                                            {lastGradedSheet && lastGradedSheet.examId === selectedExam.id && (
+                                                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <div className="text-[10px] font-black uppercase tracking-wider text-primary">
+                                                                Last Scanned Sheet
+                                                            </div>
+                                                            <h3 className="text-sm font-black text-slate-900 truncate">
+                                                                {lastGradedSheet.studentName} (
+                                                                {lastGradedSheet.studentIdentifier})
+                                                            </h3>
+                                                            <div className="text-xs font-bold text-slate-600">
+                                                                Score:{" "}
+                                                                <span className="text-slate-950 font-black">
+                                                                    {lastGradedSheet.rawScore}/
+                                                                    {lastGradedSheet.totalMarks}
+                                                                </span>{" "}
+                                                                ({lastGradedSheet.percentage}% • Grade{" "}
+                                                                {lastGradedSheet.grade || "-"})
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setLastGradedSheet(null)}
+                                                            aria-label="Dismiss last graded breakdown"
+                                                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                                                        >
+                                                            <X className="h-4 w-4" />
+                                                        </button>
+                                                    </div>
+
+                                                    <QuestionAnalysisGrid
+                                                        answers={lastGradedSheet.answers}
+                                                        exam={selectedExam}
+                                                        correctCount={lastGradedSheet.correctCount}
+                                                        wrongCount={lastGradedSheet.wrongCount}
+                                                        blankCount={lastGradedSheet.blankCount}
+                                                        invalidCount={lastGradedSheet.invalidCount}
+                                                    />
+                                                </div>
+                                            )}
+
+                                            {/* Collapsible Manual / Hardware Barcode Fallback */}
+                                            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowManualFallback((v) => !v)}
+                                                    className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50"
+                                                >
+                                                    <span className="flex items-center gap-2">
+                                                        <SlidersHorizontal className="h-4 w-4 text-slate-500" />
+                                                        Enter Answers Manually
+                                                    </span>
+                                                    <ChevronDown
+                                                        className={`h-4 w-4 transition-transform ${showManualFallback ? "rotate-180" : ""
+                                                            }`}
+                                                    />
+                                                </button>
+
+                                                {showManualFallback && (
+                                                    <div className="p-4 space-y-4 border-t border-slate-200">
+                                                        {selectedExam.markingMode === "AUTOMATIC" && (
+                                                            <div className="space-y-2">
+                                                                <label className="text-[11px] font-black uppercase text-slate-600 flex items-center gap-1.5">
+                                                                    <QrCode className="h-3.5 w-3.5 text-primary" />
+                                                                    Sheet Barcode
+                                                                </label>
+                                                                <div className="flex gap-2">
+                                                                    <input
+                                                                        ref={barcodeInputRef}
+                                                                        value={sheetBarcodeInput}
+                                                                        onChange={(e) => {
+                                                                            setSheetBarcodeInput(e.target.value);
+                                                                            setBarcodeError(null);
+                                                                        }}
+                                                                        placeholder="e.g. GA-OMR101-A1B2C3D4"
+                                                                        className="flex-1 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
+                                                                    />
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleVerifyManualBarcode()}
+                                                                        className="h-10 px-3 rounded-xl border border-slate-300 text-xs font-bold"
+                                                                    >
+                                                                        Verify
+                                                                    </button>
+                                                                </div>
+                                                                {barcodeError && (
+                                                                    <p className="text-xs font-bold text-rose-600">
+                                                                        {barcodeError}
+                                                                    </p>
+                                                                )}
+                                                                {verifiedBarcode && (
+                                                                    <p className="text-xs font-bold text-emerald-700">
+                                                                        Verified: {studentName} ({studentIdentifier})
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        )}
+
+                                                        <div className="grid sm:grid-cols-2 gap-3">
+                                                            <div>
+                                                                <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                                                                    Select Student
+                                                                </label>
+                                                                <select
+                                                                    value={selectedStudentId}
+                                                                    onChange={(e) => {
+                                                                        const st = (selectedExam.students || []).find(
+                                                                            (s) => s.id === e.target.value
+                                                                        );
+                                                                        setSelectedStudentId(e.target.value);
+                                                                        if (st) {
+                                                                            setStudentIdentifier(st.admissionNumber);
+                                                                            setStudentName(st.fullName);
+                                                                            if (st.sheetBarcode) {
+                                                                                setSheetBarcodeInput(st.sheetBarcode);
+                                                                                setVerifiedBarcode(st.sheetBarcode);
+                                                                            }
+                                                                        }
+                                                                    }}
+                                                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
+                                                                >
+                                                                    <option value="">-- Select Student --</option>
+                                                                    {(selectedExam.students || []).map((s) => (
+                                                                        <option key={s.id} value={s.id}>
+                                                                            {s.fullName} ({s.admissionNumber})
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            </div>
+                                                            <div>
+                                                                <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                                                                    Admission ID
+                                                                </label>
+                                                                <input
+                                                                    value={studentIdentifier}
+                                                                    onChange={(e) => setStudentIdentifier(e.target.value)}
+                                                                    placeholder="Enter Admission Number"
+                                                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold"
+                                                                />
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="max-h-60 overflow-y-auto space-y-1.5 border border-slate-200 rounded-xl p-2.5">
+                                                            {Array.from(
+                                                                { length: selectedExam.totalQuestions },
+                                                                (_, i) => i + 1
+                                                            ).map((qNum) => {
+                                                                const cur = bubbleAnswers[String(qNum)] || [];
+                                                                const opts = Array.from(
+                                                                    { length: selectedExam.optionsCount || 4 },
+                                                                    (_, i) => String.fromCharCode(65 + i)
+                                                                );
+                                                                return (
+                                                                    <div
+                                                                        key={qNum}
+                                                                        className="flex items-center justify-between gap-2 py-1"
+                                                                    >
+                                                                        <span className="font-mono text-xs font-bold text-slate-600 w-9">
+                                                                            Q{qNum}
+                                                                        </span>
+                                                                        <div className="flex items-center gap-1.5">
+                                                                            {opts.map((opt) => (
+                                                                                <button
+                                                                                    key={opt}
+                                                                                    type="button"
+                                                                                    onClick={() =>
+                                                                                        setBubbleAnswers((prev) => {
+                                                                                            const list =
+                                                                                                prev[String(qNum)] || [];
+                                                                                            return {
+                                                                                                ...prev,
+                                                                                                [String(qNum)]: list.includes(
+                                                                                                    opt
+                                                                                                )
+                                                                                                    ? list.filter(
+                                                                                                        (x) => x !== opt
+                                                                                                    )
+                                                                                                    : [...list, opt],
+                                                                                            };
+                                                                                        })
+                                                                                    }
+                                                                                    className={`h-7 w-7 rounded-full text-[11px] font-black ${cur.includes(opt)
+                                                                                        ? "bg-primary text-white"
+                                                                                        : "bg-slate-100 text-slate-600"
+                                                                                        }`}
+                                                                                >
+                                                                                    {opt}
+                                                                                </button>
+                                                                            ))}
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleSaveManualFallback}
+                                                            className="w-full h-11 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider"
+                                                        >
+                                                            Save Manual Entry Score
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </>
+                        )}
+
+                        {/* TAB 3: QUEUE & SYNC HISTORY */}
+                        {activeTab === "queue" && (
+                            <>
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1 flex-wrap">
+                                        {(
+                                            [
+                                                ["PENDING", `Pending (${pendingSheets.length})`],
+                                                ["SYNCED", `Uploaded (${syncedSheets.length})`],
+                                                ["REJECTED", `Re-Scan (${rejectedSheets.length})`],
+                                                ["CLOUD", `History (${cloudHistory.length})`],
+                                            ] as const
+                                        ).map(([k, label]) => (
+                                            <button
+                                                key={k}
+                                                type="button"
+                                                onClick={() => {
+                                                    setQueueFilter(k);
+                                                    if (k === "REJECTED") setRejectedAlertCount(0);
+                                                }}
+                                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${queueFilter === k
+                                                    ? k === "REJECTED"
+                                                        ? "bg-rose-600 text-white"
+                                                        : "bg-primary text-white"
+                                                    : k === "REJECTED" && rejectedSheets.length > 0
+                                                        ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
+                                                        : "text-slate-600 hover:bg-slate-100"
+                                                    }`}
+                                            >
+                                                {label}
+                                            </button>
                                         ))}
                                     </div>
-                                )
-                            ) : (
-                                (() => {
-                                    const list =
-                                        queueFilter === "PENDING" ? pendingSheets : syncedSheets;
-                                    if (list.length === 0) {
-                                        return (
-                                            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                                                {queueFilter === "PENDING"
-                                                    ? "All scanned sheets have been uploaded to your school portal."
-                                                    : "No uploaded sheets saved on this device yet."}
-                                            </div>
-                                        );
-                                    }
-                                    return (
-                                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
-                                            {list.map((s) => {
+
+                                    {pendingSheets.length > 0 && (
+                                        <button
+                                            type="button"
+                                            disabled={isSyncing}
+                                            onClick={handleSyncCloud}
+                                            className="h-9 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-black flex items-center gap-1.5"
+                                        >
+                                            <CloudUpload className="h-3.5 w-3.5" />
+                                            Upload {pendingSheets.length} Pending
+                                        </button>
+                                    )}
+                                </div>
+
+                                {queueFilter === "REJECTED" ? (
+                                    rejectedSheets.length === 0 ? (
+                                        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                                            No answer sheets need re-scanning right now. Tap Sync when online to check for updates.
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                                            {rejectedSheets.map((r) => {
                                                 const matchingExam = exams.find(
-                                                    (e) => e.id === s.examId
+                                                    (e) => e.id === r.examId
                                                 );
-                                                const isExpanded = expandedSheetId === s.id;
+                                                const isExpanded = expandedRejectedId === r.id;
                                                 return (
                                                     <div
-                                                        key={s.id}
-                                                        className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2"
+                                                        key={r.id}
+                                                        className="bg-white rounded-2xl border border-rose-200 p-4 space-y-2.5 shadow-xs"
                                                     >
                                                         <div className="flex items-start justify-between gap-2">
                                                             <div>
-                                                                <div className="text-xs font-black text-slate-900">
-                                                                    {s.studentName}
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black uppercase">
+                                                                        Rejected • Re-Grade Required
+                                                                    </span>
+                                                                    <span className="text-[11px] font-mono font-bold text-primary">
+                                                                        {r.examCode}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="text-xs font-black text-slate-900 mt-1">
+                                                                    {r.studentName}
                                                                 </div>
                                                                 <div className="text-[11px] font-mono text-slate-500">
-                                                                    {s.studentIdentifier} •{" "}
-                                                                    {s.examCode}
-                                                                    {s.sheetBarcode
-                                                                        ? ` • ${s.sheetBarcode}`
+                                                                    {r.studentIdentifier}
+                                                                    {r.sheetBarcode
+                                                                        ? ` • ${r.sheetBarcode}`
                                                                         : ""}
                                                                 </div>
                                                             </div>
-                                                            <div className="text-right">
-                                                                <div className="text-sm font-black text-primary">
-                                                                    {s.rawScore}/{s.totalMarks} (
-                                                                    {s.percentage}%)
+
+                                                            <div className="text-right shrink-0">
+                                                                <div className="text-sm font-black text-slate-900">
+                                                                    {r.rawScore}/{r.totalMarks} (
+                                                                    {r.percentage}%)
                                                                 </div>
                                                                 <div className="text-[10px] font-mono text-slate-500">
-                                                                    {s.correctCount}C /{" "}
-                                                                    {s.wrongCount}W /{" "}
-                                                                    {s.blankCount}B •{" "}
-                                                                    {s.grade || "-"}
+                                                                    {r.correctCount}C / {r.wrongCount}W /{" "}
+                                                                    {r.blankCount}B • {r.grade || "-"}
                                                                 </div>
                                                             </div>
                                                         </div>
 
-                                                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                                                {s.synced ? (
-                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
-                                                                        <CheckCircle2 className="h-3 w-3" />{" "}
-                                                                        Synced
-                                                                    </span>
-                                                                ) : (
-                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-black uppercase">
-                                                                        <AlertTriangle className="h-3 w-3" />{" "}
-                                                                        Pending Upload
-                                                                    </span>
-                                                                )}
-                                                                {s.conflictFlagged && (
-                                                                    <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black uppercase">
-                                                                        Duplicate Flag
-                                                                    </span>
-                                                                )}
-                                                                {s.syncError && !s.synced && (
-                                                                    <span className="text-[10px] text-rose-600 font-semibold">
-                                                                        {s.syncError}
-                                                                    </span>
-                                                                )}
+                                                        <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-900">
+                                                            <div className="font-black text-[10px] uppercase tracking-wider text-rose-700 mb-0.5">
+                                                                Admin Rejection Note
+                                                                {r.rejectedByName
+                                                                    ? ` • ${r.rejectedByName}`
+                                                                    : ""}
                                                             </div>
+                                                            <p className="font-semibold leading-snug">
+                                                                {r.rejectionReason ||
+                                                                    "Please re-scan and verify this candidate sheet."}
+                                                            </p>
+                                                        </div>
 
-                                                            <div className="flex items-center gap-1.5 shrink-0">
-                                                                {matchingExam && (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() =>
-                                                                            setExpandedSheetId(
-                                                                                isExpanded
-                                                                                    ? null
-                                                                                    : s.id
-                                                                            )
-                                                                        }
-                                                                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
-                                                                    >
-                                                                        {isExpanded
-                                                                            ? "Hide Answers"
-                                                                            : "View Answers"}
-                                                                    </button>
-                                                                )}
-
+                                                        <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                                                            {matchingExam ? (
                                                                 <button
                                                                     type="button"
-                                                                    onClick={async () => {
-                                                                        const updated =
-                                                                            await deleteLocalGradedSheet(
-                                                                                examiner.schoolId,
-                                                                                s.id
-                                                                            );
-                                                                        setSheets(updated);
-                                                                    }}
-                                                                    aria-label="Remove local record"
-                                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                                                    onClick={() =>
+                                                                        setExpandedRejectedId(
+                                                                            isExpanded ? null : r.id
+                                                                        )
+                                                                    }
+                                                                    className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
                                                                 >
-                                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                                    {isExpanded
+                                                                        ? "Hide Previous Q&A"
+                                                                        : "Inspect Previous Q&A"}
                                                                 </button>
-                                                            </div>
+                                                            ) : (
+                                                                <span className="text-[10px] text-slate-400 font-semibold">
+                                                                    Sync exam package to inspect answers
+                                                                </span>
+                                                            )}
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    handleRegradeRejectedScript(r)
+                                                                }
+                                                                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase flex items-center gap-1.5 shadow-xs"
+                                                            >
+                                                                <RotateCcw className="h-3.5 w-3.5" />
+                                                                Re-Grade Script Now
+                                                            </button>
                                                         </div>
 
                                                         {isExpanded && matchingExam && (
-                                                            <div className="pt-2 border-t border-slate-100">
+                                                            <div className="pt-2 border-t border-rose-100">
                                                                 <QuestionAnalysisGrid
-                                                                    answers={s.answers}
+                                                                    answers={r.answers}
                                                                     exam={matchingExam}
-                                                                    correctCount={s.correctCount}
-                                                                    wrongCount={s.wrongCount}
-                                                                    blankCount={s.blankCount}
-                                                                    invalidCount={s.invalidCount}
+                                                                    correctCount={r.correctCount}
+                                                                    wrongCount={r.wrongCount}
+                                                                    blankCount={r.blankCount}
+                                                                    invalidCount={r.invalidCount}
                                                                 />
                                                             </div>
                                                         )}
@@ -2119,131 +2104,304 @@ export function Dashboard({
                                                 );
                                             })}
                                         </div>
-                                    );
-                                })()
-                            )}
-                        </>
-                    )}
-
-                    {/* TAB 4: SETTINGS */}
-                    {activeTab === "profile" && (
-                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-                            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
-                                <div className="flex items-center gap-3.5">
-                                    <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black text-lg shrink-0">
-                                        {examiner.name?.slice(0, 1).toUpperCase() || "E"}
-                                    </div>
-                                    <div className="min-w-0">
-                                        <div className="text-sm font-black text-slate-900 truncate">
-                                            {examiner.name}
+                                    )
+                                ) : queueFilter === "CLOUD" ? (
+                                    cloudHistory.length === 0 ? (
+                                        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                                            Tap Sync when online to see your past uploads.
                                         </div>
-                                        <div className="text-xs font-mono font-bold text-primary">
-                                            {examiner.examinerCode}
+                                    ) : (
+                                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+                                            {cloudHistory.map((pkg) => (
+                                                <div
+                                                    key={pkg.id}
+                                                    className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3"
+                                                >
+                                                    <div>
+                                                        <div className="text-xs font-black text-slate-900">
+                                                            {pkg.examTitle} ({pkg.examCode})
+                                                        </div>
+                                                        <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                                            <Clock className="h-3 w-3" />
+                                                            {new Date(pkg.uploadedAt).toLocaleString()}
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-right">
+                                                        <div className="text-xs font-black text-slate-900">
+                                                            {pkg.processedSheets} / {pkg.totalSheets} sheets
+                                                        </div>
+                                                        <span className="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
+                                                            {pkg.status}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            ))}
                                         </div>
-                                        <div className="text-[11px] text-slate-500 truncate">
-                                            {examiner.email}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-slate-100 text-xs">
-                                    <div className="bg-slate-50 p-3 rounded-xl">
-                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                            School
-                                        </div>
-                                        <div className="font-bold text-slate-800 mt-0.5 truncate">
-                                            {examiner.campusName
-                                                ? examiner.campusName
-                                                : examiner.schoolName}
-                                        </div>
-                                    </div>
-                                    <div className="bg-slate-50 p-3 rounded-xl">
-                                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                            App Version
-                                        </div>
-                                        <div className="font-mono font-bold text-slate-800 mt-0.5 truncate">
-                                            {isDesktopRuntime
-                                                ? `${runtimePlatform === "windows" ? "Windows" : "Desktop"} • v${runtimeVersion}`
-                                                : `Mobile • v${runtimeVersion}`}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="space-y-4">
-                            {/* Theme Mode Switcher */}
-                            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
-                                <div>
-                                    <div className="text-xs font-black uppercase tracking-wider text-slate-700">
-                                        Appearance
-                                    </div>
-                                    <p className="text-xs text-slate-500 mt-0.5">
-                                        Choose Light, Dark, or follow your device&apos;s system setting.
-                                    </p>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-2xl">
-                                    {(
-                                        [
-                                            { id: "light", label: "Light", icon: Sun },
-                                            { id: "dark", label: "Dark", icon: Moon },
-                                            { id: "system", label: "System", icon: Monitor },
-                                        ] as const
-                                    ).map((opt) => {
-                                        const Icon = opt.icon;
-                                        const active = themeMode === opt.id;
+                                    )
+                                ) : (
+                                    (() => {
+                                        const list =
+                                            queueFilter === "PENDING" ? pendingSheets : syncedSheets;
+                                        if (list.length === 0) {
+                                            return (
+                                                <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                                                    {queueFilter === "PENDING"
+                                                        ? "All scanned sheets have been uploaded to your school portal."
+                                                        : "No uploaded sheets saved on this device yet."}
+                                                </div>
+                                            );
+                                        }
                                         return (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                onClick={() => handleSelectTheme(opt.id)}
-                                                className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${active
-                                                    ? "bg-primary text-white shadow-xs"
-                                                    : "text-slate-600 hover:bg-white/60"
-                                                    }`}
-                                            >
-                                                <Icon className="h-3.5 w-3.5" />
-                                                <span>{opt.label}</span>
-                                            </button>
+                                            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+                                                {list.map((s) => {
+                                                    const matchingExam = exams.find(
+                                                        (e) => e.id === s.examId
+                                                    );
+                                                    const isExpanded = expandedSheetId === s.id;
+                                                    return (
+                                                        <div
+                                                            key={s.id}
+                                                            className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2"
+                                                        >
+                                                            <div className="flex items-start justify-between gap-2">
+                                                                <div>
+                                                                    <div className="text-xs font-black text-slate-900">
+                                                                        {s.studentName}
+                                                                    </div>
+                                                                    <div className="text-[11px] font-mono text-slate-500">
+                                                                        {s.studentIdentifier} •{" "}
+                                                                        {s.examCode}
+                                                                        {s.sheetBarcode
+                                                                            ? ` • ${s.sheetBarcode}`
+                                                                            : ""}
+                                                                    </div>
+                                                                </div>
+                                                                <div className="text-right">
+                                                                    <div className="text-sm font-black text-primary">
+                                                                        {s.rawScore}/{s.totalMarks} (
+                                                                        {s.percentage}%)
+                                                                    </div>
+                                                                    <div className="text-[10px] font-mono text-slate-500">
+                                                                        {s.correctCount}C /{" "}
+                                                                        {s.wrongCount}W /{" "}
+                                                                        {s.blankCount}B •{" "}
+                                                                        {s.grade || "-"}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    {s.synced ? (
+                                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
+                                                                            <CheckCircle2 className="h-3 w-3" />{" "}
+                                                                            Synced
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-black uppercase">
+                                                                            <AlertTriangle className="h-3 w-3" />{" "}
+                                                                            Pending Upload
+                                                                        </span>
+                                                                    )}
+                                                                    {s.conflictFlagged && (
+                                                                        <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black uppercase">
+                                                                            Duplicate Flag
+                                                                        </span>
+                                                                    )}
+                                                                    {s.syncError && !s.synced && (
+                                                                        <span className="text-[10px] text-rose-600 font-semibold">
+                                                                            {s.syncError}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+
+                                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                                    {matchingExam && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                setExpandedSheetId(
+                                                                                    isExpanded
+                                                                                        ? null
+                                                                                        : s.id
+                                                                                )
+                                                                            }
+                                                                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase"
+                                                                        >
+                                                                            {isExpanded
+                                                                                ? "Hide Answers"
+                                                                                : "View Answers"}
+                                                                        </button>
+                                                                    )}
+
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={async () => {
+                                                                            const updated =
+                                                                                await deleteLocalGradedSheet(
+                                                                                    examiner.schoolId,
+                                                                                    s.id
+                                                                                );
+                                                                            setSheets(updated);
+                                                                        }}
+                                                                        aria-label="Remove local record"
+                                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                                                    >
+                                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+
+                                                            {isExpanded && matchingExam && (
+                                                                <div className="pt-2 border-t border-slate-100">
+                                                                    <QuestionAnalysisGrid
+                                                                        answers={s.answers}
+                                                                        exam={matchingExam}
+                                                                        correctCount={s.correctCount}
+                                                                        wrongCount={s.wrongCount}
+                                                                        blankCount={s.blankCount}
+                                                                        invalidCount={s.invalidCount}
+                                                                    />
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
                                         );
-                                    })}
+                                    })()
+                                )}
+                            </>
+                        )}
+
+                        {/* TAB 4: SETTINGS */}
+                        {activeTab === "profile" && (
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                                <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
+                                    <div className="flex items-center gap-3.5">
+                                        <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black text-lg shrink-0">
+                                            {examiner.name?.slice(0, 1).toUpperCase() || "E"}
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-black text-slate-900 truncate">
+                                                {examiner.name}
+                                            </div>
+                                            <div className="text-xs font-mono font-bold text-primary">
+                                                {examiner.examinerCode}
+                                            </div>
+                                            <div className="text-[11px] text-slate-500 truncate">
+                                                {examiner.email}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-slate-100 text-xs">
+                                        <div className="bg-slate-50 p-3 rounded-xl">
+                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                School
+                                            </div>
+                                            <div className="font-bold text-slate-800 mt-0.5 truncate">
+                                                {examiner.campusName
+                                                    ? examiner.campusName
+                                                    : examiner.schoolName}
+                                            </div>
+                                        </div>
+                                        <div className="bg-slate-50 p-3 rounded-xl">
+                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                App Version
+                                            </div>
+                                            <div className="font-mono font-bold text-slate-800 mt-0.5 truncate">
+                                                {isDesktopRuntime
+                                                    ? `${runtimePlatform === "windows" ? "Windows" : "Desktop"} • v${runtimeVersion}`
+                                                    : `Mobile • v${runtimeVersion}`}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-4">
+                                    {/* Theme Mode Switcher */}
+                                    <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
+                                        <div>
+                                            <div className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                                Appearance
+                                            </div>
+                                            <p className="text-xs text-slate-500 mt-0.5">
+                                                Choose Light, Dark, or follow your device&apos;s system setting.
+                                            </p>
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-2xl">
+                                            {(
+                                                [
+                                                    { id: "light", label: "Light", icon: Sun },
+                                                    { id: "dark", label: "Dark", icon: Moon },
+                                                    { id: "system", label: "System", icon: Monitor },
+                                                ] as const
+                                            ).map((opt) => {
+                                                const Icon = opt.icon;
+                                                const active = themeMode === opt.id;
+                                                return (
+                                                    <button
+                                                        key={opt.id}
+                                                        type="button"
+                                                        onClick={() => handleSelectTheme(opt.id)}
+                                                        className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${active
+                                                            ? "bg-primary text-white shadow-xs"
+                                                            : "text-slate-600 hover:bg-white/60"
+                                                            }`}
+                                                    >
+                                                        <Icon className="h-3.5 w-3.5" />
+                                                        <span>{opt.label}</span>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    {IS_DEV_BUILD && (
+                                        <DevServerConfig
+                                            onServerChanged={() => {
+                                                setBannerMsg({
+                                                    text: "Server address updated — tap Sync to test.",
+                                                    tone: "info",
+                                                });
+                                            }}
+                                        />
+                                    )}
+
+                                    <div className="grid sm:grid-cols-3 gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenExaminerPortalWeb("/examiner")}
+                                            className="h-11 rounded-2xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-2"
+                                        >
+                                            <Globe className="h-4 w-4 text-amber-400" />
+                                            Web Portal (In-App)
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => triggerAppUpdateCheck()}
+                                            className="h-11 rounded-2xl border border-slate-300 bg-white text-slate-800 text-xs font-bold flex items-center justify-center gap-2"
+                                        >
+                                            <RefreshCw className="h-4 w-4 text-primary" />
+                                            Check for Updates
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={onSignOut}
+                                            className="h-11 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black flex items-center justify-center gap-2"
+                                        >
+                                            <LogOut className="h-4 w-4" />
+                                            Sign Out
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
-
-                            {IS_DEV_BUILD && (
-                                <DevServerConfig
-                                    onServerChanged={() => {
-                                        setBannerMsg({
-                                            text: "Server address updated — tap Sync to test.",
-                                            tone: "info",
-                                        });
-                                    }}
-                                />
-                            )}
-
-                            <div className="grid sm:grid-cols-2 gap-3">
-                                <button
-                                    type="button"
-                                    onClick={() => triggerAppUpdateCheck()}
-                                    className="h-11 rounded-2xl border border-slate-300 bg-white text-slate-800 text-xs font-bold flex items-center justify-center gap-2"
-                                >
-                                    <RefreshCw className="h-4 w-4 text-primary" />
-                                    Check for Updates
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={onSignOut}
-                                    className="h-11 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black flex items-center justify-center gap-2"
-                                >
-                                    <LogOut className="h-4 w-4" />
-                                    Sign Out
-                                </button>
-                            </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </main>
+                        )}
+                    </div>
+                </main>
             </div>
 
             {/* Mobile-First Bottom Navigation Bar */}
@@ -2289,20 +2447,20 @@ export function Dashboard({
                 selectedExam &&
                 !selectedExamLifecycle?.closed &&
                 !showEmbeddedDesktopScanner && (
-                <ScannerCamera
-                    isDesktop={isDesktopRuntime || isWideDesktop}
-                    expectedExam={buildExpectedExam(selectedExam)}
-                    onScanComplete={(res) => {
-                        setShowCamera(false);
-                        setPendingReviewScan(res);
-                    }}
-                    onGalleryFiles={(files) => {
-                        setShowCamera(false);
-                        setGalleryFiles(files);
-                    }}
-                    onClose={() => setShowCamera(false)}
-                />
-            )}
+                    <ScannerCamera
+                        isDesktop={isDesktopRuntime || isWideDesktop}
+                        expectedExam={buildExpectedExam(selectedExam)}
+                        onScanComplete={(res) => {
+                            setShowCamera(false);
+                            setPendingReviewScan(res);
+                        }}
+                        onGalleryFiles={(files) => {
+                            setShowCamera(false);
+                            setGalleryFiles(files);
+                        }}
+                        onClose={() => setShowCamera(false)}
+                    />
+                )}
 
             {/* Gallery Upload (one photo or many) */}
             {galleryFiles && selectedExam && (
@@ -2333,6 +2491,8 @@ export function Dashboard({
                     onCancel={() => setPendingReviewScan(null)}
                 />
             )}
+
+            <InAppDocumentViewer document={pdfPreview} onClose={() => setPdfPreview(null)} />
         </div>
     );
 }

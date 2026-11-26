@@ -1,16 +1,30 @@
-import { fetch } from "@tauri-apps/plugin-http";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { ENDPOINTS, deduplicateEndpointUrls } from "./config";
 import {
     appendLocalAuditLog,
     dbClearSchoolConfig,
     dbClearSession,
+    dbGetOnboardingState,
+    dbGetSavedAccounts,
     dbGetSchoolConfig,
     dbGetSession,
+    dbRemoveSavedAccount,
+    dbSaveOnboardingState,
     dbSaveSchoolConfig,
     dbSaveSession,
     dbSetOfflinePin,
+    dbUpsertSavedAccount,
     dbVerifyOfflinePin,
 } from "./db";
+import { isTauriEnvironment } from "./inAppBrowser";
+
+export type AppUserRole = "EXAMINER" | "ADMIN" | "DIRECTOR" | "SUPERADMIN";
+
+export interface CampusOption {
+    id: string;
+    name: string;
+    campusName: string;
+}
 
 export interface Examiner {
     id: string;
@@ -21,15 +35,17 @@ export interface Examiner {
     role: string;
     schoolName: string;
     schoolId: string;
+    groupId?: string | null;
+    subdomain?: string;
     campusName?: string | null;
     schoolLogoUrl?: string | null;
+    themePrimary?: string | null;
+    themeSecondary?: string | null;
+    campuses?: CampusOption[];
+    activeCampusId?: string | null;
 }
 
-export interface CampusOption {
-    id: string;
-    name: string;
-    campusName: string;
-}
+export type AppUserSession = Examiner;
 
 export interface SchoolConfig {
     subdomain: string;
@@ -45,6 +61,57 @@ export interface SchoolConfig {
     campusId?: string;
 }
 
+export interface OnboardingState {
+    completed: boolean;
+    persona?: "EXAMINER" | "OWNER";
+    ownerType?: "NEW" | "EXISTING";
+    lastSubdomain?: string;
+}
+
+export interface SavedAccountRecord {
+    userId: string;
+    email: string;
+    name: string;
+    role: string;
+    examinerCode: string;
+    schoolId: string;
+    groupId?: string | null;
+    schoolName: string;
+    subdomain: string;
+    campusName?: string | null;
+    schoolLogoUrl?: string | null;
+    themePrimary?: string | null;
+    themeSecondary?: string | null;
+    campuses?: CampusOption[];
+    token: string;
+    savedAt: string;
+}
+
+export interface RegisterSchoolInput {
+    campusType: "SINGLE" | "MULTI";
+    schoolName: string;
+    subdomain: string;
+    schoolEmail: string;
+    adminName: string;
+    adminRole: string;
+    email: string;
+    password: string;
+}
+
+export interface RegisterSchoolResult {
+    success: boolean;
+    portalUrl?: string;
+    schoolName?: string;
+    adminEmail?: string;
+    subdomain?: string;
+    campusType?: "SINGLE" | "MULTI";
+    error?: string;
+}
+
+function getHttpClient() {
+    return isTauriEnvironment() ? tauriFetch : window.fetch.bind(window);
+}
+
 export function mergeSchoolConfig(
     previous: SchoolConfig | null,
     fresh: SchoolConfig
@@ -56,6 +123,25 @@ export function mergeSchoolConfig(
     const keep =
         previous?.campusId && fresh.campuses?.some((c) => c.id === previous.campusId);
     return keep ? { ...fresh, campusId: previous!.campusId } : { ...fresh, campusId: undefined };
+}
+
+export async function getOnboardingState(): Promise<OnboardingState> {
+    return dbGetOnboardingState();
+}
+
+export async function saveOnboardingState(state: OnboardingState): Promise<void> {
+    return dbSaveOnboardingState(state);
+}
+
+export async function getSavedAccounts(): Promise<SavedAccountRecord[]> {
+    return dbGetSavedAccounts();
+}
+
+export async function removeSavedAccount(
+    userId: string,
+    schoolId?: string
+): Promise<SavedAccountRecord[]> {
+    return dbRemoveSavedAccount(userId, schoolId);
 }
 
 export async function getSchoolConfig(): Promise<SchoolConfig | null> {
@@ -93,61 +179,84 @@ export async function verifyOfflineUnlockPin(userId: string, pin: string) {
 export function normalizeSubdomainInput(raw: string): string {
     let clean = (raw || "").trim().toLowerCase();
     if (!clean) return "";
-    // Strip protocol and any path/query/hash if the user pasted a full portal URL
     clean = clean.replace(/^https?:\/\//i, "").split(/[/?#]/)[0] || "";
-    // Strip trailing port (e.g. :3000)
     clean = clean.replace(/:\d+$/, "");
-    // Strip leading www. when followed by a subdomain + domain
     clean = clean.replace(/^www\./, "");
-    // Strip known root domains (e.g. honeyland.omrtech.app or honeyland.genalphaedtech.com -> honeyland)
     clean = clean.replace(
         /\.(?:omr\.)?(?:omrtech\.app|genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
         ""
     );
-    // If still dotted (e.g. custom domain), take the leftmost subdomain label
     if (clean.includes(".")) {
         clean = clean.split(".")[0] || clean;
     }
-    // Strip legacy -omr suffix and surrounding spaces/punctuation
     clean = clean.replace(/-omr$/i, "").replace(/[^a-z0-9-]/g, "");
     return clean;
 }
 
-/**
- * Authenticates an Authorized OMR Examiner against their school/campus.
- */
-export async function loginExaminer(
-    subdomain: string,
-    identifier: string,
-    password: string,
-    onStatus?: (status: string) => void,
-    campusId?: string
-): Promise<{ success: boolean; examiner?: Examiner; error?: string; code?: string }> {
-    const cleanSubdomain = normalizeSubdomainInput(subdomain);
-    const cleanIdentifier = (identifier || "").trim();
-    const cleanPassword = (password || "").trim();
-    const cleanCampusId = (campusId || "").trim();
+export function normalizeAuthenticatedUser(raw: any, fallbackSubdomain: string): AppUserSession {
+    return {
+        id: String(raw?.id || raw?.userId || ""),
+        userId: String(raw?.userId || raw?.id || ""),
+        name: String(raw?.name || "Portal User"),
+        email: String(raw?.email || ""),
+        examinerCode: String(raw?.examinerCode || raw?.role || "USER"),
+        role: String(raw?.role || "EXAMINER").toUpperCase(),
+        schoolName: String(raw?.schoolName || "GenAlpha OMR School"),
+        schoolId: String(raw?.schoolId || ""),
+        groupId: raw?.groupId ? String(raw.groupId) : null,
+        subdomain: raw?.subdomain ? String(raw.subdomain) : fallbackSubdomain,
+        campusName: raw?.campusName ? String(raw.campusName) : null,
+        schoolLogoUrl: raw?.schoolLogoUrl ? String(raw.schoolLogoUrl) : null,
+        themePrimary: raw?.themePrimary ? String(raw.themePrimary) : null,
+        themeSecondary: raw?.themeSecondary ? String(raw.themeSecondary) : null,
+        campuses: Array.isArray(raw?.campuses) ? raw.campuses : undefined,
+        activeCampusId:
+            Array.isArray(raw?.campuses) && raw.campuses.length > 0
+                ? String(raw.campuses[0].id)
+                : raw?.schoolId || null,
+    };
+}
+
+export async function loginAppUser(options: {
+    subdomain: string;
+    identifier: string;
+    password: string;
+    campusId?: string;
+    saveLoginDetails?: boolean;
+    onStatus?: (status: string) => void;
+}): Promise<{
+    success: boolean;
+    user?: AppUserSession;
+    examiner?: Examiner;
+    token?: string;
+    error?: string;
+    code?: string;
+}> {
+    const cleanSubdomain = normalizeSubdomainInput(options.subdomain);
+    const cleanIdentifier = (options.identifier || "").trim();
+    const cleanPassword = (options.password || "").trim();
+    const cleanCampusId = (options.campusId || "").trim();
+    const saveLoginDetails = options.saveLoginDetails !== false;
 
     if (!cleanSubdomain || !cleanIdentifier || !cleanPassword) {
         return {
             success: false,
-            error: "Please enter your Examiner Email or ID and Password.",
+            error: "Please enter your Email or ID and Password.",
         };
     }
 
+    const httpFetch = getHttpClient();
     const urls = deduplicateEndpointUrls([ENDPOINTS.auth, ENDPOINTS.authFallback]);
     let lastErrorMsg = "Internet connection lost.";
 
     for (let attempt = 0; attempt < urls.length; attempt++) {
         const targetUrl = urls[attempt]!;
         try {
-            onStatus?.(
-                attempt === 0
-                    ? "Signing you in..."
-                    : "Connecting to your school..."
+            options.onStatus?.(
+                attempt === 0 ? "Signing you in..." : "Connecting to your school..."
             );
 
-            const response = await fetch(targetUrl, {
+            const response = await httpFetch(targetUrl, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -160,15 +269,11 @@ export async function loginExaminer(
                 connectTimeout: attempt === 0 && urls.length > 1 ? 4000 : 12000,
             } as any);
 
-            if (
-                response.status === 401 ||
-                response.status === 400 ||
-                response.status === 403
-            ) {
+            if (response.status === 401 || response.status === 400 || response.status === 403) {
                 const data = await response.json().catch(() => ({}));
                 return {
                     success: false,
-                    error: data.error || "Wrong Examiner Email/ID or password.",
+                    error: data.error || "Invalid credentials or access denied.",
                     code: data.code,
                 };
             }
@@ -178,20 +283,45 @@ export async function loginExaminer(
                 return { success: false, error: data.error || "Could not sign in. Please try again." };
             }
 
-            if (data.examiner?.role && data.examiner.role !== "EXAMINER") {
-                return {
-                    success: false,
-                    error: "Access denied: Only Authorized Examiners can sign in to the OMR Mobile App. School Administrators and Directors should sign in on the Web Portal.",
-                    code: "EXAMINER_ONLY",
-                };
+            const rawProfile = data.user || data.examiner;
+            const user = normalizeAuthenticatedUser(rawProfile, cleanSubdomain);
+
+            await dbSaveSession(user, data.token, saveLoginDetails);
+
+            if (saveLoginDetails && data.token) {
+                await dbUpsertSavedAccount({
+                    userId: user.userId,
+                    email: user.email,
+                    name: user.name,
+                    role: user.role,
+                    examinerCode: user.examinerCode,
+                    schoolId: user.schoolId,
+                    groupId: user.groupId || null,
+                    schoolName: user.schoolName,
+                    subdomain: user.subdomain || cleanSubdomain,
+                    campusName: user.campusName || null,
+                    schoolLogoUrl: user.schoolLogoUrl || null,
+                    themePrimary: user.themePrimary || null,
+                    themeSecondary: user.themeSecondary || null,
+                    campuses: user.campuses,
+                    token: data.token,
+                    savedAt: new Date().toISOString(),
+                }).catch(() => {});
             }
 
-            await dbSaveSession(data.examiner, data.token);
-            appendLocalAuditLog(data.examiner?.schoolId || null, data.examiner?.userId || null, "EXAMINER_SIGN_IN", {
-                examinerCode: data.examiner?.examinerCode,
+            await dbSaveOnboardingState({
+                completed: true,
+                persona: user.role === "EXAMINER" ? "EXAMINER" : "OWNER",
+                ownerType: "EXISTING",
+                lastSubdomain: user.subdomain || cleanSubdomain,
             }).catch(() => {});
 
-            return { success: true, examiner: data.examiner };
+            appendLocalAuditLog(user.schoolId || null, user.userId || null, "PORTAL_SIGN_IN", {
+                role: user.role,
+                examinerCode: user.examinerCode,
+            }).catch(() => {});
+
+            return { success: true, user, examiner: user, token: data.token };
         } catch (error: any) {
             console.warn(`[OMR-App] Auth attempt ${attempt + 1} error:`, error);
             lastErrorMsg = error?.message || "Connection timed out.";
@@ -204,6 +334,176 @@ export async function loginExaminer(
     };
 }
 
+/** Backwards-compatible alias preserved for existing tests and components. */
+export async function loginExaminer(
+    subdomain: string,
+    identifier: string,
+    password: string,
+    onStatus?: (status: string) => void,
+    campusId?: string
+): Promise<{ success: boolean; examiner?: Examiner; error?: string; code?: string }> {
+    const res = await loginAppUser({
+        subdomain,
+        identifier,
+        password,
+        campusId,
+        onStatus,
+        saveLoginDetails: true,
+    });
+    return {
+        success: res.success,
+        examiner: res.user,
+        error: res.error,
+        code: res.code,
+    };
+}
+
+export async function resumeSavedAccount(
+    account: SavedAccountRecord
+): Promise<{ success: boolean; user?: AppUserSession; error?: string }> {
+    const user: AppUserSession = {
+        id: account.userId,
+        userId: account.userId,
+        name: account.name,
+        email: account.email,
+        examinerCode: account.examinerCode,
+        role: account.role,
+        schoolName: account.schoolName,
+        schoolId: account.schoolId,
+        groupId: account.groupId || null,
+        subdomain: account.subdomain,
+        campusName: account.campusName || null,
+        schoolLogoUrl: account.schoolLogoUrl || null,
+        themePrimary: account.themePrimary || null,
+        themeSecondary: account.themeSecondary || null,
+        campuses: account.campuses,
+        activeCampusId: account.campuses?.[0]?.id || account.schoolId || null,
+    };
+
+    // If online, verify saved token against server before restoring
+    if (typeof navigator === "undefined" || navigator.onLine) {
+        try {
+            const httpFetch = getHttpClient();
+            const probeUrl =
+                user.role === "DIRECTOR"
+                    ? ENDPOINTS.portalPath("/director/overview")
+                    : user.role === "ADMIN"
+                      ? ENDPOINTS.portalPath("/admin/overview")
+                      : ENDPOINTS.portalPath("/examiner/overview");
+            const res = await httpFetch(probeUrl, {
+                method: "GET",
+                headers: { Authorization: `Bearer ${account.token}` },
+                connectTimeout: 8000,
+            } as any);
+            if (res.status === 401 || res.status === 403) {
+                const payload = await res.json().catch(() => ({}));
+                return {
+                    success: false,
+                    error: payload.error || "Saved login expired. Please type your password to continue.",
+                };
+            }
+        } catch {
+            // Allow offline resume for Examiner or cached view
+        }
+    }
+
+    const meta = await fetchSchoolMetadata(account.subdomain).catch(() => null);
+    if (meta?.success && meta.config) {
+        const merged = mergeSchoolConfig(null, {
+            ...meta.config,
+            campusId: account.role !== "DIRECTOR" && account.campuses ? undefined : undefined,
+        });
+        await dbSaveSchoolConfig(merged).catch(() => {});
+    }
+
+    await dbSaveSession(user, account.token, true);
+    return { success: true, user };
+}
+
+export async function checkSubdomainAvailability(subdomain: string): Promise<{
+    available: boolean;
+    cleanSubdomain: string;
+    reason?: string;
+}> {
+    const clean = normalizeSubdomainInput(subdomain);
+    if (!clean || clean.length < 3) {
+        return {
+            available: false,
+            cleanSubdomain: clean,
+            reason: "Subdomain must be at least 3 characters.",
+        };
+    }
+
+    try {
+        const httpFetch = getHttpClient();
+        const res = await httpFetch(ENDPOINTS.registerCheckSubdomain(clean), {
+            method: "GET",
+            connectTimeout: 8000,
+        } as any);
+        const data = await res.json().catch(() => ({}));
+        return {
+            available: Boolean(data.available),
+            cleanSubdomain: data.subdomain || clean,
+            reason: data.reason || undefined,
+        };
+    } catch {
+        return { available: false, cleanSubdomain: clean, reason: "Could not verify availability." };
+    }
+}
+
+export async function registerSchoolInApp(
+    input: RegisterSchoolInput
+): Promise<RegisterSchoolResult> {
+    try {
+        const httpFetch = getHttpClient();
+        const res = await httpFetch(ENDPOINTS.register, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                ...input,
+                subdomain: normalizeSubdomainInput(input.subdomain),
+            }),
+            connectTimeout: 15000,
+        } as any);
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            return {
+                success: false,
+                error: data.error || "School registration failed. Please check your inputs.",
+            };
+        }
+
+        const cleanSub = data.subdomain || normalizeSubdomainInput(input.subdomain);
+        const provisionedConfig: SchoolConfig = {
+            subdomain: cleanSub,
+            name: data.schoolName || input.schoolName.trim(),
+            isMultiCampus: (data.campusType || input.campusType) === "MULTI",
+        };
+        await dbSaveSchoolConfig(provisionedConfig).catch(() => {});
+        await dbSaveOnboardingState({
+            completed: true,
+            persona: "OWNER",
+            ownerType: "NEW",
+            lastSubdomain: cleanSub,
+        }).catch(() => {});
+
+        return {
+            success: true,
+            portalUrl: data.portalUrl || `https://${cleanSub}.omrtech.app/login`,
+            schoolName: data.schoolName || input.schoolName.trim(),
+            adminEmail: data.adminEmail || input.email.trim().toLowerCase(),
+            subdomain: cleanSub,
+            campusType: data.campusType || input.campusType,
+        };
+    } catch (error: any) {
+        return {
+            success: false,
+            error: error?.message || "Network error during school registration.",
+        };
+    }
+}
+
 export async function fetchSchoolMetadata(
     subdomain: string,
     onStatus?: (status: string) => void
@@ -213,6 +513,7 @@ export async function fetchSchoolMetadata(
         return { success: false, error: "Please enter your school code (subdomain)." };
     }
 
+    const httpFetch = getHttpClient();
     const urls = deduplicateEndpointUrls([
         ENDPOINTS.provision(cleanSubdomain),
         ENDPOINTS.provisionFallback(cleanSubdomain),
@@ -222,13 +523,9 @@ export async function fetchSchoolMetadata(
     for (let attempt = 0; attempt < urls.length; attempt++) {
         const targetUrl = urls[attempt]!;
         try {
-            onStatus?.(
-                attempt === 0
-                    ? "Finding your school..."
-                    : "Connecting to your school..."
-            );
+            onStatus?.(attempt === 0 ? "Finding your school..." : "Connecting to your school...");
 
-            const response = await fetch(targetUrl, {
+            const response = await httpFetch(targetUrl, {
                 method: "GET",
                 connectTimeout: attempt === 0 && urls.length > 1 ? 4000 : 12000,
             } as any);
@@ -246,7 +543,6 @@ export async function fetchSchoolMetadata(
                             `School "${cleanSubdomain}" was not found. Please check your school code and try again.`,
                     };
                 }
-                // Non-JSON 404 (e.g. unreachable backend host) — try next fallback endpoint
                 lastErrorMsg = "Server endpoint unavailable (404).";
                 continue;
             }
@@ -295,13 +591,14 @@ export async function logSecurityEvent(
 ) {
     await appendLocalAuditLog(user.schoolId || null, user.id, action, details);
     try {
+        const httpFetch = getHttpClient();
         const stored = await getStoredAuth();
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (stored?.token) {
             headers.Authorization = `Bearer ${stored.token}`;
             headers["X-OMR-Token"] = stored.token;
         }
-        await fetch(ENDPOINTS.logs, {
+        await httpFetch(ENDPOINTS.logs, {
             method: "POST",
             headers,
             body: JSON.stringify({

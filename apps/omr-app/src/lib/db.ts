@@ -1,4 +1,10 @@
-import type { Examiner, SchoolConfig } from "./auth";
+import type {
+    CampusOption,
+    Examiner,
+    OnboardingState,
+    SavedAccountRecord,
+    SchoolConfig,
+} from "./auth";
 import type { LocalGradedSheetRecord, OmrExamPackage } from "./omr/ScoringEngine";
 
 type SqlDbHandle = {
@@ -64,6 +70,28 @@ async function initSchema(db: SqlDbHandle) {
             offline_pin_hash TEXT,
             offline_pin_salt TEXT,
             last_login_at TEXT NOT NULL
+        );
+    `);
+
+    for (const columnDef of [
+        "group_id TEXT",
+        "subdomain TEXT",
+        "campuses_json TEXT",
+        "theme_primary TEXT",
+        "theme_secondary TEXT",
+    ]) {
+        try {
+            await db.execute(`ALTER TABLE examiner_sessions ADD COLUMN ${columnDef}`);
+        } catch {
+            // Column already exists
+        }
+    }
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS app_kv (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
     `);
 
@@ -394,7 +422,134 @@ export async function dbClearSchoolConfig(): Promise<void> {
 // EXAMINER SESSION & OFFLINE PIN VERIFIER
 // ============================================================================
 
-export async function dbSaveSession(examiner: Examiner, token: string): Promise<void> {
+let volatileSession: {
+    examiner: Examiner;
+    token: string;
+    hasOfflinePin: boolean;
+} | null = null;
+
+async function readAppKv<T>(key: string, fallback: T): Promise<T> {
+    const db = await getSqliteDb();
+    if (db) {
+        try {
+            const rows = await db.select<{ value: string }>(
+                `SELECT value FROM app_kv WHERE key = ? LIMIT 1`,
+                [key]
+            );
+            if (rows.length > 0 && rows[0]?.value) {
+                return safeJsonParse<T>(rows[0].value, fallback);
+            }
+        } catch {
+            // Fall back to Store/localStorage
+        }
+    }
+    try {
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+        const val = await store.get<T>(key);
+        if (val !== null && val !== undefined) return val;
+    } catch {
+        // Ignore Store fallback error
+    }
+    if (typeof localStorage !== "undefined") {
+        const raw = localStorage.getItem(`genalpha_kv_${key}`);
+        if (raw) return safeJsonParse<T>(raw, fallback);
+    }
+    return fallback;
+}
+
+async function writeAppKv(key: string, value: unknown): Promise<void> {
+    const serialized = JSON.stringify(value);
+    const db = await getSqliteDb();
+    if (db) {
+        try {
+            await db.execute(
+                `INSERT OR REPLACE INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)`,
+                [key, serialized, new Date().toISOString()]
+            );
+        } catch {
+            // Ignore SQLite KV failure
+        }
+    }
+    try {
+        const { Store } = await import("@tauri-apps/plugin-store");
+        const store = await Store.load("settings.json");
+        await store.set(key, value);
+        await store.save();
+    } catch {
+        // Ignore Store failure
+    }
+    if (typeof localStorage !== "undefined") {
+        try {
+            localStorage.setItem(`genalpha_kv_${key}`, serialized);
+        } catch {
+            // Ignore quota errors
+        }
+    }
+}
+
+export async function dbGetOnboardingState(): Promise<OnboardingState> {
+    return readAppKv<OnboardingState>("onboarding_state_v1", { completed: false });
+}
+
+export async function dbSaveOnboardingState(state: OnboardingState): Promise<void> {
+    return writeAppKv("onboarding_state_v1", state);
+}
+
+export async function dbGetSavedAccounts(): Promise<SavedAccountRecord[]> {
+    const list = await readAppKv<SavedAccountRecord[]>("saved_accounts_v1", []);
+    return Array.isArray(list) ? list : [];
+}
+
+export async function dbUpsertSavedAccount(account: SavedAccountRecord): Promise<SavedAccountRecord[]> {
+    const current = await dbGetSavedAccounts();
+    const filtered = current.filter(
+        (a) => !(a.userId === account.userId && a.schoolId === account.schoolId)
+    );
+    const next = [account, ...filtered].slice(0, 8);
+    await writeAppKv("saved_accounts_v1", next);
+    return next;
+}
+
+export async function dbRemoveSavedAccount(
+    userId: string,
+    schoolId?: string
+): Promise<SavedAccountRecord[]> {
+    const current = await dbGetSavedAccounts();
+    const next = current.filter((a) =>
+        schoolId ? !(a.userId === userId && a.schoolId === schoolId) : a.userId !== userId
+    );
+    await writeAppKv("saved_accounts_v1", next);
+    return next;
+}
+
+export async function dbSaveSession(
+    examiner: Examiner,
+    token: string,
+    persistOnDisk: boolean = true
+): Promise<void> {
+    volatileSession = { examiner, token, hasOfflinePin: false };
+
+    if (!persistOnDisk) {
+        const db = await getSqliteDb();
+        if (db) {
+            await db.execute(`DELETE FROM examiner_sessions`);
+        }
+        try {
+            const { Store } = await import("@tauri-apps/plugin-store");
+            const store = await Store.load("settings.json");
+            await store.delete("examiner");
+            await store.delete("token");
+            await store.save();
+        } catch {
+            // Ignore
+        }
+        if (typeof localStorage !== "undefined") {
+            localStorage.removeItem("omr_examiner_auth");
+        }
+        return;
+    }
+
     const db = await getSqliteDb();
     if (!db) {
         try {
@@ -417,8 +572,8 @@ export async function dbSaveSession(examiner: Examiner, token: string): Promise<
     await db.execute(`DELETE FROM examiner_sessions WHERE user_id != ?`, [examiner.userId]);
     await db.execute(
         `INSERT OR REPLACE INTO examiner_sessions
-        (user_id, school_id, examiner_code, name, email, role, school_name, campus_name, token, offline_pin_hash, offline_pin_salt, last_login_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (user_id, school_id, examiner_code, name, email, role, school_name, campus_name, token, offline_pin_hash, offline_pin_salt, last_login_at, group_id, subdomain, campuses_json, theme_primary, theme_secondary)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
             examiner.userId,
             examiner.schoolId,
@@ -432,6 +587,11 @@ export async function dbSaveSession(examiner: Examiner, token: string): Promise<
             existing[0]?.offline_pin_hash || null,
             existing[0]?.offline_pin_salt || null,
             new Date().toISOString(),
+            examiner.groupId || null,
+            examiner.subdomain || null,
+            examiner.campuses ? JSON.stringify(examiner.campuses) : null,
+            examiner.themePrimary || null,
+            examiner.themeSecondary || null,
         ]
     );
 }
@@ -441,6 +601,10 @@ export async function dbGetSession(): Promise<{
     token: string;
     hasOfflinePin: boolean;
 } | null> {
+    if (volatileSession) {
+        return volatileSession;
+    }
+
     const db = await getSqliteDb();
     if (!db) {
         try {
@@ -470,12 +634,17 @@ export async function dbGetSession(): Promise<{
                 id: String(r.user_id),
                 userId: String(r.user_id),
                 schoolId: String(r.school_id),
+                groupId: r.group_id ? String(r.group_id) : null,
+                subdomain: r.subdomain ? String(r.subdomain) : undefined,
                 examinerCode: String(r.examiner_code || ""),
                 name: String(r.name || ""),
                 email: String(r.email || ""),
                 role: String(r.role || "EXAMINER"),
                 schoolName: String(r.school_name || ""),
                 campusName: r.campus_name ? String(r.campus_name) : null,
+                campuses: safeJsonParse<CampusOption[] | undefined>(r.campuses_json, undefined),
+                themePrimary: r.theme_primary ? String(r.theme_primary) : null,
+                themeSecondary: r.theme_secondary ? String(r.theme_secondary) : null,
             },
             token: String(r.token),
             hasOfflinePin: Boolean(r.offline_pin_hash),
@@ -499,6 +668,7 @@ export async function dbGetSession(): Promise<{
 }
 
 export async function dbClearSession(): Promise<void> {
+    volatileSession = null;
     const db = await getSqliteDb();
     if (db) {
         await db.execute(`DELETE FROM examiner_sessions`);
@@ -510,7 +680,9 @@ export async function dbClearSession(): Promise<void> {
         await store.delete("token");
         await store.save();
     } catch {
-        localStorage.removeItem("omr_examiner_auth");
+        if (typeof localStorage !== "undefined") {
+            localStorage.removeItem("omr_examiner_auth");
+        }
     }
 }
 

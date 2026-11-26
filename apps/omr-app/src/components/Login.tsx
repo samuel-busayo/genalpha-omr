@@ -1,29 +1,36 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import {
-    Lock,
-    UserCheck,
-    Globe,
-    Loader2,
     ArrowRight,
     Building2,
+    CheckCircle2,
+    Eye,
+    EyeOff,
+    Globe,
+    Loader2,
+    Lock,
+    Monitor,
+    Moon,
     RefreshCw,
     RotateCcw,
     Server,
-    Eye,
-    EyeOff,
+    ShieldCheck,
     Sun,
-    Moon,
-    Monitor,
+    Trash2,
+    UserCheck,
 } from "lucide-react";
 import {
-    loginExaminer,
-    Examiner,
+    AppUserSession,
+    SavedAccountRecord,
     SchoolConfig,
-    getSchoolConfig,
-    saveSchoolConfig,
     clearSchoolConfig,
     fetchSchoolMetadata,
+    getSavedAccounts,
+    getSchoolConfig,
+    loginAppUser,
     mergeSchoolConfig,
+    removeSavedAccount,
+    resumeSavedAccount,
+    saveSchoolConfig,
 } from "../lib/auth";
 import { IS_DEV_BUILD, getPortalBaseUrl, resolvePortalAssetUrl } from "../lib/config";
 import { getThemeMode, setThemeMode, THEME_CHANGED_EVENT, type ThemeMode } from "../lib/theme";
@@ -31,20 +38,33 @@ import { DevServerConfig } from "./DevServerConfig";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
 
 interface LoginProps {
-    onLoginSuccess: (examiner: Examiner) => void;
+    personaHint?: "EXAMINER" | "OWNER" | null;
+    prefillSubdomain?: string | null;
+    onLoginSuccess: (user: AppUserSession) => void;
+    onOpenWelcomeGateway?: () => void;
+    onOpenRegister?: () => void;
 }
 
-export function Login({ onLoginSuccess }: LoginProps) {
+export function Login({
+    personaHint = null,
+    prefillSubdomain = null,
+    onLoginSuccess,
+    onOpenWelcomeGateway,
+    onOpenRegister,
+}: LoginProps) {
     const [isLoading, setIsLoading] = useState(false);
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // App State: Stage 1 (School Provisioning) vs Stage 2 (Examiner Login)
     const [schoolConfig, setSchoolConfig] = useState<SchoolConfig | null>(null);
-    const [subdomainInput, setSubdomainInput] = useState("");
+    const [savedAccounts, setSavedAccounts] = useState<SavedAccountRecord[]>([]);
+    const [showManualForm, setShowManualForm] = useState(false);
+
+    const [subdomainInput, setSubdomainInput] = useState(prefillSubdomain || "");
     const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
+    const [saveLoginDetails, setSaveLoginDetails] = useState(true);
     const [campusId, setCampusId] = useState("");
     const [showServerConfig, setShowServerConfig] = useState(IS_DEV_BUILD);
     const [activePortalUrl, setActivePortalUrl] = useState(() => getPortalBaseUrl());
@@ -64,17 +84,34 @@ export function Login({ onLoginSuccess }: LoginProps) {
     };
 
     useEffect(() => {
-        const checkConfig = async () => {
-            const config = await getSchoolConfig();
+        let active = true;
+        const init = async () => {
+            const [config, saved] = await Promise.all([
+                getSchoolConfig(),
+                getSavedAccounts(),
+            ]);
+            if (!active) return;
+
+            if (saved.length > 0) {
+                setSavedAccounts(saved);
+            } else {
+                setShowManualForm(true);
+            }
+
             if (config) {
                 setSchoolConfig(config);
                 if (config.isMultiCampus && config.campusId) {
                     setCampusId(config.campusId);
                 }
+            } else if (prefillSubdomain) {
+                setSubdomainInput(prefillSubdomain);
             }
         };
-        checkConfig();
-    }, []);
+        init();
+        return () => {
+            active = false;
+        };
+    }, [prefillSubdomain]);
 
     const handleProvision = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -83,7 +120,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
         setIsLoading(true);
         setError(null);
-        setStatusMessage("Finding your school...");
+        setStatusMessage("Connecting to school portal...");
 
         const result = await fetchSchoolMetadata(cleanSub, (msg) => setStatusMessage(msg));
         if (result.success && result.config) {
@@ -93,7 +130,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
             setCampusId("");
             setStatusMessage(null);
         } else {
-            setError(result.error || "Could not connect to that school.");
+            setError(result.error || "Could not connect to that school domain.");
             setStatusMessage(null);
         }
         setIsLoading(false);
@@ -106,11 +143,35 @@ export function Login({ onLoginSuccess }: LoginProps) {
         setError(null);
     };
 
+    const handleQuickSavedLogin = async (acct: SavedAccountRecord) => {
+        setIsLoading(true);
+        setError(null);
+        setStatusMessage(`Signing back in as ${acct.name}...`);
+        const res = await resumeSavedAccount(acct);
+        if (res.success && res.user) {
+            setStatusMessage(null);
+            onLoginSuccess(res.user);
+            return;
+        }
+        // Saved token expired or revoked -> remove token capability and ask for password
+        setIsLoading(false);
+        setStatusMessage(null);
+        setError(res.error || "Please enter your password to sign in again.");
+        setIdentifier(acct.email);
+        setShowManualForm(true);
+    };
+
+    const handleForgetSavedAccount = async (acct: SavedAccountRecord) => {
+        const updated = await removeSavedAccount(acct.userId, acct.schoolId);
+        setSavedAccounts(updated);
+        if (updated.length === 0) setShowManualForm(true);
+    };
+
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!schoolConfig) return;
 
-        if (schoolConfig.isMultiCampus && !campusId) {
+        if (schoolConfig.isMultiCampus && personaHint === "EXAMINER" && !campusId) {
             setError("Please select your campus.");
             return;
         }
@@ -119,33 +180,34 @@ export function Login({ onLoginSuccess }: LoginProps) {
         setError(null);
         setStatusMessage("Signing you in...");
 
-        const result = await loginExaminer(
-            schoolConfig.subdomain,
+        const result = await loginAppUser({
+            subdomain: schoolConfig.subdomain,
             identifier,
             password,
-            (msg) => setStatusMessage(msg),
-            schoolConfig.isMultiCampus ? campusId : undefined
-        );
+            campusId: schoolConfig.isMultiCampus ? campusId || undefined : undefined,
+            saveLoginDetails,
+            onStatus: (msg) => setStatusMessage(msg),
+        });
 
-        if (result.success && result.examiner) {
+        if (result.success && result.user) {
             if (schoolConfig.isMultiCampus && campusId) {
                 const remembered = { ...schoolConfig, campusId };
-                await saveSchoolConfig(remembered).catch(() => { });
+                await saveSchoolConfig(remembered).catch(() => {});
                 setSchoolConfig(remembered);
             }
             setStatusMessage(null);
-            onLoginSuccess(result.examiner);
+            onLoginSuccess(result.user);
         } else {
             if (result.code === "CAMPUS_REQUIRED" || result.code === "CAMPUS_INVALID") {
                 const fresh = await fetchSchoolMetadata(schoolConfig.subdomain);
                 if (fresh.success && fresh.config) {
                     const merged = mergeSchoolConfig(schoolConfig, fresh.config);
-                    await saveSchoolConfig(merged).catch(() => { });
+                    await saveSchoolConfig(merged).catch(() => {});
                     setSchoolConfig(merged);
                     setCampusId(merged.campusId || "");
                 }
             }
-            setError(result.error || "Examiner login failed");
+            setError(result.error || "Sign in failed. Please check your credentials.");
             setStatusMessage(null);
             setIsLoading(false);
         }
@@ -153,12 +215,19 @@ export function Login({ onLoginSuccess }: LoginProps) {
 
     const getFullLogoUrl = (url?: string) => resolvePortalAssetUrl(url);
 
+    const roleHeadingBadge =
+        personaHint === "OWNER"
+            ? "School Owner / Admin / Director Sign In"
+            : personaHint === "EXAMINER"
+              ? "Examiner Sign In"
+              : "Unified Portal & App Sign In";
+
     return (
         <div className="h-screen w-full bg-white overflow-hidden flex font-sans">
             {/* Left side: Form */}
-            <div className="flex w-full flex-col justify-center px-4 sm:px-8 lg:flex-none lg:w-[460px] xl:w-[500px] lg:px-12 xl:px-20 bg-white z-20 relative shadow-2xl h-full overflow-y-auto">
-                <div className="mx-auto w-full max-w-sm sm:max-w-md flex flex-col items-center text-center py-4 sm:py-6 lg:py-8 my-auto">
-                    {/* Logo Section */}
+            <div className="flex w-full flex-col justify-center px-4 sm:px-8 lg:flex-none lg:w-[480px] xl:w-[520px] lg:px-12 xl:px-16 bg-white z-20 relative shadow-2xl h-full overflow-y-auto safe-area-pt safe-area-pb">
+                <div className="mx-auto w-full max-w-sm sm:max-w-md flex flex-col items-center text-center py-6 my-auto">
+                    {/* Brand / School Logo */}
                     <div className="flex flex-col items-center mb-3 sm:mb-4">
                         {schoolConfig?.logoUrl ? (
                             <img
@@ -173,18 +242,27 @@ export function Login({ onLoginSuccess }: LoginProps) {
                                     alt="GenAlpha OMR"
                                     className="h-11 w-11 rounded-xl object-contain shadow-md"
                                 />
-                                <span className="text-lg sm:text-xl font-black tracking-tight text-primary">
-                                    GenAlpha OMR
-                                </span>
+                                <img
+                                    src="/brand-logo.png"
+                                    alt="GenAlpha OMR"
+                                    onError={(e) => {
+                                        e.currentTarget.style.display = "none";
+                                    }}
+                                    className="h-7 w-auto object-contain"
+                                />
                             </div>
                         )}
                     </div>
 
                     {/* Heading */}
-                    <div className="mt-1 mb-4 sm:mb-6">
+                    <div className="mt-1 mb-4 sm:mb-5">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-indigo-50 text-indigo-700 border border-indigo-200 mb-2">
-                            <UserCheck className="h-3 w-3" />
-                            Examiner Sign In
+                            {personaHint === "OWNER" ? (
+                                <ShieldCheck className="h-3 w-3" />
+                            ) : (
+                                <UserCheck className="h-3 w-3" />
+                            )}
+                            {roleHeadingBadge}
                         </span>
                         <h2 className="text-lg sm:text-xl lg:text-[22px] font-extrabold text-primary tracking-tight leading-tight capitalize">
                             {schoolConfig
@@ -193,217 +271,305 @@ export function Login({ onLoginSuccess }: LoginProps) {
                         </h2>
                         <p className="mt-1 text-[11px] sm:text-[12px] font-medium text-slate-500 leading-relaxed">
                             {schoolConfig
-                                ? "Enter your Examiner Email or ID and Password to download exams and scan answer sheets."
-                                : "Enter your school code (subdomain) to get started."}
+                                ? "Enter your Email (or Examiner ID) and Password to access your workspace."
+                                : "Enter your dedicated school code (subdomain) to continue."}
                         </p>
                     </div>
 
-                    {/* Error Message */}
-                    {error && (
-                        <div className="w-full p-3 bg-red-50 border border-red-100 text-red-600 text-[11px] font-bold rounded-xl mb-4">
-                            {error}
+                    {/* Saved Quick Accounts (Facebook-style saved login switcher) */}
+                    {savedAccounts.length > 0 && !showManualForm && (
+                        <div className="w-full space-y-3 mb-4 text-left">
+                            <p className="text-[11px] font-black uppercase tracking-wider text-slate-400 text-center">
+                                Saved Logins on This Device
+                            </p>
+                            <div className="space-y-2">
+                                {savedAccounts.map((acct) => (
+                                    <div
+                                        key={`${acct.userId}:${acct.schoolId}`}
+                                        className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 hover:border-primary/40 p-2.5 transition"
+                                    >
+                                        <button
+                                            type="button"
+                                            disabled={isLoading}
+                                            onClick={() => handleQuickSavedLogin(acct)}
+                                            className="flex-1 flex items-center gap-3 text-left min-w-0"
+                                        >
+                                            <div className="h-10 w-10 rounded-xl bg-primary text-white font-black text-xs flex items-center justify-center shrink-0">
+                                                {acct.name
+                                                    .split(/\s+/)
+                                                    .slice(0, 2)
+                                                    .map((w) => w[0]?.toUpperCase())
+                                                    .join("")}
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-1.5">
+                                                    <p className="text-xs font-extrabold text-slate-900 truncate">
+                                                        {acct.name}
+                                                    </p>
+                                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-black uppercase shrink-0">
+                                                        {acct.role}
+                                                    </span>
+                                                </div>
+                                                <p className="text-[11px] text-slate-500 truncate">
+                                                    {acct.schoolName} ({acct.subdomain}.omrtech.app)
+                                                </p>
+                                            </div>
+                                            <ArrowRight className="h-4 w-4 text-primary shrink-0" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            title="Remove saved login"
+                                            onClick={() => handleForgetSavedAccount(acct)}
+                                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => setShowManualForm(true)}
+                                className="w-full py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-extrabold text-primary transition"
+                            >
+                                Sign in with a different email or account
+                            </button>
                         </div>
                     )}
 
-                    {/* Connection / Progress Status */}
-                    {isLoading && statusMessage && (
-                        <div className="w-full p-2.5 sm:p-3 bg-blue-50/90 border border-blue-200 text-blue-700 text-xs font-semibold rounded-xl flex items-center justify-center gap-2 mb-4 animate-pulse">
-                            <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0" />
+                    {/* Error / Progress Feedback */}
+                    {error && (
+                        <div className="w-full mb-4 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-left text-xs font-semibold text-rose-700">
+                            {error}
+                        </div>
+                    )}
+                    {statusMessage && (
+                        <div className="w-full mb-4 rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 flex items-center justify-center gap-2 text-xs font-bold text-indigo-800">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             <span>{statusMessage}</span>
                         </div>
                     )}
 
-                    {/* Form */}
-                    <div className="w-full text-left">
-                        {!schoolConfig ? (
-                            <form onSubmit={handleProvision} className="space-y-3">
-                                <div className="space-y-1">
-                                    <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                        School Code (Subdomain)
-                                    </label>
-                                    <div className="relative group">
-                                        <Globe className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors" />
-                                        <input
-                                            type="text"
-                                            value={subdomainInput}
-                                            onChange={(e) =>
-                                                setSubdomainInput(e.target.value.toLowerCase())
-                                            }
-                                            placeholder="e.g. honeyland or honeyland.omrtech.app"
-                                            className="input-field w-full pl-11 h-10 sm:h-11"
-                                            required
-                                            disabled={isLoading}
-                                        />
-                                    </div>
-                                </div>
-                                <button
-                                    type="submit"
-                                    disabled={isLoading}
-                                    className="btn-primary w-full flex items-center justify-center gap-2 sm:gap-3 mt-3 sm:mt-4 h-10 sm:h-11"
-                                >
-                                    {isLoading ? (
-                                        <Loader2 className="h-4 w-4 animate-spin text-white" />
-                                    ) : (
-                                        <>
-                                            Connect School <ArrowRight className="h-4 w-4" />
-                                        </>
-                                    )}
-                                </button>
-                            </form>
-                        ) : (
-                            <form onSubmit={handleLogin} className="space-y-2.5 sm:space-y-3">
-                                {schoolConfig.isMultiCampus && (
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                            Select Campus
+                    {(showManualForm || savedAccounts.length === 0) && (
+                        <>
+                            {!schoolConfig ? (
+                                /* Stage 1: Connect School Subdomain */
+                                <form onSubmit={handleProvision} className="w-full space-y-4 text-left">
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
+                                            School Domain / Code
                                         </label>
-                                        <div className="relative group">
-                                            <Building2 className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
-                                            <select
-                                                value={campusId}
-                                                onChange={(e) => {
-                                                    setCampusId(e.target.value);
-                                                    setError(null);
-                                                }}
-                                                className="input-field w-full pl-11 h-10 sm:h-11 text-xs sm:text-sm appearance-none cursor-pointer"
+                                        <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 overflow-hidden focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary">
+                                            <Globe className="h-4 w-4 text-slate-400 ml-3 shrink-0" />
+                                            <input
+                                                type="text"
                                                 required
-                                                disabled={isLoading}
-                                            >
-                                                <option value="" disabled>
-                                                    Choose your assigned campus
-                                                </option>
-                                                {(schoolConfig.campuses || []).map((c) => (
-                                                    <option key={c.id} value={c.id}>
-                                                        {c.campusName?.trim() || c.name}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                                value={subdomainInput}
+                                                onChange={(e) => setSubdomainInput(e.target.value)}
+                                                placeholder="e.g. kingsway"
+                                                className="flex-1 h-11 bg-transparent px-2.5 text-sm font-bold text-slate-900 focus:outline-none"
+                                            />
+                                            <span className="px-3 text-[11px] font-mono font-bold text-slate-500 bg-slate-100 h-11 flex items-center border-l border-slate-200">
+                                                .omrtech.app
+                                            </span>
                                         </div>
                                     </div>
-                                )}
 
-                                <div className="space-y-1">
-                                    <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                        Examiner Email or ID
-                                    </label>
-                                    <div className="relative group">
-                                        <UserCheck className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors" />
-                                        <input
-                                            type="text"
-                                            value={identifier}
-                                            onChange={(e) => setIdentifier(e.target.value)}
-                                            placeholder="examiner@school.edu or EXM-2026-XXXX"
-                                            className="input-field w-full pl-11 h-10 sm:h-11 text-xs sm:text-sm"
-                                            required
-                                            disabled={isLoading}
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="space-y-1">
-                                    <label className="text-[10px] font-bold uppercase tracking-widest text-slate-400 pl-1">
-                                        Password
-                                    </label>
-                                    <div className="relative group">
-                                        <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
-                                        <input
-                                            type={showPassword ? "text" : "password"}
-                                            value={password}
-                                            onChange={(e) => setPassword(e.target.value)}
-                                            placeholder="Enter your password"
-                                            className="input-field w-full pl-11 pr-11 h-10 sm:h-11 text-xs sm:text-sm"
-                                            required
-                                            disabled={isLoading}
-                                        />
+                                    <button
+                                        type="submit"
+                                        disabled={isLoading || !subdomainInput.trim()}
+                                        className="w-full h-11 rounded-xl bg-primary text-white font-black text-sm shadow-lg shadow-primary/20 hover:opacity-95 transition flex items-center justify-center gap-2 disabled:opacity-50"
+                                    >
+                                        {isLoading ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : (
+                                            <ArrowRight className="h-4 w-4" />
+                                        )}
+                                        Connect to School Portal
+                                    </button>
+                                </form>
+                            ) : (
+                                /* Stage 2: User Credentials Form */
+                                <form onSubmit={handleLogin} className="w-full space-y-3.5 text-left">
+                                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <Building2 className="h-4 w-4 text-primary shrink-0" />
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-extrabold text-slate-900 truncate">
+                                                    {schoolConfig.name}
+                                                </p>
+                                                <p className="text-[10px] font-mono text-slate-500 truncate">
+                                                    {schoolConfig.subdomain}.omrtech.app
+                                                </p>
+                                            </div>
+                                        </div>
                                         <button
                                             type="button"
-                                            onClick={() => setShowPassword((prev) => !prev)}
-                                            disabled={isLoading}
-                                            aria-label={showPassword ? "Hide password" : "Show password"}
-                                            title={showPassword ? "Hide password" : "Show password"}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                            onClick={handleSwitchSchool}
+                                            className="text-[11px] font-bold text-primary hover:underline shrink-0"
                                         >
-                                            {showPassword ? (
-                                                <EyeOff className="h-4 w-4" />
-                                            ) : (
-                                                <Eye className="h-4 w-4" />
-                                            )}
+                                            Change
                                         </button>
                                     </div>
-                                </div>
 
-                                <button
-                                    type="submit"
-                                    disabled={isLoading}
-                                    className="btn-primary w-full flex items-center justify-center gap-2 sm:gap-3 mt-3 h-10 sm:h-11"
-                                >
-                                    {isLoading ? (
-                                        <Loader2 className="h-4 w-4 animate-spin text-white" />
-                                    ) : (
-                                        <>
-                                            Sign In <ArrowRight className="h-4 w-4" />
-                                        </>
-                                    )}
-                                </button>
-                            </form>
-                        )}
-                    </div>
+                                    {schoolConfig.isMultiCampus &&
+                                        schoolConfig.campuses &&
+                                        schoolConfig.campuses.length > 0 && (
+                                            <div>
+                                                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                                                    Select Campus / Role Scope
+                                                </label>
+                                                <select
+                                                    value={campusId}
+                                                    onChange={(e) => setCampusId(e.target.value)}
+                                                    className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                                >
+                                                    {personaHint === "EXAMINER" ? (
+                                                        <option value="">-- Choose Your Campus --</option>
+                                                    ) : (
+                                                        <option value="">
+                                                            School Director Portal (All Campuses)
+                                                        </option>
+                                                    )}
+                                                    {schoolConfig.campuses.map((c) => (
+                                                        <option key={c.id} value={c.id}>
+                                                            {c.campusName || c.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        )}
 
-                    {/* Footer */}
-                    <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-slate-100 w-full flex flex-col items-center gap-2 sm:gap-3">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center justify-center gap-2">
-                            <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR v0.0.9
-                        </p>
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                                            Email Address or Examiner Code
+                                        </label>
+                                        <input
+                                            type="text"
+                                            required
+                                            autoComplete="username"
+                                            value={identifier}
+                                            onChange={(e) => setIdentifier(e.target.value)}
+                                            placeholder="email@school.edu or EXM-2026-..."
+                                            className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                                        />
+                                    </div>
 
-                        <div className="flex items-center justify-center gap-2.5 flex-wrap">
-                            {schoolConfig && (
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                                            Password
+                                        </label>
+                                        <div className="relative">
+                                            <Lock className="h-4 w-4 text-slate-400 absolute left-3 top-3.5" />
+                                            <input
+                                                type={showPassword ? "text" : "password"}
+                                                required
+                                                autoComplete="current-password"
+                                                value={password}
+                                                onChange={(e) => setPassword(e.target.value)}
+                                                placeholder="Enter your password"
+                                                className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-10 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowPassword((v) => !v)}
+                                                className="absolute right-3 top-3.5 text-slate-400 hover:text-slate-700"
+                                            >
+                                                {showPassword ? (
+                                                    <EyeOff className="h-4 w-4" />
+                                                ) : (
+                                                    <Eye className="h-4 w-4" />
+                                                )}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Save Login Details & Keep Signed In Toggle */}
+                                    <label className="flex items-start gap-2.5 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={saveLoginDetails}
+                                            onChange={(e) => setSaveLoginDetails(e.target.checked)}
+                                            className="mt-0.5 rounded border-slate-300 text-primary focus:ring-primary"
+                                        />
+                                        <span className="text-[11px] leading-snug text-slate-600">
+                                            <strong className="text-slate-900">
+                                                Save login details &amp; keep me signed in
+                                            </strong>{" "}
+                                            <span className="block text-[10px] text-slate-500">
+                                                Stay signed in across restarts and auto-sync updates on
+                                                launch.
+                                            </span>
+                                        </span>
+                                    </label>
+
+                                    <button
+                                        type="submit"
+                                        disabled={isLoading}
+                                        className="w-full h-11 rounded-xl bg-primary text-white font-black text-sm shadow-lg shadow-primary/20 hover:opacity-95 transition flex items-center justify-center gap-2 disabled:opacity-60"
+                                    >
+                                        {isLoading ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : (
+                                            <CheckCircle2 className="h-4 w-4" />
+                                        )}
+                                        Sign In to Portal
+                                    </button>
+                                </form>
+                            )}
+                        </>
+                    )}
+
+                    {/* Onboarding & Utility Links */}
+                    <div className="w-full mt-5 pt-4 border-t border-slate-100 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold">
+                            {onOpenWelcomeGateway && (
                                 <button
                                     type="button"
-                                    onClick={handleSwitchSchool}
-                                    className="text-[10px] font-bold text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg transition-all uppercase tracking-widest flex items-center gap-1.5"
+                                    onClick={onOpenWelcomeGateway}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-slate-700 transition"
                                 >
-                                    <RotateCcw className="w-3 h-3" />
-                                    Switch School
+                                    <RotateCcw className="h-3 w-3" /> Switch Role
                                 </button>
                             )}
-
+                            {onOpenRegister && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenRegister}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1.5 text-amber-800 transition"
+                                >
+                                    <Building2 className="h-3 w-3" /> Register New School
+                                </button>
+                            )}
                             <button
                                 type="button"
-                                onClick={triggerAppUpdateCheck}
-                                className="text-[10px] font-bold text-primary bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all uppercase tracking-widest flex items-center gap-1.5"
+                                onClick={() => triggerAppUpdateCheck()}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-slate-700 transition"
                             >
-                                <RefreshCw className="w-3 h-3" />
-                                Check Updates
+                                <RefreshCw className="h-3 w-3" /> Updates
                             </button>
-
                             <button
                                 type="button"
                                 onClick={cycleTheme}
-                                className="text-[10px] font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all uppercase tracking-widest flex items-center gap-1.5"
-                                title="Switch app theme (Light, Dark, or System)"
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-slate-700 transition"
                             >
-                                {themeMode === "dark" ? (
-                                    <Moon className="w-3 h-3" />
-                                ) : themeMode === "light" ? (
-                                    <Sun className="w-3 h-3" />
+                                {themeMode === "light" ? (
+                                    <Sun className="h-3 w-3 text-amber-500" />
+                                ) : themeMode === "dark" ? (
+                                    <Moon className="h-3 w-3 text-indigo-600" />
                                 ) : (
-                                    <Monitor className="w-3 h-3" />
+                                    <Monitor className="h-3 w-3 text-slate-500" />
                                 )}
-                                {themeMode === "system"
-                                    ? "System"
-                                    : themeMode === "dark"
-                                        ? "Dark"
-                                        : "Light"}
+                                <span className="capitalize">{themeMode}</span>
                             </button>
-
                             {IS_DEV_BUILD && (
                                 <button
                                     type="button"
                                     onClick={() => setShowServerConfig((v) => !v)}
-                                    className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition-all flex items-center gap-1.5"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-slate-600 transition"
                                 >
-                                    <Server className="w-3 h-3 text-primary" />
+                                    <Server className="h-3 w-3" />
                                     {activePortalUrl.replace(/^https?:\/\//, "")}
                                 </button>
                             )}
@@ -424,22 +590,24 @@ export function Login({ onLoginSuccess }: LoginProps) {
                 </div>
             </div>
 
-            {/* Right side: Branding Banner */}
+            {/* Right side: Branding Banner (uses login page side image) */}
             <div className="relative hidden w-0 flex-1 lg:block bg-primary">
                 <img
-                    className="absolute inset-0 h-full w-full object-cover opacity-25"
+                    className="absolute inset-0 h-full w-full object-cover opacity-35"
                     src="/portalLogin_image.png"
                     alt="OMR Grading Environment"
                 />
-                <div className="absolute inset-0 bg-primary/80" />
+                <div className="absolute inset-0 bg-primary/70 mix-blend-multiply" />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/35 to-transparent" />
 
                 <div className="absolute bottom-16 left-16 right-16 text-white z-10 space-y-4">
                     <h2 className="text-5xl font-extrabold leading-tight">
                         Fast. Accurate. <br />
-                        Works Offline.
+                        All-In-One Portal.
                     </h2>
                     <p className="text-xl text-slate-200 max-w-lg leading-relaxed">
-                        Built for School Examiners. Download your exams, scan student answer sheets with your camera even without internet, and upload results when you reconnect.
+                        Sign in as Examiner, Campus Admin, or School Director to manage assessments,
+                        generate A4 bubble sheets, verify results, and scan scripts inside one app.
                     </p>
                 </div>
             </div>
