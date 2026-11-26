@@ -4,6 +4,41 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { resolveTenant } from "@/lib/tenant";
 
+const AUTH_USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  hashedPassword: true,
+  role: true,
+  schoolId: true,
+  isActive: true,
+  school: {
+    select: {
+      id: true,
+      name: true,
+      campusName: true,
+      groupId: true,
+    },
+  },
+  adminProfile: {
+    select: {
+      isApproved: true,
+    },
+  },
+  directorProfile: {
+    select: {
+      groupId: true,
+    },
+  },
+  examinerProfile: {
+    select: {
+      id: true,
+      schoolId: true,
+      examinerCode: true,
+    },
+  },
+} as const;
+
 export const authOptions: NextAuthOptions = {
   providers: [
     CredentialsProvider({
@@ -30,7 +65,27 @@ export const authOptions: NextAuthOptions = {
         let user: any = null;
 
         if (subdomain && !isControlRoomLogin) {
-          const tenant = await resolveTenant(subdomain);
+          const isEmail = identifier.includes("@");
+
+          // Query tenant metadata and candidate user in one concurrent DB wave instead of sequential RTTs
+          const [tenant, emailUser, examinerMatches] = await Promise.all([
+            resolveTenant(subdomain),
+            isEmail
+              ? prisma.user.findFirst({
+                  where: { email: { equals: identifier, mode: "insensitive" } },
+                  select: AUTH_USER_SELECT,
+                })
+              : Promise.resolve(null),
+            !isEmail
+              ? prisma.examinerProfile.findMany({
+                  where: { examinerCode: { equals: identifier, mode: "insensitive" } },
+                  select: {
+                    schoolId: true,
+                    user: { select: AUTH_USER_SELECT },
+                  },
+                })
+              : Promise.resolve([]),
+          ]);
 
           if (!tenant) {
             console.warn(`[auth] Subdomain "${subdomain}" not found in system.`);
@@ -39,102 +94,37 @@ export const authOptions: NextAuthOptions = {
 
           if (tenant.type === "GROUP") {
             const groupId = tenant.group.id;
-            const isEmail = identifier.includes("@");
-            const campusIds = tenant.campuses.map((c) => c.id);
+            const campusIds = new Set(tenant.campuses.map((c) => c.id));
+            const matchingGroupExaminers = examinerMatches.filter(
+              (m) => m.schoolId && campusIds.has(m.schoolId) && m.user
+            );
+            const directorCandidate =
+              isEmail && emailUser?.role === "DIRECTOR" && emailUser.directorProfile?.groupId === groupId
+                ? emailUser
+                : null;
+            const campusEmailCandidate =
+              isEmail && emailUser?.schoolId && campusIds.has(emailUser.schoolId) ? emailUser : null;
 
-            const findDirectorForGroup = async () => {
-              if (!isEmail) return null;
-              return prisma.user.findFirst({
-                where: {
-                  email: { equals: identifier, mode: "insensitive" },
-                  role: "DIRECTOR",
-                  directorProfile: { groupId },
-                },
-                include: {
-                  directorProfile: true,
-                  school: true,
-                },
-              });
-            };
-
-            const findCampusUser = async (targetCampusId: string) => {
-              if (isEmail) {
-                return prisma.user.findFirst({
-                  where: {
-                    email: { equals: identifier, mode: "insensitive" },
-                    schoolId: targetCampusId,
-                  },
-                  include: {
-                    school: true,
-                    adminProfile: true,
-                    examinerProfile: true,
-                  },
-                });
-              }
-
-              const examinerProfile = await prisma.examinerProfile.findFirst({
-                where: {
-                  examinerCode: { equals: identifier, mode: "insensitive" },
-                  schoolId: targetCampusId,
-                },
-                include: {
-                  user: {
-                    include: {
-                      school: true,
-                      adminProfile: true,
-                      examinerProfile: true,
-                    },
-                  },
-                },
-              });
-              return examinerProfile?.user ?? null;
-            };
-
-            // Explicit School Director mode
             if (requestedLoginMode === "DIRECTOR") {
-              const directorUser = await findDirectorForGroup();
-              if (directorUser) {
-                user = directorUser;
+              if (directorCandidate) {
+                user = directorCandidate;
+              } else if (campusEmailCandidate?.school || matchingGroupExaminers[0]?.user?.school) {
+                const matchedSchool =
+                  campusEmailCandidate?.school || matchingGroupExaminers[0]?.user?.school;
+                const campusLabel =
+                  matchedSchool?.campusName?.trim() || matchedSchool?.name || "your assigned campus";
+                throw new Error(
+                  `This account belongs to Campus Portal (${campusLabel}), not School Director. Switch to "Campus Portal" and select ${campusLabel}.`
+                );
               } else {
-                // Check if user is actually a campus-level account in this group to show a clear message
-                const campusUser = campusIds.length
-                  ? isEmail
-                    ? await prisma.user.findFirst({
-                        where: {
-                          email: { equals: identifier, mode: "insensitive" },
-                          schoolId: { in: campusIds },
-                        },
-                        select: { id: true, school: { select: { campusName: true, name: true } } },
-                      })
-                    : await prisma.examinerProfile.findFirst({
-                        where: {
-                          examinerCode: { equals: identifier, mode: "insensitive" },
-                          schoolId: { in: campusIds },
-                        },
-                        select: { id: true, school: { select: { campusName: true, name: true } } },
-                      })
-                  : null;
-
-                if (campusUser) {
-                  const campusLabel =
-                    campusUser.school?.campusName?.trim() || campusUser.school?.name || "your assigned campus";
-                  throw new Error(
-                    `This account belongs to Campus Portal (${campusLabel}), not School Director. Switch to "Campus Portal" and select ${campusLabel}.`
-                  );
-                }
                 throw new Error("Invalid School Director credentials for this institution.");
               }
             } else {
-              // Campus Portal mode (or legacy fallback when loginMode not specified)
               let targetCampusId = requestedCampusId;
 
               if (!targetCampusId) {
-                // Legacy fallback: allow Director if loginMode wasn't explicitly set to CAMPUS
-                if (requestedLoginMode !== "CAMPUS") {
-                  const directorUser = await findDirectorForGroup();
-                  if (directorUser) {
-                    user = directorUser;
-                  }
+                if (requestedLoginMode !== "CAMPUS" && directorCandidate) {
+                  user = directorCandidate;
                 }
 
                 if (!user) {
@@ -151,47 +141,31 @@ export const authOptions: NextAuthOptions = {
               }
 
               if (!user && targetCampusId) {
-                const validCampus = tenant.campuses.find((c) => c.id === targetCampusId);
-                if (!validCampus) {
+                if (!campusIds.has(targetCampusId)) {
                   throw new Error("Invalid campus selection for this institution.");
                 }
 
-                user = await findCampusUser(targetCampusId);
+                if (isEmail) {
+                  user = emailUser?.schoolId === targetCampusId ? emailUser : null;
+                } else {
+                  user =
+                    matchingGroupExaminers.find((m) => m.schoolId === targetCampusId)?.user ?? null;
+                }
 
                 if (!user) {
-                  // Helpfully inform Director if they forgot to switch to School Director mode
-                  const directorMatch = await findDirectorForGroup();
-                  if (directorMatch) {
+                  if (directorCandidate) {
                     throw new Error(
                       'This is a School Director account. Switch to "School Director" mode above to sign in.'
                     );
                   }
-
-                  // Helpfully inform Campus Staff if they selected the wrong campus
-                  if (campusIds.length > 1) {
-                    const otherCampusUser = isEmail
-                      ? await prisma.user.findFirst({
-                          where: {
-                            email: { equals: identifier, mode: "insensitive" },
-                            schoolId: { in: campusIds },
-                          },
-                          select: { school: { select: { campusName: true, name: true } } },
-                        })
-                      : await prisma.examinerProfile.findFirst({
-                          where: {
-                            examinerCode: { equals: identifier, mode: "insensitive" },
-                            schoolId: { in: campusIds },
-                          },
-                          select: { school: { select: { campusName: true, name: true } } },
-                        });
-
-                    if (otherCampusUser?.school) {
-                      const rightCampus =
-                        otherCampusUser.school.campusName?.trim() || otherCampusUser.school.name;
-                      throw new Error(
-                        `Your account belongs to ${rightCampus}. Please select ${rightCampus} from the campus list.`
-                      );
-                    }
+                  const wrongCampusSchool =
+                    campusEmailCandidate?.school || matchingGroupExaminers[0]?.user?.school;
+                  if (campusIds.size > 1 && wrongCampusSchool) {
+                    const rightCampus =
+                      wrongCampusSchool.campusName?.trim() || wrongCampusSchool.name;
+                    throw new Error(
+                      `Your account belongs to ${rightCampus}. Please select ${rightCampus} from the campus list.`
+                    );
                   }
                 }
               }
@@ -200,100 +174,31 @@ export const authOptions: NextAuthOptions = {
             const campusId = tenant.school.id;
             const groupId = tenant.group?.id;
 
-            if (identifier.includes("@") && groupId) {
-              const directorUser = await prisma.user.findFirst({
-                where: {
-                  email: { equals: identifier, mode: "insensitive" },
-                  role: "DIRECTOR",
-                  directorProfile: { groupId },
-                },
-                include: {
-                  directorProfile: true,
-                  school: true,
-                },
-              });
-              if (directorUser) user = directorUser;
-            }
-
-            if (!user) {
-              user = await prisma.user.findFirst({
-                where: {
-                  email: { equals: identifier, mode: "insensitive" },
-                  schoolId: campusId,
-                },
-                include: {
-                  school: true,
-                  adminProfile: true,
-                  examinerProfile: true,
-                },
-              });
-
-              if (!user) {
-                const examinerProfile = await prisma.examinerProfile.findFirst({
-                  where: {
-                    examinerCode: { equals: identifier, mode: "insensitive" },
-                    schoolId: campusId,
-                  },
-                  include: {
-                    user: {
-                      include: {
-                        school: true,
-                        adminProfile: true,
-                        examinerProfile: true,
-                      },
-                    },
-                  },
-                });
-                if (examinerProfile) {
-                  user = examinerProfile.user;
-                }
-              }
+            if (
+              isEmail &&
+              groupId &&
+              emailUser?.role === "DIRECTOR" &&
+              emailUser.directorProfile?.groupId === groupId
+            ) {
+              user = emailUser;
+            } else if (isEmail) {
+              user = emailUser?.schoolId === campusId ? emailUser : null;
+            } else {
+              user = examinerMatches.find((m) => m.schoolId === campusId)?.user ?? null;
             }
           } else {
-            // Single-Campus School login
-            user = await prisma.user.findFirst({
-              where: {
-                email: { equals: identifier, mode: "insensitive" },
-                school: { subdomain: { equals: subdomain, mode: "insensitive" } },
-              },
-              include: {
-                school: true,
-                adminProfile: true,
-                examinerProfile: true,
-              },
-            });
-
-            if (!user) {
-              const examinerProfile = await prisma.examinerProfile.findFirst({
-                where: {
-                  examinerCode: { equals: identifier, mode: "insensitive" },
-                  school: { subdomain: { equals: subdomain, mode: "insensitive" } },
-                },
-                include: {
-                  user: {
-                    include: {
-                      school: true,
-                      adminProfile: true,
-                      examinerProfile: true,
-                    },
-                  },
-                },
-              });
-              if (examinerProfile) {
-                user = examinerProfile.user;
-              }
+            const schoolId = tenant.school.id;
+            if (isEmail) {
+              user = emailUser?.schoolId === schoolId ? emailUser : null;
+            } else {
+              user = examinerMatches.find((m) => m.schoolId === schoolId)?.user ?? null;
             }
           }
         } else {
           // Global path (Control Room / root domain without subdomain — SUPERADMIN ONLY)
           user = await prisma.user.findFirst({
             where: { email: { equals: identifier, mode: "insensitive" } },
-            include: {
-              school: true,
-              adminProfile: true,
-              directorProfile: true,
-              examinerProfile: true,
-            },
+            select: AUTH_USER_SELECT,
           });
 
           if (user && String(user.role || "").toUpperCase() !== "SUPERADMIN") {
@@ -332,11 +237,13 @@ export const authOptions: NextAuthOptions = {
           throw new Error("Your administrator account is pending approval by the School Director.");
         }
 
-        // Update lastLoginAt asynchronously
-        prisma.user.update({
-          where: { id: user.id },
-          data: { lastLoginAt: new Date() },
-        }).catch(() => {});
+        // Update lastLoginAt asynchronously without delaying login completion
+        prisma.user
+          .update({
+            where: { id: user.id },
+            data: { lastLoginAt: new Date() },
+          })
+          .catch(() => {});
 
         const userGroupId = user.directorProfile?.groupId ?? user.school?.groupId ?? null;
 

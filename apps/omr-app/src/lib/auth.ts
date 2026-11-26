@@ -157,7 +157,7 @@ export async function loginExaminer(
                     password: cleanPassword,
                     ...(cleanCampusId ? { campusId: cleanCampusId } : {}),
                 }),
-                connectTimeout: attempt === 0 && urls.length > 1 ? 8000 : 15000,
+                connectTimeout: attempt === 0 && urls.length > 1 ? 4000 : 12000,
             } as any);
 
             if (
@@ -187,9 +187,9 @@ export async function loginExaminer(
             }
 
             await dbSaveSession(data.examiner, data.token);
-            await appendLocalAuditLog(data.examiner?.schoolId || null, data.examiner?.userId || null, "EXAMINER_SIGN_IN", {
+            appendLocalAuditLog(data.examiner?.schoolId || null, data.examiner?.userId || null, "EXAMINER_SIGN_IN", {
                 examinerCode: data.examiner?.examinerCode,
-            });
+            }).catch(() => {});
 
             return { success: true, examiner: data.examiner };
         } catch (error: any) {
@@ -230,7 +230,7 @@ export async function fetchSchoolMetadata(
 
             const response = await fetch(targetUrl, {
                 method: "GET",
-                connectTimeout: attempt === 0 && urls.length > 1 ? 8000 : 15000,
+                connectTimeout: attempt === 0 && urls.length > 1 ? 4000 : 12000,
             } as any);
 
             const contentType = (response.headers?.get?.("content-type") || "").toLowerCase();

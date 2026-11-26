@@ -101,7 +101,7 @@ export default async function LoginPage() {
 
             {/* Left side: Form */}
             <div className="flex w-full flex-col justify-center px-6 sm:px-12 lg:flex-none lg:w-[450px] xl:w-[500px] lg:px-12 xl:px-20 bg-white z-20 relative shadow-2xl lg:shadow-[20px_0_60px_-15px_rgba(0,0,0,0.05)]">
-                <div className="mx-auto w-full max-w-sm sm:max-w-md animate-in fade-in slide-in-from-left-8 duration-700 delay-150 fill-mode-both flex flex-col items-center text-center">
+                <div className="mx-auto w-full max-w-sm sm:max-w-md animate-in fade-in duration-150 flex flex-col items-center text-center">
                     <div className="flex flex-col items-center group mt-6 sm:mt-8 transition-all duration-500 hover:scale-105">
                         <Link href="/" className="inline-flex items-center gap-3">
                             {schoolLogoUrl ? (

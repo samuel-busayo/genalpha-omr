@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn } from "next-auth/react";
+import { getSession, signIn } from "next-auth/react";
+import { resolveDashboardPathForRole } from "@/lib/portal-paths";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -106,8 +107,20 @@ export function LoginClientForm({
                 }
                 setIsLoading(false);
             } else {
-                router.push(isControlRoom ? "/control-room/dashboard" : "/login/callback");
-                router.refresh();
+                // Skip unnecessary /login/callback round-trip and avoid redundant router.refresh() on /login
+                let targetPath = isControlRoom
+                    ? "/control-room/dashboard"
+                    : showMultiCampusSelector && effectiveMode === "DIRECTOR"
+                      ? "/director"
+                      : "";
+
+                if (!targetPath) {
+                    const session = await getSession().catch(() => null);
+                    const role = (session?.user as { role?: string } | undefined)?.role;
+                    targetPath = role ? resolveDashboardPathForRole(role) : "/login/callback";
+                }
+
+                router.replace(targetPath);
             }
         } catch (err: any) {
             setError(err.message || "An unexpected error occurred");
@@ -116,7 +129,7 @@ export function LoginClientForm({
     };
 
     return (
-        <form onSubmit={handleSubmit} className="mt-4 sm:mt-6 space-y-4 sm:space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-700 delay-300 fill-mode-both">
+        <form onSubmit={handleSubmit} className="mt-4 sm:mt-6 space-y-4 sm:space-y-5">
             {error && (
                 <div className="p-2.5 sm:p-3 text-[11px] sm:text-[12px] font-semibold bg-rose-50 text-rose-600 rounded-xl border border-rose-200 flex items-start gap-2">
                     <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse shrink-0 mt-1.5" />

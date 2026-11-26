@@ -25,21 +25,41 @@ export async function GET(
             return NextResponse.json({ error: "School subdomain is required." }, { status: 400 });
         }
 
-        const group = await (prisma as any).schoolGroup.findFirst({
-            where: { subdomain: { equals: cleanSub, mode: "insensitive" } },
-            select: {
-                subdomain: true,
-                name: true,
-                logoUrl: true,
-                themePrimary: true,
-                themeSecondary: true,
-                campuses: {
-                    where: { status: "ACTIVE" },
-                    orderBy: { createdAt: "asc" },
-                    select: { id: true, name: true, campusName: true },
+        const [group, school] = await Promise.all([
+            (prisma as any).schoolGroup.findFirst({
+                where: { subdomain: { equals: cleanSub, mode: "insensitive" } },
+                select: {
+                    subdomain: true,
+                    name: true,
+                    logoUrl: true,
+                    themePrimary: true,
+                    themeSecondary: true,
+                    campuses: {
+                        where: { status: "ACTIVE" },
+                        orderBy: { createdAt: "asc" },
+                        select: { id: true, name: true, campusName: true },
+                    },
                 },
-            },
-        });
+            }),
+            (prisma as any).school.findFirst({
+                where: { subdomain: { equals: cleanSub, mode: "insensitive" } },
+                select: {
+                    id: true,
+                    subdomain: true,
+                    name: true,
+                    logoUrl: true,
+                    themePrimary: true,
+                    themeSecondary: true,
+                    group: {
+                        select: {
+                            logoUrl: true,
+                            themePrimary: true,
+                            themeSecondary: true,
+                        },
+                    },
+                },
+            }),
+        ]);
 
         if (group) {
             return NextResponse.json({
@@ -56,25 +76,6 @@ export async function GET(
                 })),
             });
         }
-
-        const school = await (prisma as any).school.findFirst({
-            where: { subdomain: { equals: cleanSub, mode: "insensitive" } },
-            select: {
-                id: true,
-                subdomain: true,
-                name: true,
-                logoUrl: true,
-                themePrimary: true,
-                themeSecondary: true,
-                group: {
-                    select: {
-                        logoUrl: true,
-                        themePrimary: true,
-                        themeSecondary: true,
-                    },
-                },
-            },
-        });
 
         if (!school) {
             return NextResponse.json(

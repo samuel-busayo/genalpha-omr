@@ -30,34 +30,43 @@ function App() {
     }, []);
 
     useEffect(() => {
-        const restoreSession = async () => {
-            let config = await getSchoolConfig();
+        let active = true;
 
-            if (config && navigator.onLine) {
-                try {
-                    const fresh = await fetchSchoolMetadata(config.subdomain);
-                    if (fresh.success && fresh.config) {
-                        const merged = mergeSchoolConfig(config, fresh.config);
-                        await saveSchoolConfig(merged);
-                        config = merged;
-                    }
-                } catch {
-                    // ignore network errors on startup refresh
-                }
-            }
+        const restoreSession = async () => {
+            const [config, auth] = await Promise.all([
+                getSchoolConfig(),
+                getStoredAuth(),
+            ]);
+            if (!active) return;
 
             if (config) setSchoolConfig(config);
 
-            const auth = await getStoredAuth();
             if (auth?.examiner) {
                 setExaminer(auth.examiner);
                 setAppState("dashboard");
             } else {
                 setAppState("auth");
             }
+
+            // Refresh school branding/campus metadata in the background so startup & login never block on network fallback
+            if (config && navigator.onLine) {
+                fetchSchoolMetadata(config.subdomain)
+                    .then(async (fresh) => {
+                        if (!active || !fresh.success || !fresh.config) return;
+                        const merged = mergeSchoolConfig(config, fresh.config);
+                        await saveSchoolConfig(merged).catch(() => {});
+                        if (active) setSchoolConfig(merged);
+                    })
+                    .catch(() => {
+                        // Ignore background metadata refresh errors
+                    });
+            }
         };
 
         restoreSession();
+        return () => {
+            active = false;
+        };
     }, []);
 
     // Update brand colors dynamically
@@ -94,7 +103,7 @@ function App() {
 
             const timeout = setTimeout(() => {
                 setAppState("dashboard");
-            }, 15000);
+            }, 10000);
 
             try {
                 await pushPendingOmrResults(loggedInExaminer.schoolId, loggedInExaminer.userId);
@@ -103,7 +112,6 @@ function App() {
                     setSyncProgressPercent(pct);
                 });
                 setSyncedOnLogin(true);
-                await new Promise((r) => setTimeout(r, 400));
             } catch (e) {
                 console.warn("[OMR-App] Auto-sync on login failed:", e);
             } finally {

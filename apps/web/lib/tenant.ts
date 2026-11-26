@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 
 // Reserved subdomains that can never be used by a school or group
@@ -45,21 +46,18 @@ export async function isSubdomainAvailable(subdomain: string): Promise<{ availab
     return { available: false, reason: "This subdomain is reserved by the platform." };
   }
 
-  // Check SchoolGroup
-  const existingGroup = await (prisma as any).schoolGroup.findFirst({
-    where: { subdomain: { equals: clean, mode: "insensitive" } },
-    select: { id: true },
-  });
-  if (existingGroup) {
-    return { available: false, reason: "Subdomain is already taken." };
-  }
-
-  // Check School
-  const existingSchool = await (prisma as any).school.findFirst({
-    where: { subdomain: { equals: clean, mode: "insensitive" } },
-    select: { id: true },
-  });
-  if (existingSchool) {
+  // Check SchoolGroup and School in parallel instead of two sequential RTTs
+  const [existingGroup, existingSchool] = await Promise.all([
+    (prisma as any).schoolGroup.findFirst({
+      where: { subdomain: { equals: clean, mode: "insensitive" } },
+      select: { id: true },
+    }),
+    (prisma as any).school.findFirst({
+      where: { subdomain: { equals: clean, mode: "insensitive" } },
+      select: { id: true },
+    }),
+  ]);
+  if (existingGroup || existingSchool) {
     return { available: false, reason: "Subdomain is already taken." };
   }
 
@@ -102,28 +100,67 @@ export type TenantResolution =
 
 /**
  * Resolves the tenant context given a subdomain from the request header.
+ * Runs SchoolGroup + School lookups concurrently and deduplicates within each React server pass.
  */
-export async function resolveTenant(subdomain: string): Promise<TenantResolution> {
+export const resolveTenant = cache(async (subdomain: string): Promise<TenantResolution> => {
   const clean = (subdomain || "").trim().toLowerCase();
   if (!clean) return null;
 
-  // 1. Check if this is a SchoolGroup root subdomain
-  const group = await (prisma as any).schoolGroup.findFirst({
-    where: { subdomain: { equals: clean, mode: "insensitive" } },
-    include: {
-      campuses: {
-        where: { status: "ACTIVE" },
-        select: {
-          id: true,
-          name: true,
-          campusName: true,
-          subdomain: true,
-          status: true,
+  const [group, school] = await Promise.all([
+    (prisma as any).schoolGroup.findFirst({
+      where: { subdomain: { equals: clean, mode: "insensitive" } },
+      select: {
+        id: true,
+        name: true,
+        subdomain: true,
+        email: true,
+        logoUrl: true,
+        themePrimary: true,
+        themeSecondary: true,
+        status: true,
+        suspensionReason: true,
+        maxCampuses: true,
+        campuses: {
+          where: { status: "ACTIVE" },
+          select: {
+            id: true,
+            name: true,
+            campusName: true,
+            subdomain: true,
+            status: true,
+          },
+          orderBy: { createdAt: "asc" },
         },
-        orderBy: { createdAt: "asc" },
       },
-    },
-  });
+    }),
+    (prisma as any).school.findFirst({
+      where: { subdomain: { equals: clean, mode: "insensitive" } },
+      select: {
+        id: true,
+        groupId: true,
+        campusName: true,
+        name: true,
+        subdomain: true,
+        logoUrl: true,
+        themePrimary: true,
+        themeSecondary: true,
+        status: true,
+        suspensionReason: true,
+        group: {
+          select: {
+            id: true,
+            name: true,
+            subdomain: true,
+            logoUrl: true,
+            themePrimary: true,
+            themeSecondary: true,
+            status: true,
+            suspensionReason: true,
+          },
+        },
+      },
+    }),
+  ]);
 
   if (group) {
     return {
@@ -144,14 +181,6 @@ export async function resolveTenant(subdomain: string): Promise<TenantResolution
     };
   }
 
-  // 2. Check if this is a School subdomain
-  const school = await (prisma as any).school.findFirst({
-    where: { subdomain: { equals: clean, mode: "insensitive" } },
-    include: {
-      group: true,
-    },
-  });
-
   if (school) {
     if (school.groupId && school.group) {
       return {
@@ -167,7 +196,7 @@ export async function resolveTenant(subdomain: string): Promise<TenantResolution
   }
 
   return null;
-}
+});
 
 export interface UnifiedTenantInfo {
   type: "GROUP" | "CAMPUS_DIRECT" | "SINGLE_SCHOOL";

@@ -3,6 +3,18 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { signOmrSessionToken } from "@/lib/omr-token";
 
+const OMR_AUTH_USER_SELECT = {
+    id: true,
+    name: true,
+    email: true,
+    role: true,
+    schoolId: true,
+    isActive: true,
+    hashedPassword: true,
+    directorProfile: { select: { groupId: true } },
+    examinerProfile: { select: { id: true, schoolId: true, examinerCode: true } },
+} as const;
+
 export async function POST(req: Request) {
     try {
         const body = await req.json();
@@ -40,18 +52,51 @@ export async function POST(req: Request) {
             );
         }
 
-        const group = await (prisma as any).schoolGroup.findFirst({
-            where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
-            select: {
-                id: true,
-                name: true,
-                logoUrl: true,
-                campuses: {
-                    where: { status: "ACTIVE" },
-                    select: { id: true, name: true, campusName: true, logoUrl: true },
+        const isEmail = cleanIdentifier.includes("@");
+
+        // Fetch tenant metadata and user record in a single parallel DB round-trip
+        const [group, schoolDirect, emailUser, examinerMatches] = await Promise.all([
+            (prisma as any).schoolGroup.findFirst({
+                where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
+                select: {
+                    id: true,
+                    name: true,
+                    logoUrl: true,
+                    campuses: {
+                        where: { status: "ACTIVE" },
+                        select: { id: true, name: true, campusName: true, logoUrl: true },
+                    },
                 },
-            },
-        });
+            }),
+            (prisma as any).school.findFirst({
+                where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
+                select: {
+                    id: true,
+                    name: true,
+                    campusName: true,
+                    status: true,
+                    logoUrl: true,
+                    group: { select: { id: true, logoUrl: true } },
+                },
+            }),
+            isEmail
+                ? (prisma as any).user.findFirst({
+                      where: { email: { equals: cleanIdentifier, mode: "insensitive" } },
+                      select: OMR_AUTH_USER_SELECT,
+                  })
+                : Promise.resolve(null),
+            !isEmail
+                ? (prisma as any).examinerProfile.findMany({
+                      where: { examinerCode: { equals: cleanIdentifier, mode: "insensitive" } },
+                      select: {
+                          id: true,
+                          schoolId: true,
+                          examinerCode: true,
+                          user: { select: OMR_AUTH_USER_SELECT },
+                      },
+                  })
+                : Promise.resolve([]),
+        ]);
 
         let targetSchool: any = null;
 
@@ -77,17 +122,7 @@ export async function POST(req: Request) {
             }
             targetSchool = matchedCampus;
         } else {
-            targetSchool = await (prisma as any).school.findFirst({
-                where: { subdomain: { equals: cleanSubdomain, mode: "insensitive" } },
-                select: {
-                    id: true,
-                    name: true,
-                    campusName: true,
-                    status: true,
-                    logoUrl: true,
-                    group: { select: { id: true, logoUrl: true } },
-                },
-            });
+            targetSchool = schoolDirect;
             if (!targetSchool) {
                 return NextResponse.json({ error: "School not found." }, { status: 404 });
             }
@@ -102,51 +137,40 @@ export async function POST(req: Request) {
         const EXAMINER_ONLY_MSG =
             "Access denied: Only Authorized Examiners can sign in to the OMR Mobile App. School Administrators and Directors should sign in on the Web Portal.";
 
-        let user = await (prisma as any).user.findFirst({
-            where: {
-                schoolId: targetSchool.id,
-                email: { equals: cleanIdentifier, mode: "insensitive" },
-            },
-            include: {
-                examinerProfile: true,
-            },
-        });
-
-        if (!user) {
-            const examinerProf = await (prisma as any).examinerProfile.findFirst({
-                where: {
-                    schoolId: targetSchool.id,
-                    examinerCode: { equals: cleanIdentifier, mode: "insensitive" },
-                },
-                include: { user: true },
-            });
-            if (examinerProf?.user) {
+        let user: any = null;
+        if (isEmail) {
+            if (emailUser && emailUser.schoolId === targetSchool.id) {
+                user = emailUser;
+            }
+        } else {
+            const prof = examinerMatches.find(
+                (p: any) => p.schoolId === targetSchool.id && p.user
+            );
+            if (prof) {
                 user = {
-                    ...examinerProf.user,
-                    examinerProfile: examinerProf,
+                    ...prof.user,
+                    examinerProfile: {
+                        id: prof.id,
+                        schoolId: prof.schoolId,
+                        examinerCode: prof.examinerCode,
+                    },
                 };
             }
         }
 
-        // Explicitly detect School Directors or non-examiner accounts trying to sign in on this school/group
         if (!user) {
             const groupId = group?.id || targetSchool?.group?.id || null;
-            const nonExaminerAccount = await (prisma as any).user.findFirst({
-                where: {
-                    email: { equals: cleanIdentifier, mode: "insensitive" },
-                    OR: [
-                        { role: "SUPERADMIN" },
-                        ...(groupId
-                            ? [
-                                { directorProfile: { groupId } },
-                                { school: { groupId }, role: "ADMIN" },
-                            ]
-                            : []),
-                    ],
-                },
-                select: { id: true, role: true },
-            });
-            if (nonExaminerAccount) {
+            const campusIdSet = group
+                ? new Set(group.campuses.map((c: any) => c.id))
+                : new Set([targetSchool.id]);
+            const isNonExaminerInTenant =
+                isEmail &&
+                emailUser &&
+                (emailUser.role === "SUPERADMIN" ||
+                    (groupId && emailUser.directorProfile?.groupId === groupId) ||
+                    (emailUser.schoolId && campusIdSet.has(emailUser.schoolId) && emailUser.role !== "EXAMINER"));
+
+            if (isNonExaminerInTenant) {
                 return NextResponse.json(
                     { error: EXAMINER_ONLY_MSG, code: "EXAMINER_ONLY" },
                     { status: 403 }
@@ -172,7 +196,7 @@ export async function POST(req: Request) {
             );
         }
 
-        const storedHash = user.passwordHash || user.hashedPassword;
+        const storedHash = user.hashedPassword;
         if (!storedHash || !(await bcrypt.compare(cleanPassword, storedHash))) {
             return NextResponse.json(
                 { error: "Incorrect password. Please try again." },
@@ -180,7 +204,8 @@ export async function POST(req: Request) {
             );
         }
 
-        await (prisma as any).user
+        // Non-blocking audit update so login response is never delayed by extra DB round-trip
+        (prisma as any).user
             .update({
                 where: { id: user.id },
                 data: { lastLoginAt: new Date() },
@@ -221,4 +246,3 @@ export async function POST(req: Request) {
         );
     }
 }
-
