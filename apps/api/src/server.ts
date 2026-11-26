@@ -738,13 +738,13 @@ app.post("/api/omr/results/ingest", async (req: Request, res: Response) => {
                             ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
                             ...(resolvedStudentIdentifier
                                 ? [
-                                      {
-                                          studentIdentifier: {
-                                              equals: resolvedStudentIdentifier,
-                                              mode: "insensitive",
-                                          },
-                                      },
-                                  ]
+                                    {
+                                        studentIdentifier: {
+                                            equals: resolvedStudentIdentifier,
+                                            mode: "insensitive",
+                                        },
+                                    },
+                                ]
                                 : []),
                         ],
                     },
