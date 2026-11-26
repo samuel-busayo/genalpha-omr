@@ -3,6 +3,7 @@ import "./globals.css";
 import { cn } from "@/lib/utils";
 import { Suspense } from "react";
 import { Toaster } from "sonner";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { TopProgressBar } from "@/components/navigation-progress";
 
 const interVariable = "--font-inter";
@@ -93,6 +94,7 @@ export default function RootLayout({
         </Suspense>
         {children}
         <Toaster position="top-center" richColors />
+        <SpeedInsights />
       </body>
     </html>
   );
