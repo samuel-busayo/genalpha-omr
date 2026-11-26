@@ -1198,16 +1198,26 @@ app.post("/api/omr/logs", async (req: Request, res: Response) => {
 
 app.get("/api/omr/version", (_req: Request, res: Response) => {
     const portalBase = (process.env.PORTAL_BASE_URL || "https://www.omrtech.app").replace(/\/+$/, "");
+    const windowsExeUrl =
+        process.env.OMR_INSTALLER_WINDOWS_EXE_URL?.trim() ||
+        `${portalBase}/downloads/omrtech-windows-${APP_VERSION}-x64-setup.exe`;
+    const windowsMsiUrl =
+        process.env.OMR_INSTALLER_WINDOWS_MSI_URL?.trim() ||
+        `${portalBase}/downloads/omrtech-windows-${APP_VERSION}-x64.msi`;
     res.json({
         version: APP_VERSION,
-        appName: "GenAlpha OMR Mobile App",
+        appName: "GenAlpha OMR App",
         releaseNotes:
             process.env.OMR_APP_RELEASE_NOTES ||
-            `GenAlpha OMR Mobile App v${APP_VERSION}: Improved exam syncing, simplified interface, dark/light/system themes, and password visibility toggle.`,
+            `GenAlpha OMR v${APP_VERSION}: Windows Desktop (.exe & .msi) with multi-camera selection and image upload, plus improved exam syncing and OMR vision pipeline.`,
         pubDate: new Date().toISOString(),
         downloads: {
             android: `${portalBase}/downloads/omrtech-android-${APP_VERSION}.apk`,
             ios: `${portalBase}/api/omr/download/ios`,
+            "windows-exe": windowsExeUrl,
+            "windows-msi": windowsMsiUrl,
+            windowsExe: windowsExeUrl,
+            windowsMsi: windowsMsiUrl,
         },
     });
 });

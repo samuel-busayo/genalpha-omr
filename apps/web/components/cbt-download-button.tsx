@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Download, X, Smartphone, ArrowUpRight } from "lucide-react";
+import { Download, X, Smartphone, Monitor, Package, ArrowUpRight } from "lucide-react";
 import { Button } from "./ui/button";
 
 interface FloatingReleaseState {
@@ -10,10 +10,14 @@ interface FloatingReleaseState {
   downloads: {
     android: string;
     ios: string;
+    windowsExe: string;
+    windowsMsi: string;
   };
   availability: {
     android: boolean;
     ios: boolean;
+    windowsExe: boolean;
+    windowsMsi: boolean;
   };
 }
 
@@ -24,10 +28,14 @@ export function CbtDownloadButton({ role }: { role?: string }) {
     downloads: {
       android: "/downloads/omrtech-android-0.0.8.apk",
       ios: "/api/omr/download/ios",
+      windowsExe: "/api/omr/download/windows-exe",
+      windowsMsi: "/api/omr/download/windows-msi",
     },
     availability: {
       android: true,
       ios: false,
+      windowsExe: false,
+      windowsMsi: false,
     },
   });
 
@@ -51,10 +59,20 @@ export function CbtDownloadButton({ role }: { role?: string }) {
           downloads: {
             android: data.downloads?.android || "/api/omr/download/android",
             ios: data.downloads?.ios || "/api/omr/download/ios",
+            windowsExe:
+              data.downloads?.["windows-exe"] ||
+              data.downloads?.windowsExe ||
+              "/api/omr/download/windows-exe",
+            windowsMsi:
+              data.downloads?.["windows-msi"] ||
+              data.downloads?.windowsMsi ||
+              "/api/omr/download/windows-msi",
           },
           availability: {
             android: isReady("android"),
             ios: isReady("ios"),
+            windowsExe: isReady("windows-exe"),
+            windowsMsi: isReady("windows-msi"),
           },
         });
       })
@@ -91,10 +109,10 @@ export function CbtDownloadButton({ role }: { role?: string }) {
 
         <div className="flex flex-col">
           <span className="text-sm font-bold tracking-tight">
-            GenAlpha OMR Mobile App (v{release.version})
+            GenAlpha OMR App (v{release.version})
           </span>
           <span className="text-[10px] text-primary-foreground/80 uppercase tracking-widest font-semibold mt-0.5">
-            Available for Android &amp; iOS Only
+            Android &amp; Windows (.exe / .msi)
           </span>
         </div>
 
@@ -108,6 +126,32 @@ export function CbtDownloadButton({ role }: { role?: string }) {
               <a href={release.downloads.android} download>
                 <Download className="w-3.5 h-3.5 mr-1.5" />
                 Android
+              </a>
+            </Button>
+          )}
+
+          {release.availability.windowsExe && (
+            <Button
+              asChild
+              size="sm"
+              className="bg-white text-primary hover:bg-slate-100 font-bold uppercase tracking-widest text-[10px] h-8 px-3 rounded-lg shadow-sm"
+            >
+              <a href={release.downloads.windowsExe} download>
+                <Monitor className="w-3.5 h-3.5 mr-1.5" />
+                Win .exe
+              </a>
+            </Button>
+          )}
+
+          {release.availability.windowsMsi && (
+            <Button
+              asChild
+              size="sm"
+              className="bg-white/15 text-white hover:bg-white/25 font-bold uppercase tracking-widest text-[10px] h-8 px-3 rounded-lg border border-white/20 shadow-sm"
+            >
+              <a href={release.downloads.windowsMsi} download>
+                <Package className="w-3.5 h-3.5 mr-1.5" />
+                Win .msi
               </a>
             </Button>
           )}
@@ -132,7 +176,7 @@ export function CbtDownloadButton({ role }: { role?: string }) {
               className="bg-white text-primary hover:bg-slate-100 font-bold uppercase tracking-widest text-[10px] h-8 px-3 rounded-lg shadow-sm"
             >
               <Link href="/examiner/app">
-                Download App <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
+                All Apps <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
               </Link>
             </Button>
           )}

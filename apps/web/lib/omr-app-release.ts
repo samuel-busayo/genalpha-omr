@@ -1,12 +1,12 @@
 import fs from "fs";
 import path from "path";
 
-export type OmrInstallerTarget = "android" | "ios";
+export type OmrInstallerTarget = "android" | "ios" | "windows-exe" | "windows-msi";
 
 export interface OmrInstallerArtifact {
   target: OmrInstallerTarget;
   label: string;
-  platform: "Android" | "iOS";
+  platform: "Android" | "iOS" | "Windows";
   archOrExt: string;
   description: string;
   fileName: string;
@@ -27,13 +27,17 @@ export interface OmrAppReleaseInfo {
   downloads: {
     android: string;
     ios: string;
+    "windows-exe": string;
+    "windows-msi": string;
+    windowsExe: string;
+    windowsMsi: string;
   };
 }
 
 interface TargetConfig {
   target: OmrInstallerTarget;
   label: string;
-  platform: "Android" | "iOS";
+  platform: "Android" | "iOS" | "Windows";
   archOrExt: string;
   description: string;
   mimeType: string;
@@ -43,10 +47,14 @@ interface TargetConfig {
 }
 
 const BUNDLED_OMR_VERSION = "0.0.8";
-const BUNDLED_ANDROID_APK_SIZE_BYTES = 63370324;
+const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
+  android: 63370324,
+  "windows-exe": 7991269,
+  "windows-msi": 9494528,
+};
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.8: Adds shadow removal & illumination correction, paper-boundary corner recovery, lighter HB pencil sensitivity, Clean View sheet preview, and camera auto-focus/auto-exposure controls.";
+  "GenAlpha OMR v0.0.8: Adds Windows Desktop (.exe & .msi) with multi-camera selection (USB & wireless) and single/multi-image upload, plus shadow removal, boundary-assisted alignment, HB pencil sensitivity, and Clean View preview.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
@@ -69,6 +77,39 @@ const TARGET_CONFIGS: TargetConfig[] = [
     ],
   },
   {
+    target: "windows-exe",
+    label: "Windows Desktop (.exe Setup)",
+    platform: "Windows",
+    archOrExt: "Windows 10/11 (.EXE)",
+    description:
+      "Standard Windows installer (.exe). Lists connected USB & wireless cameras, grades uploaded single or multiple sheet images, and manages its own updates.",
+    mimeType: "application/vnd.microsoft.portable-executable",
+    envOverrideKey: "OMR_INSTALLER_WINDOWS_EXE_URL",
+    defaultFileName: (v) => `omrtech-windows-${v}-x64-setup.exe`,
+    candidateFilePatterns: [
+      /omrtech.*windows.*\.exe$/i,
+      /genalpha.*omr.*setup\.exe$/i,
+      /genalpha.*omr.*\.exe$/i,
+      /\.exe$/i,
+    ],
+  },
+  {
+    target: "windows-msi",
+    label: "Windows Installer (.msi)",
+    platform: "Windows",
+    archOrExt: "Windows IT Package (.MSI)",
+    description:
+      "Microsoft Windows Installer (.msi) built for school IT lab deployment and Group Policy rollout, with dedicated desktop update checks.",
+    mimeType: "application/x-msi",
+    envOverrideKey: "OMR_INSTALLER_WINDOWS_MSI_URL",
+    defaultFileName: (v) => `omrtech-windows-${v}-x64.msi`,
+    candidateFilePatterns: [
+      /omrtech.*windows.*\.msi$/i,
+      /genalpha.*omr.*\.msi$/i,
+      /\.msi$/i,
+    ],
+  },
+  {
     target: "ios",
     label: "iOS Mobile App",
     platform: "iOS",
@@ -83,10 +124,9 @@ const TARGET_CONFIGS: TargetConfig[] = [
 ];
 
 function getDownloadDirectories(): string[] {
-  // On Vercel serverless functions, large mobile binaries (.apk / .ipa) are
-  // excluded from the lambda bundle and served via OMR_INSTALLER_ANDROID_URL
-  // (e.g. GitHub Releases) or static CDN. Skipping dynamic cwd traversal here
-  // prevents Next.js / Turbopack NFT from tracing the entire monorepo root.
+  // On Vercel serverless functions, large binaries are excluded from the lambda
+  // bundle and served via external URLs or /public/downloads static CDN.
+  // Skipping dynamic cwd traversal prevents Next.js NFT from tracing the monorepo.
   if (process.env.VERCEL) {
     return [];
   }
@@ -215,8 +255,13 @@ function locateTargetArtifact(config: TargetConfig, version: string): LocatedArt
   };
 }
 
+function getBundledSizeBytes(target: OmrInstallerTarget): number | null {
+  const size = BUNDLED_STATIC_SIZES[target] ?? 0;
+  return size > 0 ? size : null;
+}
+
 /**
- * Resolves a mobile installer binary or public /downloads/* path for download.
+ * Resolves a mobile or Windows desktop installer binary or public /downloads/* path.
  */
 export function resolveOmrInstallerBinary(
   rawTarget: string
@@ -235,7 +280,16 @@ export function resolveOmrInstallerBinary(
       ? "android"
       : normalized === "ios" || normalized === "ipa"
         ? "ios"
-        : null;
+        : normalized === "windows-exe" ||
+            normalized === "exe" ||
+            normalized === "win-exe" ||
+            normalized === "windows"
+          ? "windows-exe"
+          : normalized === "windows-msi" ||
+              normalized === "msi" ||
+              normalized === "win-msi"
+            ? "windows-msi"
+            : null;
 
   if (!mapped) return null;
 
@@ -244,12 +298,9 @@ export function resolveOmrInstallerBinary(
 
   const version = getEffectiveVersion();
   const located = locateTargetArtifact(cfg, version);
-  const isBundledAndroid = cfg.target === "android";
-  const publicPath = isBundledAndroid
-    ? `/downloads/${located.fileName}`
-    : located.filePath
-      ? `/downloads/${located.fileName}`
-      : null;
+  const bundledSize = getBundledSizeBytes(cfg.target);
+  const hasStaticDownload = Boolean(located.filePath || bundledSize);
+  const publicPath = hasStaticDownload ? `/downloads/${located.fileName}` : null;
 
   return {
     target: cfg.target,
@@ -257,9 +308,8 @@ export function resolveOmrInstallerBinary(
     publicPath,
     fileName: located.fileName,
     mimeType: cfg.mimeType,
-    externalUrl: isBundledAndroid ? null : located.externalUrl,
-    sizeBytes:
-      located.sizeBytes ?? (isBundledAndroid ? BUNDLED_ANDROID_APK_SIZE_BYTES : null),
+    externalUrl: hasStaticDownload ? null : located.externalUrl,
+    sizeBytes: located.sizeBytes ?? bundledSize,
   };
 }
 
@@ -269,16 +319,12 @@ export function getOmrAppReleaseInfo(baseOrigin?: string): OmrAppReleaseInfo {
 
   const artifacts: OmrInstallerArtifact[] = TARGET_CONFIGS.map((cfg) => {
     const located = locateTargetArtifact(cfg, version);
-    const isBundledAndroid = cfg.target === "android";
-    const publicPath = isBundledAndroid
-      ? `/downloads/${located.fileName}`
-      : located.filePath
-        ? `/downloads/${located.fileName}`
-        : null;
-    const effectiveExternalUrl = isBundledAndroid ? null : located.externalUrl;
+    const bundledSize = getBundledSizeBytes(cfg.target);
+    const hasStaticDownload = Boolean(located.filePath || bundledSize);
+    const publicPath = hasStaticDownload ? `/downloads/${located.fileName}` : null;
+    const effectiveExternalUrl = hasStaticDownload ? null : located.externalUrl;
     const available = Boolean(publicPath || located.filePath || effectiveExternalUrl);
-    const sizeBytes =
-      located.sizeBytes ?? (isBundledAndroid ? BUNDLED_ANDROID_APK_SIZE_BYTES : null);
+    const sizeBytes = located.sizeBytes ?? bundledSize;
 
     const resolvedDownloadUrl = publicPath
       ? cleanOrigin
@@ -303,7 +349,7 @@ export function getOmrAppReleaseInfo(baseOrigin?: string): OmrAppReleaseInfo {
       sizeLabel: available
         ? sizeBytes
           ? formatBytes(sizeBytes)
-          : "App Store / External"
+          : "External Download"
         : "Not yet published",
       downloadUrl: resolvedDownloadUrl,
       externalUrl: effectiveExternalUrl,
@@ -314,15 +360,22 @@ export function getOmrAppReleaseInfo(baseOrigin?: string): OmrAppReleaseInfo {
     artifacts.find((a) => a.target === t)?.downloadUrl ||
     (cleanOrigin ? `${cleanOrigin}/api/omr/download/${t}` : `/api/omr/download/${t}`);
 
+  const windowsExeUrl = urlByTarget("windows-exe");
+  const windowsMsiUrl = urlByTarget("windows-msi");
+
   return {
     version,
-    appName: "GenAlpha OMR Mobile App",
+    appName: "GenAlpha OMR App",
     releaseNotes: DEFAULT_RELEASE_NOTES,
     pubDate: new Date().toISOString(),
     artifacts,
     downloads: {
       android: urlByTarget("android"),
       ios: urlByTarget("ios"),
+      "windows-exe": windowsExeUrl,
+      "windows-msi": windowsMsiUrl,
+      windowsExe: windowsExeUrl,
+      windowsMsi: windowsMsiUrl,
     },
   };
 }

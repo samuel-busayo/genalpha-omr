@@ -306,7 +306,7 @@ export function ScanReviewModal({
 
     return (
         <div className="fixed inset-0 z-50 bg-slate-950/75 flex flex-col justify-end sm:justify-center sm:p-4">
-            <div className="bg-white rounded-t-3xl sm:rounded-3xl max-h-[94vh] w-full max-w-4xl mx-auto flex flex-col overflow-hidden shadow-2xl">
+            <div className="bg-white rounded-t-3xl sm:rounded-3xl max-h-[94vh] w-full max-w-4xl lg:max-w-6xl mx-auto flex flex-col overflow-hidden shadow-2xl">
                 {/* Header */}
                 <div
                     className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${wrongSheetError
@@ -617,8 +617,8 @@ export function ScanReviewModal({
                             </div>
 
                             {/* Split Visual Sheet Preview + Question Grid Editor */}
-                            <div className="grid md:grid-cols-2 gap-4 items-start">
-                                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                            <div className="grid md:grid-cols-2 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
+                                <div className="lg:col-span-5 xl:col-span-6 lg:sticky lg:top-0 bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
                                     <div className="flex items-center justify-between gap-2 flex-wrap">
                                         <span className="text-[11px] font-black uppercase text-slate-600">
                                             Scanned Sheet Preview
@@ -656,7 +656,7 @@ export function ScanReviewModal({
                                     />
                                 </div>
 
-                                <div className="space-y-3">
+                                <div className="lg:col-span-7 xl:col-span-6 space-y-3">
                                     {scanResult.flaggedQuestions.length > 0 && (
                                         <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
                                             <div className="font-black uppercase text-[10px] mb-1">
@@ -705,7 +705,7 @@ export function ScanReviewModal({
                                         ))}
                                     </div>
 
-                                    <div className="border border-slate-200 rounded-2xl p-3 max-h-[420px] overflow-y-auto space-y-1.5">
+                                    <div className="border border-slate-200 rounded-2xl p-3 max-h-[420px] lg:max-h-[540px] overflow-y-auto space-y-1.5">
                                         {filteredCrossCheckRows.length === 0 ? (
                                             <div className="py-8 text-center text-xs font-semibold text-slate-500">
                                                 No questions match the selected filter.

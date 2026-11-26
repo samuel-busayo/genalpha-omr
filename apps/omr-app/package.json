@@ -11,6 +11,7 @@
     "test": "vitest run",
     "build:android": "tauri android build --apk",
     "build:android:debug": "tauri android build --apk --debug",
+    "build:windows": "tauri build --bundles nsis,msi",
     "build:ios": "tauri ios build",
     "preview": "vite preview",
     "tauri": "tauri"

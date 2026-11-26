@@ -1,9 +1,11 @@
 use serde::Serialize;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AppRuntimeInfo {
     version: String,
     platform: &'static str,
+    is_desktop: bool,
 }
 
 #[tauri::command]
@@ -12,13 +14,22 @@ fn get_app_runtime_info(app: tauri::AppHandle) -> AppRuntimeInfo {
         "android"
     } else if cfg!(target_os = "ios") {
         "ios"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
     } else {
-        "mobile-preview"
+        "desktop"
     };
+
+    let is_desktop = !(cfg!(target_os = "android") || cfg!(target_os = "ios"));
 
     AppRuntimeInfo {
         version: app.package_info().version.to_string(),
         platform,
+        is_desktop,
     }
 }
 

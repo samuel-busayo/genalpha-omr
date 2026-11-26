@@ -48,6 +48,8 @@ const nextConfig = {
     "*": [
       "public/downloads/*.apk",
       "public/downloads/*.ipa",
+      "public/downloads/*.exe",
+      "public/downloads/*.msi",
       "../../apps/omr-app/**",
       "../../.tmp*/**",
     ],
@@ -58,6 +60,22 @@ const nextConfig = {
         source: "/downloads/:path*.apk",
         headers: [
           { key: "Content-Type", value: "application/vnd.android.package-archive" },
+          { key: "Content-Disposition", value: "attachment" },
+          { key: "Cache-Control", value: "public, max-age=3600, must-revalidate" },
+        ],
+      },
+      {
+        source: "/downloads/:path*.exe",
+        headers: [
+          { key: "Content-Type", value: "application/vnd.microsoft.portable-executable" },
+          { key: "Content-Disposition", value: "attachment" },
+          { key: "Cache-Control", value: "public, max-age=3600, must-revalidate" },
+        ],
+      },
+      {
+        source: "/downloads/:path*.msi",
+        headers: [
+          { key: "Content-Type", value: "application/x-msi" },
           { key: "Content-Disposition", value: "attachment" },
           { key: "Cache-Control", value: "public, max-age=3600, must-revalidate" },
         ],

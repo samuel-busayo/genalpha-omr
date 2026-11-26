@@ -142,6 +142,8 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
    - `SUPABASE_SERVICE_ROLE_KEY` = *(your `sb_secret_...` key)*
    - `OMR_APP_VERSION` = `0.0.8`
    - `OMR_INSTALLER_ANDROID_URL` = `https://www.omrtech.app/downloads/omrtech-android-0.0.8.apk` *(optional override when not bundled)*
+   - `OMR_INSTALLER_WINDOWS_EXE_URL` = `https://www.omrtech.app/downloads/omrtech-windows-0.0.8-x64-setup.exe` *(optional override when not bundled)*
+   - `OMR_INSTALLER_WINDOWS_MSI_URL` = `https://www.omrtech.app/downloads/omrtech-windows-0.0.8-x64.msi` *(optional override when not bundled)*
 4. Attach **Custom Domains** in **Vercel → Project → Settings → Domains**:
    - Add `omrtech.app`, `www.omrtech.app`, and `*.omrtech.app` (since Vercel is your domain provider, Vercel configures apex/www/wildcard DNS automatically once added to the project).
 5. Verify health after deployment:
@@ -149,9 +151,12 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
 
 ---
 
-## Step 5: Mobile App Production Release (`apps/omr-app`)
+## Step 5: Mobile & Windows Desktop Releases (`apps/omr-app`)
 
-The signed production release APK is built from [`apps/omr-app/.env.production`](file:///c:/Users/sammy_coord/genalpha_omr/apps/omr-app/.env.production) (`VITE_PORTAL_BASE_URL=https://www.omrtech.app`, `VITE_API_BASE_URL=https://www.omrtech.app`, `IS_DEV_BUILD=false`):
+The signed Android APK and Windows Desktop `.exe` (NSIS) + `.msi` (WiX) installers are built from [`apps/omr-app/.env.production`](file:///c:/Users/sammy_coord/genalpha_omr/apps/omr-app/.env.production) (`VITE_PORTAL_BASE_URL=https://www.omrtech.app`, `VITE_API_BASE_URL=https://www.omrtech.app`, `IS_DEV_BUILD=false`):
 
-- The current release APK is tracked directly in [`apps/web/public/downloads/omrtech-android-0.0.8.apk`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/public/downloads/omrtech-android-0.0.8.apk) (previous versions removed to minimize repo and Vercel storage footprint).
-- Served directly from Vercel's static Edge CDN at `https://www.omrtech.app/downloads/omrtech-android-0.0.8.apk` (and `/api/omr/download/android` redirects directly to it).
+- Current installers tracked in [`apps/web/public/downloads/`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/public/downloads):
+  - `omrtech-android-0.0.8.apk` (Android universal APK)
+  - `omrtech-windows-0.0.8-x64-setup.exe` (Windows Desktop NSIS Setup installer)
+  - `omrtech-windows-0.0.8-x64.msi` (Windows Desktop WiX MSI installer)
+- Served directly from Vercel's static Edge CDN at `https://www.omrtech.app/downloads/<file>` (with `/api/omr/download/android`, `/api/omr/download/windows-exe`, and `/api/omr/download/windows-msi` redirecting cleanly).

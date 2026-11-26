@@ -45,7 +45,7 @@ export default async function ExaminerOmrAppDownloadPage() {
         </Link>
       </div>
 
-      {/* Download OMR-App Experience (Android & iOS Only, Solid School Theme) */}
+      {/* Download OMR-App Experience (Android, Windows .EXE/.MSI & iOS, Solid School Theme) */}
       <OmrAppDownloadBanner
         variant="full"
         releaseInfo={releaseInfo}
@@ -56,16 +56,16 @@ export default async function ExaminerOmrAppDownloadPage() {
         themeSecondary={school.themeSecondary}
       />
 
-      {/* Sign-In Reference & Mobile Setup Guide */}
+      {/* Sign-In Reference & Scanning Guidelines */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card className="rounded-3xl border-slate-200 overflow-hidden bg-white shadow-xs">
           <CardHeader className="border-b border-slate-100 bg-slate-50/60 px-6 py-4">
             <CardTitle className="text-base font-black text-slate-900 flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-primary" />
-              Examiner Mobile Sign-In Summary
+              Examiner App Sign-In Summary
             </CardTitle>
             <CardDescription className="text-xs">
-              Enter these campus details inside your GenAlpha OMR mobile app to sign in and sync exams.
+              Enter these campus details inside GenAlpha OMR on Android or Windows Desktop to sign in and sync exams.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 space-y-3 text-sm">
@@ -96,18 +96,18 @@ export default async function ExaminerOmrAppDownloadPage() {
           <CardHeader className="border-b border-slate-100 bg-slate-50/60 px-6 py-4">
             <CardTitle className="text-base font-black text-slate-900 flex items-center gap-2">
               <Smartphone className="w-4 h-4 text-primary" />
-              Mobile Scanning Guidelines
+              Device &amp; Scanning Guidelines
             </CardTitle>
             <CardDescription className="text-xs">
-              Quick recommendations for smooth camera scanning and grading on Android and iOS.
+              Quick recommendations for smooth camera scanning and image file grading on Android and Windows Desktop.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 space-y-3 text-xs sm:text-sm text-slate-600">
             <div className="flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <span>
-                <strong className="text-slate-900">Mobile Only:</strong> Supported exclusively on
-                Android (8.0+) and iOS (14+) smartphones and tablets with rear camera autofocus.
+                <strong className="text-slate-900">Mobile &amp; Desktop:</strong> Supported on
+                Android (8.0+), Windows 10/11 Desktop (.exe or .msi) with USB/wireless cameras and image file uploads, and iOS (coming soon).
               </span>
             </div>
             <div className="flex items-start gap-2.5">

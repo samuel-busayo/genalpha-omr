@@ -16,14 +16,14 @@ export async function GET(
     if (!resolved) {
         return NextResponse.json(
             {
-                error: "Unsupported platform. Only android and ios mobile app downloads are available.",
+                error: "Unsupported platform. Available targets: android, ios, windows-exe, windows-msi.",
             },
             { status: 400 }
         );
     }
 
     // Serve bundled static installers directly from /downloads/* on Vercel CDN / Next.js public dir
-    // (avoids Vercel's 4.5 MB serverless response payload limit for ~60 MB APK binaries).
+    // (avoids Vercel's 4.5 MB serverless response payload limit for large installer binaries).
     if (resolved.publicPath) {
         return NextResponse.redirect(new URL(resolved.publicPath, req.url), 307);
     }
@@ -35,7 +35,7 @@ export async function GET(
     if (!resolved.filePath || !fs.existsSync(resolved.filePath)) {
         return NextResponse.json(
             {
-                error: "The requested mobile app installer is not yet available. Please check back later or contact your administrator.",
+                error: "The requested app installer is not yet available. Please check back later or contact your administrator.",
             },
             { status: 404 }
         );

@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from "react";
-import { getVersion } from "@tauri-apps/api/app";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -8,6 +7,7 @@ import {
     deduplicateEndpointUrls,
     getPortalBaseUrl,
 } from "../lib/config";
+import { AppPlatform, getAppRuntimeInfo } from "../lib/runtimePlatform";
 
 export const OMR_CHECK_UPDATES_EVENT = "omr:check-for-updates";
 
@@ -17,13 +17,27 @@ export function triggerAppUpdateCheck() {
     }
 }
 
+type UpdateTarget = "android" | "ios" | "windows-exe" | "windows-msi";
+
+interface VersionArtifact {
+    target: string;
+    downloadUrl?: string;
+    sizeLabel?: string;
+    available?: boolean;
+}
+
 interface VersionInfo {
     version: string;
     releaseNotes?: string;
     pubDate?: string;
+    artifacts?: VersionArtifact[];
     downloads: {
         android?: string;
         ios?: string;
+        "windows-exe"?: string;
+        "windows-msi"?: string;
+        windowsExe?: string;
+        windowsMsi?: string;
     };
 }
 
@@ -39,25 +53,42 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
     const [currentVersion, setCurrentVersion] = useState<string>("0.0.8");
+    const [runtimePlatform, setRuntimePlatform] = useState<AppPlatform>(() => {
+        if (typeof navigator === "undefined") return "android";
+        const ua = navigator.userAgent || "";
+        if (/iPad|iPhone|iPod/i.test(ua)) return "ios";
+        if (/Android/i.test(ua)) return "android";
+        if (/Windows/i.test(ua)) return "windows";
+        return "android";
+    });
     const [isDownloading, setIsDownloading] = useState(false);
 
-    const isIOS =
-        typeof navigator !== "undefined" &&
-        /iPad|iPhone|iPod/i.test(navigator.userAgent);
-    const [mobilePlatform, setMobilePlatform] = useState<"android" | "ios">(
-        isIOS ? "ios" : "android"
-    );
+    const [selectedTarget, setSelectedTarget] = useState<UpdateTarget>(() => {
+        if (typeof navigator !== "undefined") {
+            const ua = navigator.userAgent || "";
+            if (/iPad|iPhone|iPod/i.test(ua)) return "ios";
+            if (/Windows/i.test(ua) && !/Android/i.test(ua)) return "windows-exe";
+        }
+        return "android";
+    });
 
-    // Read installed app version once on mount
+    // Read installed app version and OS platform cleanly once on mount
     useEffect(() => {
         let isMounted = true;
-        getVersion()
-            .then((v) => {
-                if (isMounted && v) setCurrentVersion(v);
-            })
-            .catch(() => {
-                // Keep 0.0.4 fallback
-            });
+        getAppRuntimeInfo().then((info) => {
+            if (!isMounted) return;
+            setCurrentVersion(info.version);
+            setRuntimePlatform(info.platform);
+            if (info.platform === "windows") {
+                setSelectedTarget((prev) =>
+                    prev === "windows-msi" ? "windows-msi" : "windows-exe"
+                );
+            } else if (info.platform === "ios") {
+                setSelectedTarget("ios");
+            } else if (info.platform === "android") {
+                setSelectedTarget("android");
+            }
+        });
         return () => {
             isMounted = false;
         };
@@ -78,13 +109,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.8";
-            try {
-                current = await getVersion();
-                setCurrentVersion(current);
-            } catch {
-                // Fallback to state version
-            }
+            const runtime = await getAppRuntimeInfo();
+            const current = runtime.version || currentVersion || "0.0.8";
+            setCurrentVersion(current);
+            setRuntimePlatform(runtime.platform);
 
             const portalBase = getPortalBaseUrl();
             const endpointsToTry = deduplicateEndpointUrls([
@@ -94,29 +122,23 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                     ? [
                           "https://www.omrtech.app/api/omr/version",
                           "https://omrtech.app/api/omr/version",
-                          "https://www.genalphaedtech.com/api/omr/version",
-                          "https://genalphaedtech.com/api/omr/version",
                       ]
                     : []),
             ]);
 
             const fetchWithTimeout = async (url: string): Promise<VersionInfo> => {
-                try {
-                    const res = await tauriFetch(url, {
-                        method: "GET",
-                        connectTimeout: 5000,
-                    } as any).catch(() =>
-                        fetch(url, {
-                            cache: "no-store",
-                        })
-                    );
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const data = await res.json();
-                    if (!data?.version) throw new Error("Invalid version data");
-                    return data;
-                } catch (err) {
-                    throw err;
-                }
+                const res = await tauriFetch(url, {
+                    method: "GET",
+                    connectTimeout: 5000,
+                } as any).catch(() =>
+                    fetch(url, {
+                        cache: "no-store",
+                    })
+                );
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (!data?.version) throw new Error("Invalid version data");
+                return data;
             };
 
             const info = await Promise.any(
@@ -160,12 +182,41 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     if (!isOpen) return null;
 
     const portalBase = getPortalBaseUrl();
-    const downloadUrl =
-        versionInfo &&
-        (mobilePlatform === "ios"
-            ? versionInfo.downloads?.ios || `${portalBase}/api/omr/download/ios`
-            : versionInfo.downloads?.android ||
-            `${portalBase}/api/omr/download/android`);
+    const isWindowsRuntime = runtimePlatform === "windows";
+    const resolveTargetDownloadUrl = (target: UpdateTarget): string => {
+        if (!versionInfo) return `${portalBase}/api/omr/download/${target}`;
+        const artifactUrl = versionInfo.artifacts?.find(
+            (a) => a.target === target
+        )?.downloadUrl;
+        if (artifactUrl) return artifactUrl;
+        if (target === "windows-exe") {
+            return (
+                versionInfo.downloads?.["windows-exe"] ||
+                versionInfo.downloads?.windowsExe ||
+                `${portalBase}/api/omr/download/windows-exe`
+            );
+        }
+        if (target === "windows-msi") {
+            return (
+                versionInfo.downloads?.["windows-msi"] ||
+                versionInfo.downloads?.windowsMsi ||
+                `${portalBase}/api/omr/download/windows-msi`
+            );
+        }
+        return (
+            versionInfo.downloads?.[target] ||
+            `${portalBase}/api/omr/download/${target}`
+        );
+    };
+
+    const activeTarget: UpdateTarget = isWindowsRuntime
+        ? selectedTarget === "windows-msi"
+            ? "windows-msi"
+            : "windows-exe"
+        : selectedTarget === "ios"
+          ? "ios"
+          : "android";
+    const downloadUrl = versionInfo ? resolveTargetDownloadUrl(activeTarget) : "";
 
     const handleDownload = async () => {
         if (!downloadUrl) return;
@@ -180,6 +231,25 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             setTimeout(() => setIsDownloading(false), 1800);
         }
     };
+
+    const platformChoices: Array<{ id: UpdateTarget; label: string }> = isWindowsRuntime
+        ? [
+              { id: "windows-exe", label: "Windows (.EXE Setup)" },
+              { id: "windows-msi", label: "Windows (.MSI Installer)" },
+          ]
+        : [
+              { id: "android", label: "Android (.APK)" },
+              { id: "ios", label: "iOS (iPhone / iPad)" },
+          ];
+
+    const downloadButtonLabel =
+        activeTarget === "windows-exe"
+            ? "Download Windows .EXE"
+            : activeTarget === "windows-msi"
+              ? "Download Windows .MSI"
+              : activeTarget === "ios"
+                ? "Download iOS Update"
+                : "Download Android APK";
 
     return (
         <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -204,7 +274,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                         </div>
                         <div>
                             <p className="font-black text-xs uppercase tracking-wider text-slate-200">
-                                App Updates
+                                {isWindowsRuntime ? "Desktop Updates" : "App Updates"}
                             </p>
                             <p className="text-white font-black text-sm tracking-tight">
                                 Current Version: v{currentVersion}
@@ -364,20 +434,22 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
                             <div className="space-y-1.5">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                                    Select Mobile Platform
+                                    {isWindowsRuntime
+                                        ? "Select Windows Installer Format"
+                                        : "Select Mobile Platform"}
                                 </span>
                                 <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl">
-                                    {(["android", "ios"] as const).map((p) => (
+                                    {platformChoices.map((p) => (
                                         <button
-                                            key={p}
+                                            key={p.id}
                                             type="button"
-                                            onClick={() => setMobilePlatform(p)}
-                                            className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${mobilePlatform === p
+                                            onClick={() => setSelectedTarget(p.id)}
+                                            className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${activeTarget === p.id
                                                     ? "bg-white text-slate-900 shadow-sm"
                                                     : "text-slate-600 hover:text-slate-900"
                                                 }`}
                                         >
-                                            {p === "android" ? "Android (.APK)" : "iOS (iPhone / iPad)"}
+                                            {p.label}
                                         </button>
                                     ))}
                                 </div>
@@ -430,7 +502,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                                     d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
                                                 />
                                             </svg>
-                                            <span>Downloading &amp; Installing...</span>
+                                            <span>Opening Installer...</span>
                                         </>
                                     ) : (
                                         <>
@@ -447,11 +519,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                                     d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                                                 />
                                             </svg>
-                                            <span>
-                                                {mobilePlatform === "ios"
-                                                    ? "Download iOS Update"
-                                                    : "Download Android APK"}
-                                            </span>
+                                            <span>{downloadButtonLabel}</span>
                                         </>
                                     )}
                                 </button>
@@ -478,7 +546,6 @@ function isNewerVersion(latest: string, current: string): boolean {
 
     const [la = 0, lb = 0, lc = 0] = parse(latest);
     const [ca = 0, cb = 0, cc = 0] = parse(current);
-
     if (la !== ca) return la > ca;
     if (lb !== cb) return lb > cb;
     return lc > cc;

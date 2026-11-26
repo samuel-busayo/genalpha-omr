@@ -4,8 +4,10 @@ import {
     Flashlight,
     FlashlightOff,
     ImagePlus,
+    Maximize2,
     RefreshCw,
     ScanLine,
+    Video,
     X,
     ZoomIn,
     AlertCircle,
@@ -21,14 +23,27 @@ import type {
     VisionWorkerRequest,
     VisionWorkerResponse,
 } from "../workers/omrVisionWorker";
+import {
+    CameraDeviceOption,
+    enumerateConnectedCameras,
+    filterImageFileList,
+    filterImageFilesFromDrop,
+    loadSavedCameraPreference,
+    openCameraStreamWithFallbacks,
+    pickPreferredCameraId,
+    saveCameraPreference,
+} from "../lib/cameraDevices";
 
 interface ScannerCameraProps {
     expectedExam: ExpectedExamHint;
     autoCaptureEnabled?: boolean;
+    variant?: "modal" | "embedded";
+    isDesktop?: boolean;
     onScanComplete: (result: ProcessedOmrSheetResult) => void;
-    /** Photos picked from the phone gallery (one or many). */
+    /** Photos picked from file input or drag-and-drop (one or many image files; no folders). */
     onGalleryFiles: (files: File[]) => void;
     onClose: () => void;
+    onExpandFullscreen?: () => void;
 }
 
 type WorkerCallPayload =
@@ -50,9 +65,12 @@ type WorkerCallPayload =
 export function ScannerCamera({
     expectedExam,
     autoCaptureEnabled = false,
+    variant = "modal",
+    isDesktop = false,
     onScanComplete,
     onGalleryFiles,
     onClose,
+    onExpandFullscreen,
 }: ScannerCameraProps) {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -69,8 +87,20 @@ export function ScannerCamera({
     >(new Map());
     const nextMsgIdRef = useRef(1);
 
+    const [cameraDevices, setCameraDevices] = useState<CameraDeviceOption[]>([]);
+    const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
+        () => loadSavedCameraPreference()?.deviceId || ""
+    );
+    const selectedDeviceIdRef = useRef(selectedDeviceId);
+    selectedDeviceIdRef.current = selectedDeviceId;
+
+    const [streamNonce, setStreamNonce] = useState(0);
+    const [isRefreshingDevices, setIsRefreshingDevices] = useState(false);
+
     const [cameraReady, setCameraReady] = useState(false);
     const [cameraError, setCameraError] = useState<string | null>(null);
+    const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+    const [isDragActive, setIsDragActive] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
     const [statusBanner, setStatusBanner] = useState<string>(
         "Fit all 4 black corner boxes inside the frame"
@@ -163,8 +193,8 @@ export function ScannerCamera({
         const video = videoRef.current;
         if (!canvas || !video) return;
 
-        const w = video.videoWidth || 1080;
-        const h = video.videoHeight || 1920;
+        const w = video.videoWidth || 1280;
+        const h = video.videoHeight || 960;
         if (canvas.width !== w || canvas.height !== h) {
             canvas.width = w;
             canvas.height = h;
@@ -335,6 +365,7 @@ export function ScannerCamera({
         ]
     );
 
+    // Worker initialization lifecycle (kept alive across camera switches)
     useEffect(() => {
         const worker = new Worker(
             new URL("../workers/omrVisionWorker.ts", import.meta.url),
@@ -358,24 +389,110 @@ export function ScannerCamera({
             pendingCallbacksRef.current.clear();
         };
 
+        return () => {
+            if (probeTimerRef.current) {
+                window.clearInterval(probeTimerRef.current);
+                probeTimerRef.current = null;
+            }
+            if (focusTimerRef.current) {
+                window.clearTimeout(focusTimerRef.current);
+                focusTimerRef.current = null;
+            }
+            worker.terminate();
+            workerRef.current = null;
+        };
+    }, []);
+
+    // Live hot-plug listener so USB webcams and wireless virtual cams update in place
+    const syncConnectedCameraList = useCallback(async () => {
+        try {
+            const list = await enumerateConnectedCameras();
+            setCameraDevices(list);
+            return list;
+        } catch {
+            return [];
+        }
+    }, []);
+
+    useEffect(() => {
+        const mediaDevices = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+        if (!mediaDevices?.addEventListener) return;
+
+        const onDeviceChange = () => {
+            syncConnectedCameraList().then((devices) => {
+                const cur = selectedDeviceIdRef.current;
+                if (devices.length > 0 && cur && !devices.some((d) => d.deviceId === cur)) {
+                    const fallbackId = pickPreferredCameraId(
+                        devices,
+                        loadSavedCameraPreference(),
+                        undefined,
+                        isDesktop
+                    );
+                    if (fallbackId) {
+                        const match = devices.find((d) => d.deviceId === fallbackId);
+                        saveCameraPreference(fallbackId, match?.label);
+                        setSelectedDeviceId(fallbackId);
+                    }
+                }
+            });
+        };
+
+        mediaDevices.addEventListener("devicechange", onDeviceChange);
+        return () => mediaDevices.removeEventListener("devicechange", onDeviceChange);
+    }, [isDesktop, syncConnectedCameraList]);
+
+    // Camera stream lifecycle (restarts cleanly when chosen camera changes)
+    useEffect(() => {
         let cancelled = false;
 
         async function startCamera() {
+            setCameraReady(false);
+            setCameraError(null);
+            setTorchSupported(false);
+            setTorchOn(false);
+            setZoomRange(null);
+            setProbeState(null);
+            stableFramesRef.current = 0;
+
+            streamRef.current?.getTracks().forEach((t) => t.stop());
+            streamRef.current = null;
+
             if (!navigator.mediaDevices?.getUserMedia) {
                 setCameraError(
-                    "The live camera is not available on this phone. Use 'Upload from Gallery' below to scan sheet photos."
+                    isDesktop
+                        ? "Live camera capture is unavailable. Connect a USB or wireless camera, or upload sheet images below."
+                        : "The live camera is not available on this device. Use 'Upload Image(s)' below to scan sheet photos."
                 );
                 return;
             }
+
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        facingMode: { ideal: "environment" },
-                        width: { ideal: 2560 },
-                        height: { ideal: 1920 },
-                    },
-                    audio: false,
-                });
+                const initialList = await syncConnectedCameraList();
+                if (cancelled) return;
+
+                const targetId = pickPreferredCameraId(
+                    initialList,
+                    loadSavedCameraPreference(),
+                    selectedDeviceId || undefined,
+                    isDesktop
+                );
+
+                let stream: MediaStream;
+                try {
+                    stream = await openCameraStreamWithFallbacks(targetId || undefined, isDesktop);
+                } catch (targetedErr: any) {
+                    const errName = String(targetedErr?.name || "");
+                    if (
+                        targetId &&
+                        errName !== "NotAllowedError" &&
+                        errName !== "PermissionDeniedError" &&
+                        errName !== "SecurityError"
+                    ) {
+                        stream = await openCameraStreamWithFallbacks(undefined, isDesktop);
+                    } else {
+                        throw targetedErr;
+                    }
+                }
 
                 if (cancelled) {
                     stream.getTracks().forEach((t) => t.stop());
@@ -384,6 +501,25 @@ export function ScannerCamera({
 
                 streamRef.current = stream;
                 const track = stream.getVideoTracks()[0];
+
+                // Permission unlock: re-enumerate so human-readable USB & wireless camera labels appear
+                const unlockedList = await syncConnectedCameraList();
+                if (cancelled) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    return;
+                }
+
+                const activeTrackId = track?.getSettings?.().deviceId || targetId;
+                if (activeTrackId) {
+                    const matched = unlockedList.find((d) => d.deviceId === activeTrackId);
+                    if (matched) {
+                        saveCameraPreference(matched.deviceId, matched.label);
+                    }
+                    if (activeTrackId !== selectedDeviceIdRef.current && unlockedList.some((d) => d.deviceId === activeTrackId)) {
+                        setSelectedDeviceId(activeTrackId);
+                    }
+                }
+
                 if (track && typeof track.getCapabilities === "function") {
                     const caps = track.getCapabilities() as any;
                     if (caps?.torch) setTorchSupported(true);
@@ -395,7 +531,6 @@ export function ScannerCamera({
                         setZoomValue(caps.zoom.min || 1);
                     }
 
-                    // Configure hardware Auto-Focus and Auto-Exposure when supported by WebView Camera
                     const focusModes: string[] = Array.isArray(caps?.focusMode) ? caps.focusMode : [];
                     const exposureModes: string[] = Array.isArray(caps?.exposureMode)
                         ? caps.exposureMode
@@ -422,12 +557,19 @@ export function ScannerCamera({
                 if (videoRef.current) {
                     videoRef.current.srcObject = stream;
                     await videoRef.current.play();
-                    setCameraReady(true);
+                    if (!cancelled) {
+                        setCameraReady(true);
+                        setStatusBanner("Fit all 4 black corner boxes inside the frame");
+                    }
                 }
             } catch (err: any) {
+                if (cancelled) return;
+                await syncConnectedCameraList();
                 setCameraError(
                     err?.message ||
-                    "Camera access was denied. Allow the camera, or use 'Upload from Gallery'."
+                    (isDesktop
+                        ? "No active camera stream found. Select another connected camera, or upload sheet images."
+                        : "Camera access was denied. Allow camera access, or upload sheet photos.")
                 );
             }
         }
@@ -438,18 +580,14 @@ export function ScannerCamera({
             cancelled = true;
             if (probeTimerRef.current) {
                 window.clearInterval(probeTimerRef.current);
-            }
-            if (focusTimerRef.current) {
-                window.clearTimeout(focusTimerRef.current);
+                probeTimerRef.current = null;
             }
             streamRef.current?.getTracks().forEach((t) => t.stop());
             streamRef.current = null;
-            worker.terminate();
-            workerRef.current = null;
         };
-    }, []);
+    }, [isDesktop, selectedDeviceId, streamNonce, syncConnectedCameraList]);
 
-    // Live frame corner probe loop (runs every 260ms when camera is active)
+    // Live frame corner probe loop (runs every 280ms when camera is active)
     useEffect(() => {
         if (!cameraReady || cameraError) return;
 
@@ -468,7 +606,6 @@ export function ScannerCamera({
                 const vh = video.videoHeight;
                 if (!vw || !vh) return;
 
-                // Probe on ~720px max dim for fast feedback, then map coords back to video size
                 const scale = Math.min(1, 720 / Math.max(vw, vh));
                 const pw = Math.round(vw * scale);
                 const ph = Math.round(vh * scale);
@@ -525,7 +662,9 @@ export function ScannerCamera({
                 if (!mappedProbe.lighting.isAcceptable) {
                     setStatusBanner(
                         mappedProbe.lighting.recommendation === "turn_on_torch"
-                            ? "Too dark — tap the flashlight button"
+                            ? torchSupported
+                                ? "Too dark — tap the flashlight button or brighten room light"
+                                : "Too dark — increase lighting over the answer sheet"
                             : "Glare detected — tilt sheet slightly"
                     );
                     stableFramesRef.current = 0;
@@ -533,21 +672,21 @@ export function ScannerCamera({
                     setStatusBanner("Fit all 4 black corner boxes inside the frame");
                     stableFramesRef.current = 0;
                 } else if (!mappedProbe.blur.isSharp) {
-                    setStatusBanner("4 corners found — hold still for a clear photo");
+                    setStatusBanner("4 corners found — hold steady for a sharp image");
                     stableFramesRef.current = 0;
                 } else if (mappedProbe.readyForAutoCapture) {
                     stableFramesRef.current += 1;
                     setStatusBanner(
                         autoMode
-                            ? `Sheet ready (${Math.min(3, stableFramesRef.current)}/3) — taking photo...`
-                            : "Sheet looks clear — tap Scan & Grade"
+                            ? `Sheet ready (${Math.min(3, stableFramesRef.current)}/3) — capturing...`
+                            : "Sheet looks clear — click Scan & Grade"
                     );
                     if (autoMode && stableFramesRef.current >= 3) {
                         stableFramesRef.current = 0;
                         await captureAndProcessFrame(false);
                     }
                 } else {
-                    setStatusBanner("Hold your phone flat directly above the sheet");
+                    setStatusBanner("Keep all 4 sheet corners flat and squarely visible");
                     stableFramesRef.current = 0;
                 }
             } catch {
@@ -570,7 +709,38 @@ export function ScannerCamera({
         cameraReady,
         captureAndProcessFrame,
         drawOverlayCorners,
+        torchSupported,
     ]);
+
+    // Desktop spacebar capture shortcut
+    useEffect(() => {
+        if (!isDesktop || !cameraReady) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.code !== "Space") return;
+            const target = e.target as HTMLElement | null;
+            const tag = target?.tagName?.toLowerCase();
+            if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button") {
+                return;
+            }
+            e.preventDefault();
+            captureAndProcessFrame(true);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [cameraReady, captureAndProcessFrame, isDesktop]);
+
+    const handleSelectCamera = (nextId: string) => {
+        const chosen = cameraDevices.find((d) => d.deviceId === nextId);
+        saveCameraPreference(nextId, chosen?.label);
+        setSelectedDeviceId(nextId);
+    };
+
+    const handleRefreshCameras = async () => {
+        setIsRefreshingDevices(true);
+        await syncConnectedCameraList();
+        setStreamNonce((n) => n + 1);
+        window.setTimeout(() => setIsRefreshingDevices(false), 350);
+    };
 
     const toggleTorch = async () => {
         const track = streamRef.current?.getVideoTracks()[0];
@@ -582,7 +752,7 @@ export function ScannerCamera({
             });
             setTorchOn(next);
         } catch {
-            setStatusBanner("Flashlight control is not supported on this lens.");
+            setStatusBanner("Flashlight control is not supported on this camera.");
         }
     };
 
@@ -645,16 +815,59 @@ export function ScannerCamera({
         }
     };
 
-    const handlePhotoUpload = (files: FileList | null) => {
-        if (!files || files.length === 0 || processingLockRef.current) return;
-        // One photo or many: the upload screen reads, grades and saves them.
-        onGalleryFiles(Array.from(files));
+    const handlePhotoUpload = (fileList: FileList | null) => {
+        if (!fileList || fileList.length === 0 || processingLockRef.current) return;
+        const { files, rejectedNonImageCount } = filterImageFileList(fileList);
+        if (files.length === 0) {
+            setUploadNotice("Only image files (PNG, JPG, WEBP, BMP) can be uploaded.");
+            return;
+        }
+        setUploadNotice(
+            rejectedNonImageCount > 0
+                ? `${rejectedNonImageCount} non-image file(s) skipped.`
+                : null
+        );
+        onGalleryFiles(files);
     };
 
+    const handleDropOnStage = (e: React.DragEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        setIsDragActive(false);
+        if (processingLockRef.current) return;
+        const { files, rejectedFolderCount, rejectedNonImageCount } = filterImageFilesFromDrop(
+            e.dataTransfer
+        );
+        if (rejectedFolderCount > 0) {
+            setUploadNotice(
+                "Folders are not accepted. Drop one or more OMR sheet image files instead."
+            );
+            return;
+        }
+        if (files.length === 0) {
+            if (rejectedNonImageCount > 0) {
+                setUploadNotice("Please drop valid image files (PNG, JPG, WEBP, BMP).");
+            }
+            return;
+        }
+        setUploadNotice(
+            rejectedNonImageCount > 0
+                ? `${rejectedNonImageCount} non-image file(s) skipped.`
+                : null
+        );
+        onGalleryFiles(files);
+    };
+
+    const outerContainerClass =
+        variant === "embedded"
+            ? "rounded-3xl overflow-hidden border border-slate-200 bg-slate-950 text-white flex flex-col h-[580px] xl:h-[650px] shadow-sm"
+            : "fixed inset-0 z-50 bg-slate-950 text-white flex flex-col";
+
     return (
-        <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
+        <div className={outerContainerClass}>
             {/* Top HUD Bar */}
-            <div className="px-4 py-3 bg-slate-950/90 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <div
+                className={`px-4 py-3 bg-slate-950/90 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 ${variant === "modal" ? "pt-[max(0.75rem,env(safe-area-inset-top))]" : ""}`}
+            >
                 <div className="min-w-0">
                     <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
                         Scanning {expectedExam.examCode}
@@ -664,27 +877,27 @@ export function ScannerCamera({
                         {(focusCapabilities.hasContinuousAf ||
                             focusCapabilities.hasContinuousAe ||
                             focusCapabilities.hasPointsOfInterest) && (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-black uppercase">
-                                {[
-                                    focusCapabilities.hasContinuousAf || focusCapabilities.hasPointsOfInterest
-                                        ? "AF"
-                                        : null,
-                                    focusCapabilities.hasContinuousAe ? "AE" : null,
-                                ]
-                                    .filter(Boolean)
-                                    .join("•")}
-                            </span>
-                        )}
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-black uppercase">
+                                    {[
+                                        focusCapabilities.hasContinuousAf || focusCapabilities.hasPointsOfInterest
+                                            ? "AF"
+                                            : null,
+                                        focusCapabilities.hasContinuousAe ? "AE" : null,
+                                    ]
+                                        .filter(Boolean)
+                                        .join("•")}
+                                </span>
+                            )}
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                     <button
                         type="button"
                         onClick={() => setAutoMode((v) => !v)}
                         className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${autoMode
-                                ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
-                                : "bg-white/10 text-slate-300 border-white/15"
+                            ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
+                            : "bg-white/10 text-slate-300 border-white/15"
                             }`}
                     >
                         <Sparkles className="h-3 w-3" />
@@ -697,8 +910,8 @@ export function ScannerCamera({
                             onClick={toggleTorch}
                             aria-label="Toggle Flashlight"
                             className={`h-8 w-8 rounded-lg flex items-center justify-center border ${torchOn
-                                    ? "bg-amber-500 text-slate-950 border-amber-400"
-                                    : "bg-white/10 text-white border-white/15"
+                                ? "bg-amber-500 text-slate-950 border-amber-400"
+                                : "bg-white/10 text-white border-white/15"
                                 }`}
                         >
                             {torchOn ? (
@@ -709,20 +922,77 @@ export function ScannerCamera({
                         </button>
                     )}
 
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Close Camera"
-                        className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                    >
-                        <X className="h-4 w-4" />
-                    </button>
+                    {variant === "embedded" && onExpandFullscreen && (
+                        <button
+                            type="button"
+                            onClick={onExpandFullscreen}
+                            aria-label="Fullscreen Camera"
+                            title="Fullscreen Camera"
+                            className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                        >
+                            <Maximize2 className="h-3.5 w-3.5" />
+                        </button>
+                    )}
+
+                    {variant === "modal" && (
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            aria-label="Close Camera"
+                            className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    )}
                 </div>
             </div>
 
-            {/* Live Camera Stage */}
+            {/* Camera Device Source Bar (USB webcams, Document cameras, Wireless cameras) */}
+            {(cameraDevices.length > 0 || isDesktop) && (
+                <div className="px-3.5 py-2 bg-slate-900/95 border-b border-white/10 flex items-center gap-2 shrink-0">
+                    <Video className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    <label htmlFor="camera-device-select" className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0">
+                        Camera:
+                    </label>
+                    <select
+                        id="camera-device-select"
+                        value={selectedDeviceId}
+                        onChange={(e) => handleSelectCamera(e.target.value)}
+                        className="flex-1 min-w-0 h-8 rounded-lg bg-slate-800 border border-white/15 px-2.5 text-xs font-semibold text-white focus:outline-hidden focus:ring-2 focus:ring-primary"
+                    >
+                        {cameraDevices.length === 0 ? (
+                            <option value="">No camera detected</option>
+                        ) : (
+                            cameraDevices.map((dev) => (
+                                <option key={dev.deviceId || dev.label} value={dev.deviceId}>
+                                    {dev.label}
+                                    {dev.isWirelessOrVirtual ? " (Wireless / Virtual)" : ""}
+                                </option>
+                            ))
+                        )}
+                    </select>
+                    <button
+                        type="button"
+                        onClick={handleRefreshCameras}
+                        title="Refresh connected cameras"
+                        aria-label="Refresh connected cameras"
+                        className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold flex items-center gap-1 shrink-0"
+                    >
+                        <RefreshCw className={`h-3 w-3 ${isRefreshingDevices ? "animate-spin" : ""}`} />
+                        <span className="hidden sm:inline">Refresh</span>
+                    </button>
+                </div>
+            )}
+
+            {/* Live Camera Stage (also accepts dragged single/multi image files) */}
             <div
                 onClick={handleTapToFocus}
+                onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragActive(true);
+                }}
+                onDragLeave={() => setIsDragActive(false)}
+                onDrop={handleDropOnStage}
                 className="relative flex-1 bg-black overflow-hidden flex items-center justify-center"
             >
                 {tapFocusPoint && (
@@ -731,6 +1001,35 @@ export function ScannerCamera({
                         style={{ left: `${tapFocusPoint.x}%`, top: `${tapFocusPoint.y}%` }}
                     />
                 )}
+
+                {isDragActive && (
+                    <div className="pointer-events-none absolute inset-3 z-30 rounded-2xl border-2 border-dashed border-emerald-400 bg-emerald-950/75 flex flex-col items-center justify-center gap-2 text-center p-6">
+                        <ImagePlus className="h-9 w-9 text-emerald-300" />
+                        <p className="text-sm font-black text-white">
+                            Drop Sheet Image(s) to Grade
+                        </p>
+                        <p className="text-xs text-emerald-200">
+                            Single or multiple image files supported (no folders)
+                        </p>
+                    </div>
+                )}
+
+                {uploadNotice && (
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute bottom-4 inset-x-4 z-30 mx-auto max-w-md px-3.5 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-black flex items-center justify-between gap-2 shadow-lg"
+                    >
+                        <span>{uploadNotice}</span>
+                        <button
+                            type="button"
+                            onClick={() => setUploadNotice(null)}
+                            className="px-1.5 font-black"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                )}
+
                 {cameraError ? (
                     <div className="p-6 max-w-sm text-center space-y-4">
                         <div className="mx-auto h-14 w-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
@@ -738,7 +1037,9 @@ export function ScannerCamera({
                         </div>
                         <p className="text-sm font-bold text-slate-100">{cameraError}</p>
                         <p className="text-xs text-slate-400">
-                            You can still scan by picking one or more photos of answer sheets from your gallery below.
+                            {isDesktop
+                                ? "Plug in a USB webcam or start your wireless camera tool and click Refresh, or drag & upload one or more sheet image files below."
+                                : "You can still scan by picking one or more photos of answer sheets below."}
                         </p>
                     </div>
                 ) : (
@@ -747,16 +1048,16 @@ export function ScannerCamera({
                             ref={videoRef}
                             playsInline
                             muted
-                            className="h-full w-full object-cover"
+                            className="h-full w-full object-contain"
                         />
                         <canvas
                             ref={overlayCanvasRef}
-                            className="absolute inset-0 h-full w-full object-cover pointer-events-none"
+                            className="absolute inset-0 h-full w-full object-contain pointer-events-none"
                         />
 
                         {/* A4 Portrait Target Guide Reticle */}
-                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5">
-                            <div className="relative h-[86%] max-h-[640px] aspect-[210/297] border-2 border-dashed border-white/45 rounded-xl">
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+                            <div className="relative h-[86%] max-h-[600px] max-w-[90%] aspect-[210/297] border-2 border-dashed border-white/45 rounded-xl">
                                 <span className="absolute -top-1 -left-1 h-5 w-5 border-t-4 border-l-4 border-primary rounded-tl-md" />
                                 <span className="absolute -top-1 -right-1 h-5 w-5 border-t-4 border-r-4 border-primary rounded-tr-md" />
                                 <span className="absolute -bottom-1 -left-1 h-5 w-5 border-b-4 border-l-4 border-primary rounded-bl-md" />
@@ -767,7 +1068,7 @@ export function ScannerCamera({
                 )}
 
                 {/* Status HUD Pill */}
-                <div className="absolute top-4 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-full bg-slate-950/85 border border-white/15 backdrop-blur-xs flex items-center gap-2 max-w-[92%]">
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-full bg-slate-950/85 border border-white/15 backdrop-blur-xs flex items-center gap-2 max-w-[92%]">
                     {isProcessing ? (
                         <RefreshCw className="h-3.5 w-3.5 text-primary animate-spin shrink-0" />
                     ) : probeState?.readyForAutoCapture ? (
@@ -803,11 +1104,13 @@ export function ScannerCamera({
                 )}
             </div>
 
-            {/* Bottom Shutter & Native Photo Bar */}
-            <div className="px-4 py-4 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
-                <label className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0">
+            {/* Bottom Shutter & File Upload Bar (single or multi image files, strictly no folders) */}
+            <div
+                className={`px-4 py-3.5 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3 shrink-0 ${variant === "modal" ? "pb-[max(1rem,env(safe-area-inset-bottom))]" : ""}`}
+            >
+                <label className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0">
                     <ImagePlus className="h-4 w-4 text-slate-200" />
-                    <span>Upload from Gallery</span>
+                    <span>{isDesktop ? "Upload Image(s)" : "Upload from Gallery"}</span>
                     <input
                         type="file"
                         accept="image/*"
@@ -824,13 +1127,19 @@ export function ScannerCamera({
                     type="button"
                     disabled={isProcessing || !cameraReady}
                     onClick={() => captureAndProcessFrame(true)}
-                    className={`flex-1 max-w-[260px] h-12 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
-                            ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
-                            : "bg-primary hover:bg-primary/90"
+                    className={`flex-1 max-w-[280px] h-11 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
+                        ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
+                        : "bg-primary hover:bg-primary/90"
                         }`}
                 >
                     <Camera className="h-4 w-4 shrink-0" />
-                    <span>{isProcessing ? "Grading Sheet..." : "Scan & Grade"}</span>
+                    <span>
+                        {isProcessing
+                            ? "Grading Sheet..."
+                            : isDesktop
+                                ? "Scan & Grade (Space)"
+                                : "Scan & Grade"}
+                    </span>
                 </button>
             </div>
         </div>

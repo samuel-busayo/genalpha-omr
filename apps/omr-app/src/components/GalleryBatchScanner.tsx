@@ -241,28 +241,30 @@ export function GalleryBatchScanner({
 
     return (
         <div className="fixed inset-0 z-50 bg-slate-50 text-slate-900 flex flex-col">
-            <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
-                <div className="min-w-0">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                        {isSingle ? "Photo Upload" : "Batch Upload"} • {exam.examCode}
+            <div className="bg-white border-b border-slate-200 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                <div className="max-w-5xl mx-auto w-full px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                            {isSingle ? "Photo Upload" : "Batch Upload"} • {exam.examCode}
+                        </div>
+                        <div className="text-sm font-black truncate">
+                            {finished
+                                ? needsAttention === 0
+                                    ? "All sheets saved"
+                                    : `${counts.saved} saved • ${needsAttention} need a look`
+                                : `Reading photo ${Math.min(counts.done + 1, items.length)} of ${items.length}...`}
+                        </div>
                     </div>
-                    <div className="text-sm font-black truncate">
-                        {finished
-                            ? needsAttention === 0
-                                ? "All sheets saved"
-                                : `${counts.saved} saved • ${needsAttention} need a look`
-                            : `Reading photo ${Math.min(counts.done + 1, items.length)} of ${items.length}...`}
-                    </div>
+                    <button
+                        type="button"
+                        onClick={handleClose}
+                        aria-label="Close"
+                        className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-black flex items-center gap-1.5"
+                    >
+                        <X className="h-4 w-4" />
+                        {finished ? "Done" : "Stop"}
+                    </button>
                 </div>
-                <button
-                    type="button"
-                    onClick={handleClose}
-                    aria-label="Close"
-                    className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-black flex items-center gap-1.5"
-                >
-                    <X className="h-4 w-4" />
-                    {finished ? "Done" : "Stop"}
-                </button>
             </div>
 
             <div className="h-1.5 bg-slate-200 shrink-0">
@@ -273,7 +275,7 @@ export function GalleryBatchScanner({
             </div>
 
             {!isSingle && (
-                <div className="grid grid-cols-3 gap-2 px-4 py-3 shrink-0">
+                <div className="max-w-5xl mx-auto w-full grid grid-cols-3 gap-2 px-4 py-3 shrink-0">
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-center">
                         <div className="text-[10px] font-bold uppercase text-emerald-700">Saved</div>
                         <div className="text-lg font-black text-emerald-900">{counts.saved}</div>
@@ -293,7 +295,12 @@ export function GalleryBatchScanner({
                 </div>
             )}
 
-            <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-2 pt-2">
+            <div className="flex-1 overflow-y-auto px-4 pb-6 pt-2">
+                <div
+                    className={`max-w-5xl mx-auto w-full grid gap-2.5 ${
+                        isSingle ? "grid-cols-1 max-w-2xl" : "grid-cols-1 md:grid-cols-2"
+                    }`}
+                >
                 {items.map((it) => (
                     <div
                         key={it.id}
@@ -347,17 +354,20 @@ export function GalleryBatchScanner({
                         )}
                     </div>
                 ))}
+                </div>
             </div>
 
             {finished && (
-                <div className="px-4 py-3 bg-white border-t border-slate-200 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-                    <button
-                        type="button"
-                        onClick={handleClose}
-                        className="w-full h-12 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider"
-                    >
-                        Done
-                    </button>
+                <div className="bg-white border-t border-slate-200 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                    <div className="max-w-5xl mx-auto w-full px-4 py-3 flex justify-end">
+                        <button
+                            type="button"
+                            onClick={handleClose}
+                            className="w-full md:w-56 h-11 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider"
+                        >
+                            Done
+                        </button>
+                    </div>
                 </div>
             )}
 

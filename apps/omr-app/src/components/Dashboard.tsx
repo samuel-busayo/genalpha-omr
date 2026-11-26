@@ -26,11 +26,14 @@ import {
     SlidersHorizontal,
     Sun,
     Trash2,
+    Upload,
     Wifi,
     WifiOff,
     X,
 } from "lucide-react";
 import { Examiner } from "../lib/auth";
+import { getAppRuntimeInfo } from "../lib/runtimePlatform";
+import { filterImageFileList, filterImageFilesFromDrop } from "../lib/cameraDevices";
 import {
     getThemeMode,
     setThemeMode,
@@ -126,8 +129,31 @@ export function Dashboard({
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
     const [runtimeVersion, setRuntimeVersion] = useState("0.0.8");
+    const [runtimePlatform, setRuntimePlatform] = useState<string>(() =>
+        typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
+            ? "windows"
+            : "android"
+    );
+    const [isDesktopRuntime, setIsDesktopRuntime] = useState<boolean>(() =>
+        typeof navigator !== "undefined" &&
+        /Windows|Macintosh|Linux/i.test(navigator.userAgent) &&
+        !/Android/i.test(navigator.userAgent)
+    );
+    const [isWideDesktop, setIsWideDesktop] = useState<boolean>(() =>
+        typeof window !== "undefined" ? window.innerWidth >= 1024 : false
+    );
+    const [isDropOverUpload, setIsDropOverUpload] = useState(false);
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
     const hasAutoSyncedRef = useRef(false);
+
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+        const mq = window.matchMedia("(min-width: 1024px)");
+        const update = () => setIsWideDesktop(mq.matches);
+        update();
+        mq.addEventListener("change", update);
+        return () => mq.removeEventListener("change", update);
+    }, []);
 
     useEffect(() => {
         const onThemeChange = () => setThemeModeState(getThemeMode());
@@ -178,15 +204,16 @@ export function Dashboard({
     }, [loadVault]);
 
     useEffect(() => {
-        (async () => {
-            try {
-                const { invoke } = await import("@tauri-apps/api/core");
-                const info = await invoke<{ version: string }>("get_app_runtime_info");
-                if (info?.version) setRuntimeVersion(info.version);
-            } catch {
-                // Keep 0.0.4 fallback outside native runtime
-            }
-        })();
+        let mounted = true;
+        getAppRuntimeInfo().then((info) => {
+            if (!mounted) return;
+            setRuntimeVersion(info.version);
+            setRuntimePlatform(info.platform);
+            setIsDesktopRuntime(info.isDesktop);
+        });
+        return () => {
+            mounted = false;
+        };
     }, []);
 
     const handleSyncCloud = useCallback(async () => {
@@ -376,11 +403,61 @@ export function Dashboard({
             setVerifiedBarcode(item.sheetBarcode);
         }
         setRejectedAlertCount(0);
-        setShowCamera(true);
+        if (!isWideDesktop) {
+            setShowCamera(true);
+        }
         setBannerMsg({
             text: `Re-grading rejected script for ${item.studentName} (${item.studentIdentifier}). Align paper & proceed when ready.`,
             tone: "info",
         });
+    };
+
+    const handleSelectedImageFiles = (fileList: FileList | null) => {
+        const { files, rejectedNonImageCount } = filterImageFileList(fileList);
+        if (files.length === 0) {
+            if ((fileList?.length || 0) > 0) {
+                setBannerMsg({
+                    text: "Please choose image files (PNG, JPG, WEBP, BMP) only — folders are not accepted.",
+                    tone: "warn",
+                });
+            }
+            return;
+        }
+        if (rejectedNonImageCount > 0) {
+            setBannerMsg({
+                text: `${rejectedNonImageCount} unsupported file(s) skipped. Grading ${files.length} image(s).`,
+                tone: "info",
+            });
+        }
+        setGalleryFiles(files);
+    };
+
+    const handleDroppedImageFiles = (dataTransfer: DataTransfer | null) => {
+        const { files, rejectedFolderCount, rejectedNonImageCount } =
+            filterImageFilesFromDrop(dataTransfer);
+        if (rejectedFolderCount > 0) {
+            setBannerMsg({
+                text: "Folders are not accepted. Please select or drop one or more OMR sheet image files instead.",
+                tone: "warn",
+            });
+            return;
+        }
+        if (files.length === 0) {
+            if (rejectedNonImageCount > 0) {
+                setBannerMsg({
+                    text: "Unsupported files dropped. Choose one or more OMR sheet image files (PNG, JPG, WEBP, BMP).",
+                    tone: "warn",
+                });
+            }
+            return;
+        }
+        if (rejectedNonImageCount > 0) {
+            setBannerMsg({
+                text: `${rejectedNonImageCount} non-image file(s) skipped. Grading ${files.length} image(s).`,
+                tone: "info",
+            });
+        }
+        setGalleryFiles(files);
     };
 
     const saveSheetRecord = async (
@@ -602,6 +679,27 @@ export function Dashboard({
         setVerifiedBarcode("");
     };
 
+    const navItems = [
+        { id: "exams", label: "Exams", icon: FileCheck2, badge: exams.length },
+        { id: "scan", label: "Scan & Grade", mobileLabel: "Scan", icon: Camera, badge: 0 },
+        {
+            id: "queue",
+            label: "Results & Sync",
+            mobileLabel: "Results",
+            icon: History,
+            badge: pendingSheets.length + rejectedSheets.length,
+        },
+        { id: "profile", label: "Settings", icon: Settings, badge: 0 },
+    ] as const;
+
+    const showEmbeddedDesktopScanner =
+        isWideDesktop &&
+        activeTab === "scan" &&
+        Boolean(selectedExam) &&
+        !showCamera &&
+        !galleryFiles &&
+        !pendingReviewScan;
+
     return (
         <div className="h-screen w-screen flex flex-col bg-slate-50 overflow-hidden font-sans">
             {/* Solid School Header Bar */}
@@ -756,9 +854,85 @@ export function Dashboard({
                 </button>
             )}
 
-            {/* Main Scrollable Content */}
-            <main className="flex-1 overflow-y-auto px-4 py-4">
-                <div className="max-w-3xl mx-auto space-y-4 pb-4">
+            {/* Desktop Sidebar Rail + Scrollable Workspace */}
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+                <aside className="hidden lg:flex lg:w-64 xl:w-72 shrink-0 flex-col justify-between bg-white border-r border-slate-200 p-4">
+                    <div className="space-y-5">
+                        <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
+                            <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                Workspace
+                            </div>
+                            <div className="text-xs font-black text-slate-900 truncate">
+                                {examiner.schoolName}
+                            </div>
+                            <div className="text-[11px] font-mono font-bold text-primary truncate">
+                                {isDesktopRuntime
+                                    ? `${runtimePlatform === "windows" ? "Windows" : "Desktop"} • v${runtimeVersion}`
+                                    : `Mobile • v${runtimeVersion}`}
+                            </div>
+                        </div>
+
+                        <nav className="space-y-1.5" aria-label="Desktop Navigation">
+                            {navItems.map((item) => {
+                                const Icon = item.icon;
+                                const active = activeTab === item.id;
+                                return (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => setActiveTab(item.id)}
+                                        className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-xs transition-colors ${active
+                                            ? "bg-primary text-white font-black shadow-xs"
+                                            : "text-slate-600 font-bold hover:bg-slate-100 hover:text-slate-900"
+                                            }`}
+                                    >
+                                        <span className="flex items-center gap-2.5 min-w-0">
+                                            <Icon className="h-4 w-4 shrink-0" />
+                                            <span className="truncate">{item.label}</span>
+                                        </span>
+                                        {item.badge > 0 && (
+                                            <span
+                                                className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black flex items-center justify-center ${active
+                                                    ? "bg-white/20 text-white"
+                                                    : item.id === "queue"
+                                                        ? rejectedSheets.length > 0
+                                                            ? "bg-rose-600 text-white"
+                                                            : "bg-amber-400 text-slate-950"
+                                                        : "bg-slate-200 text-slate-800"
+                                                    }`}
+                                            >
+                                                {item.badge}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
+                        </nav>
+                    </div>
+
+                    <div className="space-y-2 pt-4 border-t border-slate-200">
+                        <button
+                            type="button"
+                            onClick={() => triggerAppUpdateCheck()}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                        >
+                            <RefreshCw className="h-3.5 w-3.5 text-primary" />
+                            <span>Check for Updates</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onSignOut}
+                            className="w-full h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black flex items-center justify-center gap-2 transition-colors"
+                        >
+                            <LogOut className="h-3.5 w-3.5" />
+                            <span>Sign Out</span>
+                        </button>
+                    </div>
+                </aside>
+
+                {/* Main Scrollable Content */}
+                <main className="flex-1 min-w-0 overflow-y-auto px-4 lg:px-6 py-4 lg:py-5">
+                    <div className="max-w-3xl lg:max-w-7xl mx-auto space-y-4 pb-4">
                     {/* TAB 1: EXAMS */}
                     {activeTab === "exams" && (
                         <>
@@ -820,7 +994,7 @@ export function Dashboard({
                                     )}
                                 </div>
                             ) : (
-                                <div className="space-y-3">
+                                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                                     {filteredExams.map((exam) => {
                                         const progress = scanProgressByExam.get(exam.id);
                                         return (
@@ -941,7 +1115,7 @@ export function Dashboard({
                                             Pick a downloaded exam below to open the camera scanner.
                                         </p>
                                     </div>
-                                    <div className="space-y-2">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                                         {exams.map((exam) => (
                                             <button
                                                 key={exam.id}
@@ -964,86 +1138,139 @@ export function Dashboard({
                                     </div>
                                 </div>
                             ) : (
-                                <div className="space-y-4">
-                                    {/* Selected Exam Summary Card */}
-                                    <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-                                        <div className="flex items-start justify-between gap-2">
-                                            <div>
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="font-mono text-xs font-black text-primary">
-                                                        {selectedExam.examCode}
-                                                    </span>
-                                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase">
-                                                        {selectedExam.markingMode || "MANUAL"} MODE
-                                                    </span>
-                                                </div>
-                                                <h2 className="text-base font-black text-slate-900 mt-1">
-                                                    {selectedExam.title}
-                                                </h2>
-                                                <p className="text-xs text-slate-500">
-                                                    {selectedExam.sessionName || "Current Session"} •{" "}
-                                                    {selectedExam.termName || "First Term"} •{" "}
-                                                    {selectedExam.totalQuestions} Questions (
-                                                    {selectedExam.optionsCount} Options)
-                                                </p>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => setSelectedExam(null)}
-                                                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
-                                            >
-                                                Switch Exam
-                                            </button>
-                                        </div>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowCamera(true)}
-                                            className="w-full h-14 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-md active:scale-[0.99] transition-transform"
-                                        >
-                                            <Camera className="h-5 w-5" />
-                                            Scan Paper Sheet with Camera
-                                        </button>
-
-                                        <label className="w-full h-12 rounded-2xl bg-white border-2 border-primary/30 text-primary text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-transform">
-                                            <ImagePlus className="h-4 w-4" />
-                                            Upload Sheet Photos from Gallery
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                multiple
-                                                className="hidden"
-                                                onChange={(e) => {
-                                                    const picked = Array.from(e.target.files || []);
-                                                    e.target.value = "";
-                                                    if (picked.length > 0) setGalleryFiles(picked);
-                                                }}
+                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
+                                    {/* Left Desktop Camera Stage (wide desktop only; mobile uses fullscreen modal) */}
+                                    <div className="hidden lg:block lg:col-span-7 xl:col-span-8">
+                                        {showEmbeddedDesktopScanner ? (
+                                            <ScannerCamera
+                                                variant="embedded"
+                                                isDesktop={isDesktopRuntime || isWideDesktop}
+                                                expectedExam={buildExpectedExam(selectedExam)}
+                                                onScanComplete={(res) => setPendingReviewScan(res)}
+                                                onGalleryFiles={(files) => setGalleryFiles(files)}
+                                                onClose={() => setShowCamera(false)}
+                                                onExpandFullscreen={() => setShowCamera(true)}
                                             />
-                                        </label>
-                                        <p className="text-[11px] text-slate-500 text-center -mt-1">
-                                            Pick one photo to check it, or many photos to scan them all at once.
-                                        </p>
-
-                                        {scanProgressByExam.get(selectedExam.id)?.complete && (
-                                            <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-black text-emerald-800">
-                                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                                                Scanning Completed — every student has been scanned.
+                                        ) : (
+                                            <div className="rounded-3xl border border-slate-200 bg-slate-950 text-white h-[580px] xl:h-[650px] flex flex-col items-center justify-center p-6 text-center space-y-3">
+                                                <Camera className="h-9 w-9 text-slate-400" />
+                                                <div className="text-sm font-black">
+                                                    {pendingReviewScan
+                                                        ? "Reviewing scanned sheet..."
+                                                        : galleryFiles
+                                                          ? "Grading uploaded sheet image(s)..."
+                                                          : "Camera running in fullscreen"}
+                                                </div>
                                             </div>
                                         )}
-
-                                        <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                                            <span>
-                                                Scanned:{" "}
-                                                <strong className="text-slate-900">
-                                                    {scanProgressByExam.get(selectedExam.id)?.scanned ?? 0}
-                                                </strong>{" "}
-                                                / {selectedExam.students?.length || 0} students
-                                            </span>
-                                            <span className="font-mono">
-                                                Pass: {selectedExam.passingScore}%
-                                            </span>
-                                        </div>
                                     </div>
+
+                                    {/* Right Inspector (and primary mobile stack) */}
+                                    <div className="lg:col-span-5 xl:col-span-4 space-y-4">
+                                        {/* Selected Exam Summary Card + Image Upload */}
+                                        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div>
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <span className="font-mono text-xs font-black text-primary">
+                                                            {selectedExam.examCode}
+                                                        </span>
+                                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase">
+                                                            {selectedExam.markingMode || "MANUAL"} MODE
+                                                        </span>
+                                                    </div>
+                                                    <h2 className="text-base font-black text-slate-900 mt-1">
+                                                        {selectedExam.title}
+                                                    </h2>
+                                                    <p className="text-xs text-slate-500">
+                                                        {selectedExam.sessionName || "Current Session"} •{" "}
+                                                        {selectedExam.termName || "First Term"} •{" "}
+                                                        {selectedExam.totalQuestions} Questions (
+                                                        {selectedExam.optionsCount} Options)
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedExam(null)}
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
+                                                >
+                                                    Switch Exam
+                                                </button>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowCamera(true)}
+                                                className="lg:hidden w-full h-14 rounded-2xl bg-primary text-white text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-md active:scale-[0.99] transition-transform"
+                                            >
+                                                <Camera className="h-5 w-5" />
+                                                Scan Paper Sheet with Camera
+                                            </button>
+
+                                            <div
+                                                onDragOver={(e) => {
+                                                    e.preventDefault();
+                                                    setIsDropOverUpload(true);
+                                                }}
+                                                onDragLeave={() => setIsDropOverUpload(false)}
+                                                onDrop={(e) => {
+                                                    e.preventDefault();
+                                                    setIsDropOverUpload(false);
+                                                    handleDroppedImageFiles(e.dataTransfer);
+                                                }}
+                                                className={`rounded-2xl border-2 border-dashed p-3.5 transition-colors space-y-2 ${isDropOverUpload
+                                                    ? "border-primary bg-primary/5"
+                                                    : "border-primary/30 bg-slate-50/70"
+                                                    }`}
+                                            >
+                                                <label className="w-full h-11 rounded-xl bg-white border border-slate-200 hover:border-primary/40 text-primary text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-all shadow-xs">
+                                                    <ImagePlus className="h-4 w-4" />
+                                                    <span>
+                                                        {isWideDesktop
+                                                            ? "Upload Sheet Image(s)"
+                                                            : "Upload Sheet Photos from Gallery"}
+                                                    </span>
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        multiple
+                                                        className="hidden"
+                                                        onChange={(e) => {
+                                                            handleSelectedImageFiles(e.target.files);
+                                                            e.target.value = "";
+                                                        }}
+                                                    />
+                                                </label>
+                                                <p className="text-[11px] text-slate-500 text-center flex items-center justify-center gap-1.5">
+                                                    <Upload className="h-3 w-3 shrink-0" />
+                                                    <span>
+                                                        {isWideDesktop
+                                                            ? "Select or drop 1 image to inspect, or multiple images to batch grade (no folders)."
+                                                            : "Pick one photo to check it, or many photos to scan them all at once."}
+                                                    </span>
+                                                </p>
+                                            </div>
+
+                                            {scanProgressByExam.get(selectedExam.id)?.complete && (
+                                                <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-black text-emerald-800">
+                                                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                                    Scanning Completed — every student has been scanned.
+                                                </div>
+                                            )}
+
+                                            <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                                                <span>
+                                                    Scanned:{" "}
+                                                    <strong className="text-slate-900">
+                                                        {scanProgressByExam.get(selectedExam.id)?.scanned ?? 0}
+                                                    </strong>{" "}
+                                                    / {selectedExam.students?.length || 0} students
+                                                </span>
+                                                <span className="font-mono">
+                                                    Pass: {selectedExam.passingScore}%
+                                                </span>
+                                            </div>
+                                        </div>
 
                                     {lastGradedSheet && lastGradedSheet.examId === selectedExam.id && (
                                         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
@@ -1251,6 +1478,7 @@ export function Dashboard({
                                             </div>
                                         )}
                                     </div>
+                                    </div>
                                 </div>
                             )}
                         </>
@@ -1309,7 +1537,7 @@ export function Dashboard({
                                         No answer sheets need re-scanning right now. Tap Sync when online to check for updates.
                                     </div>
                                 ) : (
-                                    <div className="space-y-3">
+                                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                                         {rejectedSheets.map((r) => {
                                             const matchingExam = exams.find(
                                                 (e) => e.id === r.examId
@@ -1422,7 +1650,7 @@ export function Dashboard({
                                         Tap Sync when online to see your past uploads.
                                     </div>
                                 ) : (
-                                    <div className="space-y-2.5">
+                                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
                                         {cloudHistory.map((pkg) => (
                                             <div
                                                 key={pkg.id}
@@ -1463,7 +1691,7 @@ export function Dashboard({
                                         );
                                     }
                                     return (
-                                        <div className="space-y-2.5">
+                                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
                                             {list.map((s) => {
                                                 const matchingExam = exams.find(
                                                     (e) => e.id === s.examId
@@ -1587,7 +1815,7 @@ export function Dashboard({
 
                     {/* TAB 4: SETTINGS */}
                     {activeTab === "profile" && (
-                        <div className="space-y-4">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                             <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
                                 <div className="flex items-center gap-3.5">
                                     <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black text-lg shrink-0">
@@ -1621,13 +1849,16 @@ export function Dashboard({
                                         <div className="text-[10px] font-bold text-slate-400 uppercase">
                                             App Version
                                         </div>
-                                        <div className="font-mono font-bold text-slate-800 mt-0.5">
-                                            v{runtimeVersion}
+                                        <div className="font-mono font-bold text-slate-800 mt-0.5 truncate">
+                                            {isDesktopRuntime
+                                                ? `${runtimePlatform === "windows" ? "Windows" : "Desktop"} • v${runtimeVersion}`
+                                                : `Mobile • v${runtimeVersion}`}
                                         </div>
                                     </div>
                                 </div>
                             </div>
 
+                            <div className="space-y-4">
                             {/* Theme Mode Switcher */}
                             <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3">
                                 <div>
@@ -1635,7 +1866,7 @@ export function Dashboard({
                                         Appearance
                                     </div>
                                     <p className="text-xs text-slate-500 mt-0.5">
-                                        Choose Light, Dark, or follow your phone&apos;s system setting.
+                                        Choose Light, Dark, or follow your device&apos;s system setting.
                                     </p>
                                 </div>
                                 <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-2xl">
@@ -1696,26 +1927,16 @@ export function Dashboard({
                                     Sign Out
                                 </button>
                             </div>
+                            </div>
                         </div>
                     )}
                 </div>
             </main>
+            </div>
 
             {/* Mobile-First Bottom Navigation Bar */}
-            <nav className="bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-4 gap-1 shrink-0 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
-                {(
-                    [
-                        { id: "exams", label: "Exams", icon: FileCheck2, badge: exams.length },
-                        { id: "scan", label: "Scan", icon: Camera, badge: 0 },
-                        {
-                            id: "queue",
-                            label: "Results",
-                            icon: History,
-                            badge: pendingSheets.length + rejectedSheets.length,
-                        },
-                        { id: "profile", label: "Settings", icon: Settings, badge: 0 },
-                    ] as const
-                ).map((item) => {
+            <nav className="lg:hidden bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-4 gap-1 shrink-0 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+                {navItems.map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
                     return (
@@ -1743,15 +1964,18 @@ export function Dashboard({
                                     </span>
                                 )}
                             </div>
-                            <span className="text-[10px] leading-none">{item.label}</span>
+                            <span className="text-[10px] leading-none">
+                                {"mobileLabel" in item ? item.mobileLabel : item.label}
+                            </span>
                         </button>
                     );
                 })}
             </nav>
 
-            {/* Live Camera Scanner Modal */}
-            {showCamera && selectedExam && (
+            {/* Live Camera Scanner Modal (mobile viewports or explicit desktop fullscreen) */}
+            {showCamera && selectedExam && !showEmbeddedDesktopScanner && (
                 <ScannerCamera
+                    isDesktop={isDesktopRuntime || isWideDesktop}
                     expectedExam={buildExpectedExam(selectedExam)}
                     onScanComplete={(res) => {
                         setShowCamera(false);
@@ -1786,7 +2010,9 @@ export function Dashboard({
                     onConfirmSave={handleConfirmReviewSave}
                     onRetake={() => {
                         setPendingReviewScan(null);
-                        setShowCamera(true);
+                        if (!isWideDesktop) {
+                            setShowCamera(true);
+                        }
                     }}
                     onCancel={() => setPendingReviewScan(null)}
                 />
