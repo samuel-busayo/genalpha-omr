@@ -69,6 +69,8 @@ interface ExaminerExamDetailClientProps {
       wrongCount: number;
       blankCount: number;
       invalidCount: number;
+      status?: string;
+      rejectionReason?: string | null;
       flaggedForReview: boolean;
       confidence: number | null;
       scanMetadata: any;
@@ -164,8 +166,11 @@ export function ExaminerExamDetailClient({
 
   const latestPackage = exam.packages[0] || null;
   const openConflictsCount = conflicts.filter((c) => c.status === "OPEN").length;
-  const flaggedCount = exam.resultItems.filter((r) => r.flaggedForReview).length;
-  const passedCount = exam.resultItems.filter((r) => r.percentage >= exam.passingScore).length;
+  const activeResults = exam.resultItems.filter((r) => r.status !== "REJECTED");
+  const rejectedCount = exam.resultItems.filter((r) => r.status === "REJECTED").length;
+  const gradingClosed = exam.status === "COMPLETED" && rejectedCount === 0;
+  const flaggedCount = activeResults.filter((r) => r.flaggedForReview).length;
+  const passedCount = activeResults.filter((r) => r.percentage >= exam.passingScore).length;
   const myBatchesCount = syncBatches.filter((b) => b.uploadedByMe).length;
 
   const sheetByStudentId = useMemo(() => {
@@ -205,8 +210,9 @@ export function ExaminerExamDetailClient({
         barcode: sheet?.barcode || null,
         sheetStatus: sheet?.status || null,
         result,
-        isGraded: Boolean(result),
-        isFlagged: Boolean(result?.flaggedForReview),
+        isGraded: Boolean(result && result.status !== "REJECTED"),
+        isRejected: Boolean(result && result.status === "REJECTED"),
+        isFlagged: Boolean(result && result.status !== "REJECTED" && result.flaggedForReview),
       };
     });
 
@@ -229,10 +235,11 @@ export function ExaminerExamDetailClient({
         admissionNumber: ri.student?.admissionNumber || ri.studentIdentifier,
         armName: exam.classArm?.name || "",
         barcode: ri.scanMetadata?.sheetBarcode || null,
-        sheetStatus: "GRADED",
+        sheetStatus: ri.status === "REJECTED" ? "REJECTED" : "GRADED",
         result: ri,
-        isGraded: true,
-        isFlagged: ri.flaggedForReview,
+        isGraded: ri.status !== "REJECTED",
+        isRejected: ri.status === "REJECTED",
+        isFlagged: ri.status !== "REJECTED" && ri.flaggedForReview,
       });
     }
 
@@ -376,6 +383,29 @@ export function ExaminerExamDetailClient({
           </div>
         </div>
       </div>
+
+      {/* Completion / Reopen Lifecycle Notice */}
+      {gradingClosed ? (
+        <div className="rounded-2xl border border-purple-200 bg-purple-50/80 px-5 py-3.5 flex items-center gap-3 text-xs sm:text-sm text-purple-900">
+          <CheckCircle2 className="w-5 h-5 text-purple-700 shrink-0" />
+          <div>
+            <span className="font-black">Completed Exam Grading:</span>{" "}
+            All submitted scripts for this examination have been graded and finalized. Regrading is
+            locked unless an administrator rejects a specific script for re-scanning.
+          </div>
+        </div>
+      ) : rejectedCount > 0 ? (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/80 px-5 py-3.5 flex items-center gap-3 text-xs sm:text-sm text-rose-900">
+          <AlertTriangle className="w-5 h-5 text-rose-700 shrink-0" />
+          <div>
+            <span className="font-black">
+              {rejectedCount} Script{rejectedCount === 1 ? "" : "s"} Rejected by Admin:
+            </span>{" "}
+            This examination is open in the GenAlpha OMR app so the rejected script(s) can be
+            re-scanned and submitted.
+          </div>
+        </div>
+      ) : null}
 
       {/* 4 Admin-Aligned KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

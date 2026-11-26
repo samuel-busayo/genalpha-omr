@@ -37,9 +37,12 @@ export const MIN_AUTO_SAVE_CONFIDENCE = 0.75;
  */
 export function classifyScanForBatch(
     scan: ProcessedOmrSheetResult,
-    exam: Pick<OmrExamPackage, "id" | "examCode" | "students">,
+    exam: Pick<OmrExamPackage, "id" | "examCode" | "students"> & {
+        gradedStudentIdentifiers?: string[];
+    },
     existingSheets: Pick<GradedSheetResult, "examId" | "studentId" | "studentIdentifier">[],
-    alreadySeenStudentIds: Set<string>
+    alreadySeenStudentIds: Set<string>,
+    rejected: { examId: string; studentIdentifier: string }[] = []
 ): BatchDecision {
     if (scan.qrExamMismatch) {
         return { kind: "review", reason: scan.qrExamMismatch, wrongSheet: true };
@@ -88,14 +91,31 @@ export function classifyScanForBatch(
     }
 
     const cleanAdmission = String(student.admissionNumber || "").trim().toLowerCase();
-    const alreadyGraded = existingSheets.some(
+    const rejectedSet = new Set(
+        rejected
+            .filter((r) => r.examId === exam.id)
+            .map((r) => String(r.studentIdentifier || "").trim().toLowerCase())
+            .filter(Boolean)
+    );
+    const cloudGradedSet = new Set(
+        (exam.gradedStudentIdentifiers || [])
+            .map((id) => String(id || "").trim().toLowerCase())
+            .filter(Boolean)
+    );
+    const isRejectedCandidate = cleanAdmission ? rejectedSet.has(cleanAdmission) : false;
+
+    const alreadyGradedLocal = existingSheets.some(
         (s) =>
             s.examId === exam.id &&
-            ((s.studentId && s.studentId === student.id) ||
-                (cleanAdmission &&
-                    String(s.studentIdentifier || "").trim().toLowerCase() === cleanAdmission))
+            ((!isRejectedCandidate || (s as { synced?: boolean }).synced === false) &&
+                ((s.studentId && s.studentId === student.id) ||
+                    (cleanAdmission &&
+                        String(s.studentIdentifier || "").trim().toLowerCase() === cleanAdmission)))
     );
-    if (alreadyGraded) {
+    const alreadyGradedCloud =
+        !isRejectedCandidate &&
+        Boolean(cleanAdmission && cloudGradedSet.has(cleanAdmission));
+    if (alreadyGradedLocal || alreadyGradedCloud) {
         return {
             kind: "review",
             reason: `${student.fullName} was already scanned for this exam.`,
@@ -135,8 +155,12 @@ export function classifyScanForBatch(
  * Students whose sheet was sent back for a re-scan do not count.
  */
 export function computeScanProgress(
-    exam: Pick<OmrExamPackage, "id" | "students">,
-    sheets: Pick<GradedSheetResult, "examId" | "studentId" | "studentIdentifier">[],
+    exam: Pick<OmrExamPackage, "id" | "students"> & {
+        gradedStudentIdentifiers?: string[];
+    },
+    sheets: (Pick<GradedSheetResult, "examId" | "studentId" | "studentIdentifier"> & {
+        synced?: boolean;
+    })[],
     rejected: { examId: string; studentIdentifier: string }[] = []
 ): { scanned: number; total: number; complete: boolean } {
     const students = exam.students || [];
@@ -145,12 +169,23 @@ export function computeScanProgress(
 
     const ids = new Set<string>();
     const idents = new Set<string>();
+    const pendingIds = new Set<string>();
+    const pendingIdents = new Set<string>();
     for (const s of sheets) {
         if (s.examId !== exam.id) continue;
         if (s.studentId) ids.add(s.studentId);
         const clean = String(s.studentIdentifier || "").trim().toLowerCase();
         if (clean) idents.add(clean);
+        if (s.synced === false) {
+            if (s.studentId) pendingIds.add(s.studentId);
+            if (clean) pendingIdents.add(clean);
+        }
     }
+    const cloudIdents = new Set(
+        (exam.gradedStudentIdentifiers || [])
+            .map((id) => String(id || "").trim().toLowerCase())
+            .filter(Boolean)
+    );
     const rejectedIdents = new Set(
         rejected
             .filter((r) => r.examId === exam.id)
@@ -160,10 +195,110 @@ export function computeScanProgress(
     let scanned = 0;
     for (const st of students) {
         const clean = String(st.admissionNumber || "").trim().toLowerCase();
-        if (rejectedIdents.has(clean)) continue;
-        if (ids.has(st.id) || (clean && idents.has(clean))) scanned++;
+        const hasPendingRegrade =
+            pendingIds.has(st.id) || (Boolean(clean) && pendingIdents.has(clean));
+        if (rejectedIdents.has(clean) && !hasPendingRegrade) continue;
+        const hasLocal = ids.has(st.id) || (Boolean(clean) && idents.has(clean));
+        if (hasLocal || (Boolean(clean) && cloudIdents.has(clean))) {
+            scanned++;
+        }
     }
-    return { scanned, total, complete: scanned >= total };
+    return { scanned, total, complete: scanned >= total && rejectedIdents.size === 0 };
+}
+
+export interface ExamLifecycleState {
+    scanned: number;
+    total: number;
+    rejectedRemaining: number;
+    pendingUploadCount: number;
+    complete: boolean;
+    closed: boolean;
+}
+
+/**
+ * Full grading lifecycle state for an exam: distinguishes in-progress local/cloud scans,
+ * admin-rejected re-scans, and completed-and-submitted exams moved to Completed Exam Grading.
+ */
+export function computeExamLifecycleState(
+    exam: Pick<
+        OmrExamPackage,
+        | "id"
+        | "status"
+        | "students"
+        | "gradedSheetsCount"
+        | "gradedStudentIdentifiers"
+        | "rejectedScriptsCount"
+        | "gradingClosed"
+    >,
+    sheets: (Pick<GradedSheetResult, "examId" | "studentId" | "studentIdentifier"> & {
+        synced?: boolean;
+    })[],
+    rejected: { examId: string; studentIdentifier: string }[] = []
+): ExamLifecycleState {
+    const progress = computeScanProgress(exam, sheets, rejected);
+    const examSheets = sheets.filter((s) => s.examId === exam.id);
+    const pendingUploadCount = examSheets.filter((s) => s.synced === false).length;
+    const syncedLocalIds = new Set<string>();
+    for (const s of examSheets) {
+        if (s.synced === false) continue;
+        const clean = String(s.studentIdentifier || "").trim().toLowerCase();
+        if (clean) syncedLocalIds.add(clean);
+    }
+
+    const rejectedForExam = rejected.filter((r) => r.examId === exam.id);
+    const localIdents = new Set(
+        examSheets
+            .filter((s) => s.synced === false)
+            .map((s) => String(s.studentIdentifier || "").trim().toLowerCase())
+            .filter(Boolean)
+    );
+    const localRejectedRemaining = rejectedForExam.filter((r) => {
+        const ident = String(r.studentIdentifier || "").trim().toLowerCase();
+        return !ident || !localIdents.has(ident);
+    }).length;
+    const rejectedRemaining =
+        localRejectedRemaining > 0
+            ? localRejectedRemaining
+            : pendingUploadCount === 0
+              ? Math.max(0, exam.rejectedScriptsCount || 0)
+              : 0;
+
+    const scanned =
+        progress.total > 0
+            ? progress.scanned
+            : Math.max(
+                  examSheets.length,
+                  exam.gradedStudentIdentifiers?.length || 0,
+                  exam.gradedSheetsCount || 0
+              );
+
+    const cloudOrSyncedSet = new Set<string>(syncedLocalIds);
+    for (const id of exam.gradedStudentIdentifiers || []) {
+        const clean = String(id || "").trim().toLowerCase();
+        if (clean) cloudOrSyncedSet.add(clean);
+    }
+    const allStudentsSubmitted =
+        progress.total > 0 &&
+        progress.scanned >= progress.total &&
+        cloudOrSyncedSet.size >= progress.total;
+
+    const closed =
+        pendingUploadCount === 0 &&
+        rejectedRemaining === 0 &&
+        (Boolean(exam.gradingClosed) ||
+            exam.status === "COMPLETED" ||
+            allStudentsSubmitted);
+
+    return {
+        scanned,
+        total: progress.total,
+        rejectedRemaining,
+        pendingUploadCount,
+        complete:
+            rejectedRemaining === 0 &&
+            ((progress.total > 0 && progress.scanned >= progress.total) || closed),
+        closed,
+    };
 }
 
 /** Reads a photo file into pixels, scaled down so big phone photos stay fast. */

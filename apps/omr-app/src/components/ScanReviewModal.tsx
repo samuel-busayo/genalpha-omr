@@ -161,21 +161,42 @@ export function ScanReviewModal({
 
     const wrongSheetError = scanResult.qrExamMismatch || liveBarcodeMismatch;
 
-    // Check duplicate local grading warning
+    // Check duplicate local or cloud grading warning (ignored when script is rejected for re-scan)
     const alreadyGradedEntry = useMemo(() => {
         const cleanIdent = studentIdentifier.trim().toLowerCase();
         if (!cleanIdent && !selectedStudentId) return null;
-        return (
-            existingSheets.find(
-                (s) =>
-                    s.examId === exam.id &&
-                    ((selectedStudentId && s.studentId === selectedStudentId) ||
-                        (cleanIdent &&
-                            String(s.studentIdentifier || "").trim().toLowerCase() ===
-                            cleanIdent))
-            ) || null
+        const localMatch = existingSheets.find(
+            (s) =>
+                s.examId === exam.id &&
+                ((selectedStudentId && s.studentId === selectedStudentId) ||
+                    (cleanIdent &&
+                        String(s.studentIdentifier || "").trim().toLowerCase() === cleanIdent))
         );
-    }, [exam.id, existingSheets, selectedStudentId, studentIdentifier]);
+        if (localMatch) return localMatch;
+
+        const hasCloudMatch =
+            cleanIdent &&
+            (exam.gradedStudentIdentifiers || []).some(
+                (id) => String(id || "").trim().toLowerCase() === cleanIdent
+            );
+        if (hasCloudMatch) {
+            return {
+                studentName: studentName || studentIdentifier,
+                scannedAt: "",
+                rawScore: null as number | null,
+                totalMarks: exam.totalMarks,
+            };
+        }
+        return null;
+    }, [
+        exam.gradedStudentIdentifiers,
+        exam.id,
+        exam.totalMarks,
+        existingSheets,
+        selectedStudentId,
+        studentIdentifier,
+        studentName,
+    ]);
 
     // Live deterministic scoring & per-question answer-key cross-check
     const liveScore = useMemo(
@@ -437,9 +458,14 @@ export function ScanReviewModal({
                                     <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                                     <div>
                                         Candidate <strong>{alreadyGradedEntry.studentName}</strong>{" "}
-                                        was already graded at{" "}
-                                        {new Date(alreadyGradedEntry.scannedAt).toLocaleTimeString()} (
-                                        {alreadyGradedEntry.rawScore}/{alreadyGradedEntry.totalMarks}). Saving again will flag a server duplicate check unless intentional.
+                                        was already graded
+                                        {alreadyGradedEntry.scannedAt
+                                            ? ` at ${new Date(alreadyGradedEntry.scannedAt).toLocaleTimeString()}`
+                                            : " and uploaded"}
+                                        {alreadyGradedEntry.rawScore !== null
+                                            ? ` (${alreadyGradedEntry.rawScore}/${alreadyGradedEntry.totalMarks})`
+                                            : ""}
+                                        . Saving again will flag a server duplicate check unless this script was rejected by an admin.
                                     </div>
                                 </div>
                             )}

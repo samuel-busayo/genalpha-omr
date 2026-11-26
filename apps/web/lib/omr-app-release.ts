@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.0.8";
+const BUNDLED_OMR_VERSION = "0.0.9";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
   android: 63370324,
-  "windows-exe": 7991269,
-  "windows-msi": 9494528,
+  "windows-exe": 8161999,
+  "windows-msi": 10002432,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.0.8: Adds Windows Desktop (.exe & .msi) with multi-camera selection (USB & wireless) and single/multi-image upload, plus shadow removal, boundary-assisted alignment, HB pencil sensitivity, and Clean View preview.";
+  "GenAlpha OMR v0.0.9: Branded GenAlpha OMR desktop installers & native camera consent, 75vh scanner workspace with Maximize/Reduce & Cancel controls, vertical plain-white OMR sheet bubble grid, and automatic Completed Exam Grading lock with Admin rejection reopening.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

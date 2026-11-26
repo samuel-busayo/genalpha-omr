@@ -17,6 +17,7 @@ import {
     resolveExamPeriodLabels,
 } from "@/lib/omr-sheets";
 import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
+import { syncExamCompletionStatus } from "@/lib/omr-exam-lifecycle";
 import {
     sendExaminerWelcomeEmail,
     sendOmrScriptRejectedEmail,
@@ -325,7 +326,7 @@ export async function getOmrExams() {
                 where: {
                     schoolId,
                     ...(role === "EXAMINER"
-                        ? { status: { in: ["PUBLISHED", "ACTIVE"] } }
+                        ? { status: { in: ["PUBLISHED", "ACTIVE", "COMPLETED"] } }
                         : {}),
                 },
                 orderBy: { createdAt: "desc" },
@@ -1843,6 +1844,17 @@ export async function rejectOmrResultItem(itemId: string, reason: string) {
                     gradedAt: null,
                 },
             });
+
+            await tx.omrExam.updateMany({
+                where: {
+                    id: item.examId,
+                    schoolId,
+                    status: "COMPLETED",
+                },
+                data: {
+                    status: "PUBLISHED",
+                },
+            });
         });
 
         const examinerEmail = item.resultPackage?.examiner?.email;
@@ -1869,8 +1881,10 @@ export async function rejectOmrResultItem(itemId: string, reason: string) {
         }
 
         revalidatePath("/admin/results");
+        revalidatePath("/admin/exams");
         revalidatePath(`/admin/exams/${item.examId}`);
         revalidatePath("/examiner");
+        revalidatePath("/examiner/exams");
         revalidatePath("/examiner/sync");
         revalidatePath(`/examiner/exams/${item.examId}`);
         return { success: true };
@@ -1905,9 +1919,14 @@ export async function verifyOmrResultItem(itemId: string) {
             },
         });
 
+        await syncExamCompletionStatus(db, item.examId, schoolId);
+
         revalidatePath("/admin/results");
+        revalidatePath("/admin/exams");
         revalidatePath(`/admin/exams/${item.examId}`);
         revalidatePath("/examiner");
+        revalidatePath("/examiner/exams");
+        revalidatePath(`/examiner/exams/${item.examId}`);
         revalidatePath("/examiner/sync");
         return { success: true };
     } catch (error: any) {
@@ -2067,8 +2086,6 @@ export async function gradeAndSyncStudentOmrSheet(data: {
             }
         );
 
-        const batchId = `WEB-SYNC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-
         const existingItem = await (db as any).resultItem.findUnique({
             where: {
                 examId_studentIdentifier: {
@@ -2077,6 +2094,15 @@ export async function gradeAndSyncStudentOmrSheet(data: {
                 },
             },
         });
+
+        if (exam.status === "COMPLETED" && existingItem?.status !== "REJECTED") {
+            return {
+                success: false,
+                error: "This examination has completed grading and submission. It is closed for regrading unless an admin rejects a script.",
+            };
+        }
+
+        const batchId = `WEB-SYNC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 
         const resultPkg = await (db as any).resultPackage.create({
             data: {
@@ -2094,8 +2120,8 @@ export async function gradeAndSyncStudentOmrSheet(data: {
             },
         });
 
-        // If an item already exists with different answers, create a ResultConflict
-        if (existingItem) {
+        // If an active (non-rejected) item already exists with different answers, create a ResultConflict
+        if (existingItem && existingItem.status !== "REJECTED") {
             const existingJson = JSON.stringify(existingItem.answers || {});
             const incomingJson = JSON.stringify(data.answers || {});
 
@@ -2159,6 +2185,11 @@ export async function gradeAndSyncStudentOmrSheet(data: {
                 flaggedForReview: scored.flaggedForReview,
                 answers: data.answers,
                 scanMetadata,
+                status: "REVIEWED",
+                rejectionReason: null,
+                rejectedAt: null,
+                rejectedById: null,
+                rejectedByName: null,
                 resultPackageId: resultPkg.id,
             },
             create: {
@@ -2175,6 +2206,7 @@ export async function gradeAndSyncStudentOmrSheet(data: {
                 flaggedForReview: scored.flaggedForReview,
                 answers: data.answers,
                 scanMetadata,
+                status: "REVIEWED",
                 resultPackageId: resultPkg.id,
                 examId: exam.id,
                 schoolId,
@@ -2197,6 +2229,8 @@ export async function gradeAndSyncStudentOmrSheet(data: {
                 gradedAt: new Date(),
             },
         });
+
+        await syncExamCompletionStatus(db, exam.id, schoolId);
 
         revalidatePath(`/admin/exams/${exam.id}`);
         revalidatePath("/admin/results");
@@ -2269,7 +2303,7 @@ export async function getExaminerPortalOverview() {
             (db as any).omrExam.findMany({
                 where: {
                     schoolId,
-                    status: { in: ["PUBLISHED", "ACTIVE"] },
+                    status: { in: ["PUBLISHED", "ACTIVE", "COMPLETED"] },
                 },
                 orderBy: { createdAt: "desc" },
                 include: {
@@ -2391,7 +2425,13 @@ export async function getExaminerPortalOverview() {
         // Pre-index metrics by examId
         const resultStatsByExam = new Map<
             string,
-            { graded: number; flagged: number; passed: number; lastResultAt: string | null }
+            {
+                graded: number;
+                rejected: number;
+                flagged: number;
+                passed: number;
+                lastResultAt: string | null;
+            }
         >();
         const examPassThreshold = new Map<string, number>();
         for (const ex of exams) {
@@ -2401,14 +2441,19 @@ export async function getExaminerPortalOverview() {
         for (const ri of resultItems) {
             const curr = resultStatsByExam.get(ri.examId) || {
                 graded: 0,
+                rejected: 0,
                 flagged: 0,
                 passed: 0,
                 lastResultAt: null,
             };
-            curr.graded += 1;
-            if (ri.flaggedForReview) curr.flagged += 1;
-            const passThreshold = examPassThreshold.get(ri.examId) ?? 50;
-            if (Number(ri.percentage) >= passThreshold) curr.passed += 1;
+            if (ri.status === "REJECTED") {
+                curr.rejected += 1;
+            } else {
+                curr.graded += 1;
+                if (ri.flaggedForReview) curr.flagged += 1;
+                const passThreshold = examPassThreshold.get(ri.examId) ?? 50;
+                if (Number(ri.percentage) >= passThreshold) curr.passed += 1;
+            }
             const ts = ri.updatedAt ? ri.updatedAt.toISOString() : null;
             if (ts && (!curr.lastResultAt || ts > curr.lastResultAt)) {
                 curr.lastResultAt = ts;
@@ -2489,6 +2534,7 @@ export async function getExaminerPortalOverview() {
 
             const rStats = resultStatsByExam.get(e.id) || {
                 graded: 0,
+                rejected: 0,
                 flagged: 0,
                 passed: 0,
                 lastResultAt: null,
@@ -2544,6 +2590,8 @@ export async function getExaminerPortalOverview() {
                       }
                     : null,
                 gradedSheetsCount: rStats.graded,
+                rejectedSheetsCount: rStats.rejected,
+                gradingClosed: e.status === "COMPLETED" && rStats.rejected === 0,
                 flaggedSheetsCount: rStats.flagged,
                 passedSheetsCount: rStats.passed,
                 lastResultAt: rStats.lastResultAt,
@@ -2689,7 +2737,7 @@ export async function getExaminerExamDetail(examId: string) {
                     id: examId,
                     schoolId,
                     ...(role === "EXAMINER"
-                        ? { status: { in: ["PUBLISHED", "ACTIVE"] } }
+                        ? { status: { in: ["PUBLISHED", "ACTIVE", "COMPLETED"] } }
                         : {}),
                 },
                 include: {
@@ -2876,6 +2924,8 @@ export async function getExaminerExamDetail(examId: string) {
                     wrongCount: ri.wrongCount,
                     blankCount: ri.blankCount,
                     invalidCount: ri.invalidCount,
+                    status: ri.status || "REVIEWED",
+                    rejectionReason: ri.rejectionReason || null,
                     flaggedForReview: Boolean(ri.flaggedForReview),
                     confidence: ri.confidence,
                     scanMetadata: ri.scanMetadata || {},

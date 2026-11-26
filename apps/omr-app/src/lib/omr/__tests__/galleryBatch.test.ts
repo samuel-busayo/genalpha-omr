@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessedOmrSheetResult } from "../OmrVisionPipeline";
-import { classifyScanForBatch, computeScanProgress } from "../galleryBatch";
+import {
+    classifyScanForBatch,
+    computeExamLifecycleState,
+    computeScanProgress,
+} from "../galleryBatch";
 
 const exam = {
     id: "exam-1",
@@ -136,6 +140,71 @@ describe("computeScanProgress", () => {
 
     it("is never complete for an exam with no students", () => {
         expect(computeScanProgress({ id: "x", students: [] }, []).complete).toBe(false);
+    });
+
+    it("merges cloud-graded identifiers and re-allows admin-rejected scripts", () => {
+        const cloudExam = {
+            ...exam,
+            gradedStudentIdentifiers: ["ADM/001", "ADM/002", "ADM/003"],
+        };
+        expect(computeScanProgress(cloudExam, [], []).complete).toBe(true);
+        // Admin rejected ADM/002 -> drops back to incomplete and permits batch re-scan
+        const rejectedList = [{ examId: "exam-1", studentIdentifier: "ADM/002" }];
+        expect(computeScanProgress(cloudExam, [], rejectedList)).toEqual({
+            scanned: 2,
+            total: 3,
+            complete: false,
+        });
+        const decisionBlocked = classifyScanForBatch(scan({ detectedStudentIdentifier: "ADM/001" }), cloudExam, [], new Set(), rejectedList);
+        expect(decisionBlocked.kind).toBe("review");
+        const decisionAllowed = classifyScanForBatch(
+            scan({ detectedBarcode: undefined, detectedStudentIdentifier: "ADM/002" }),
+            cloudExam,
+            [{ examId: "exam-1", studentId: "s2", studentIdentifier: "ADM/002", synced: true } as any],
+            new Set(),
+            rejectedList
+        );
+        expect(decisionAllowed.kind).toBe("ready");
+    });
+});
+
+describe("computeExamLifecycleState", () => {
+    it("moves an exam to closed after full grading and upload, and reopens on admin rejection", () => {
+        const baseExam = {
+            ...exam,
+            status: "PUBLISHED",
+            gradedSheetsCount: 0,
+            gradedStudentIdentifiers: [] as string[],
+            rejectedScriptsCount: 0,
+            gradingClosed: false,
+        };
+        // All 3 scanned offline, not yet uploaded -> stays open
+        const offlineAll = [
+            { examId: "exam-1", studentId: "s1", studentIdentifier: "ADM/001", synced: false },
+            { examId: "exam-1", studentId: "s2", studentIdentifier: "ADM/002", synced: false },
+            { examId: "exam-1", studentId: "s3", studentIdentifier: "ADM/003", synced: false },
+        ];
+        const pendingState = computeExamLifecycleState(baseExam, offlineAll, []);
+        expect(pendingState.complete).toBe(true);
+        expect(pendingState.closed).toBe(false);
+
+        // Submitted & synced -> closes and moves to Completed Exam Grading
+        const uploadedAll = offlineAll.map((s) => ({ ...s, synced: true }));
+        const closedState = computeExamLifecycleState(
+            { ...baseExam, status: "COMPLETED", gradingClosed: true },
+            uploadedAll,
+            []
+        );
+        expect(closedState.closed).toBe(true);
+
+        // Admin rejects 1 script -> reopens immediately
+        const reopenedState = computeExamLifecycleState(
+            { ...baseExam, status: "PUBLISHED", rejectedScriptsCount: 1, gradingClosed: false },
+            uploadedAll,
+            [{ examId: "exam-1", studentIdentifier: "ADM/002" }]
+        );
+        expect(reopenedState.closed).toBe(false);
+        expect(reopenedState.rejectedRemaining).toBe(1);
     });
 });
 

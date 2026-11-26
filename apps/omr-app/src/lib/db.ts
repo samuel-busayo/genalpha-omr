@@ -98,12 +98,27 @@ async function initSchema(db: SqlDbHandle) {
             layout_config_json TEXT,
             grade_rules_json TEXT,
             graded_sheets_count INTEGER DEFAULT 0,
+            graded_student_identifiers_json TEXT,
+            rejected_scripts_count INTEGER DEFAULT 0,
+            grading_closed INTEGER DEFAULT 0,
             package_version INTEGER DEFAULT 1,
             package_hash TEXT,
             signature TEXT,
             updated_at TEXT NOT NULL
         );
     `);
+
+    for (const columnDef of [
+        "graded_student_identifiers_json TEXT",
+        "rejected_scripts_count INTEGER DEFAULT 0",
+        "grading_closed INTEGER DEFAULT 0",
+    ]) {
+        try {
+            await db.execute(`ALTER TABLE exams ADD COLUMN ${columnDef}`);
+        } catch {
+            // Column already exists
+        }
+    }
 
     await db.execute(`
         CREATE TABLE IF NOT EXISTS exam_candidates (
@@ -558,8 +573,8 @@ export async function upsertExamPackages(
     for (const pkg of packages) {
         await db.execute(
             `INSERT OR REPLACE INTO exams
-            (id, school_id, exam_code, title, status, marking_mode, assignment_scope, is_assigned_to_me, assigned_examiner_id, assigned_examiner_name, session_name, term_name, duration_minutes, subject_name, subject_code, class_name, class_arm_name, total_questions, options_count, total_marks, passing_score, scoring_type, negative_mark_value, multiple_bubble_rule, unanswered_rule, answer_key_json, layout_config_json, grade_rules_json, graded_sheets_count, package_version, package_hash, signature, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, school_id, exam_code, title, status, marking_mode, assignment_scope, is_assigned_to_me, assigned_examiner_id, assigned_examiner_name, session_name, term_name, duration_minutes, subject_name, subject_code, class_name, class_arm_name, total_questions, options_count, total_marks, passing_score, scoring_type, negative_mark_value, multiple_bubble_rule, unanswered_rule, answer_key_json, layout_config_json, grade_rules_json, graded_sheets_count, graded_student_identifiers_json, rejected_scripts_count, grading_closed, package_version, package_hash, signature, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 pkg.id,
                 schoolId,
@@ -590,6 +605,9 @@ export async function upsertExamPackages(
                 JSON.stringify(pkg.layoutConfig || {}),
                 JSON.stringify(pkg.gradeRules || []),
                 pkg.gradedSheetsCount || 0,
+                JSON.stringify(pkg.gradedStudentIdentifiers || []),
+                pkg.rejectedScriptsCount || 0,
+                pkg.gradingClosed ? 1 : 0,
                 pkg.packageVersion || 1,
                 pkg.packageHash || "",
                 pkg.signature || "",
@@ -703,6 +721,9 @@ export async function loadExamPackages(schoolId: string): Promise<OmrExamPackage
         layoutConfig: safeJsonParse(r.layout_config_json, {}),
         gradeRules: safeJsonParse(r.grade_rules_json, []),
         gradedSheetsCount: Number(r.graded_sheets_count || 0),
+        gradedStudentIdentifiers: safeJsonParse<string[]>(r.graded_student_identifiers_json, []),
+        rejectedScriptsCount: Number(r.rejected_scripts_count || 0),
+        gradingClosed: Boolean(r.grading_closed),
         packageVersion: Number(r.package_version || 1),
         packageHash: String(r.package_hash || ""),
         signature: String(r.signature || ""),

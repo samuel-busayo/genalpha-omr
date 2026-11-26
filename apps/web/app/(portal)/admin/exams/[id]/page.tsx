@@ -1287,24 +1287,22 @@ export default function OmrExamDetailPage() {
                                     </span>
                                 </div>
 
-                                {/* Adaptive Bubble Columns */}
+                                {/* Adaptive Bubble Columns (vertical flow, plain white background) */}
                                 <div
                                     className={`flex-1 grid ${htmlGrid.gridGapClass}`}
                                     style={{
                                         gridTemplateColumns: `repeat(${htmlGrid.columns}, minmax(0, 1fr))`,
                                         gridTemplateRows: `repeat(${htmlGrid.rows}, minmax(26px, 1fr))`,
+                                        gridAutoFlow: "column",
                                     }}
                                 >
                                     {questions.map((qNum) => (
                                         <div
                                             key={qNum}
-                                            className={`flex items-center justify-between border-b ${htmlGrid.cellPaddingClass}`}
+                                            className={`flex items-center justify-between border-b bg-white ${htmlGrid.cellPaddingClass}`}
                                             style={{
                                                 borderColor: hexWithAlpha(sheetPrimary, "22"),
-                                                backgroundColor:
-                                                    qNum % 2 === 0
-                                                        ? hexWithAlpha(sheetPrimary, "06")
-                                                        : "#FFFFFF",
+                                                backgroundColor: "#FFFFFF",
                                             }}
                                         >
                                             <span

@@ -5,6 +5,7 @@ import {
     FlashlightOff,
     ImagePlus,
     Maximize2,
+    Minimize2,
     RefreshCw,
     ScanLine,
     Video,
@@ -96,6 +97,15 @@ export function ScannerCamera({
 
     const [streamNonce, setStreamNonce] = useState(0);
     const [isRefreshingDevices, setIsRefreshingDevices] = useState(false);
+    const [isMaximized, setIsMaximized] = useState(false);
+    const [desktopCameraConsent, setDesktopCameraConsent] = useState<boolean>(() => {
+        if (!isDesktop || typeof window === "undefined") return true;
+        try {
+            return window.localStorage.getItem("omr_desktop_camera_allowed") === "1";
+        } catch {
+            return false;
+        }
+    });
 
     const [cameraReady, setCameraReady] = useState(false);
     const [cameraError, setCameraError] = useState<string | null>(null);
@@ -443,6 +453,11 @@ export function ScannerCamera({
 
     // Camera stream lifecycle (restarts cleanly when chosen camera changes)
     useEffect(() => {
+        if (isDesktop && !desktopCameraConsent) {
+            setCameraReady(false);
+            setCameraError(null);
+            return;
+        }
         let cancelled = false;
 
         async function startCamera() {
@@ -585,7 +600,21 @@ export function ScannerCamera({
             streamRef.current?.getTracks().forEach((t) => t.stop());
             streamRef.current = null;
         };
-    }, [isDesktop, selectedDeviceId, streamNonce, syncConnectedCameraList]);
+    }, [desktopCameraConsent, isDesktop, selectedDeviceId, streamNonce, syncConnectedCameraList]);
+
+    const handleAllowDesktopCamera = () => {
+        try {
+            window.localStorage.setItem("omr_desktop_camera_allowed", "1");
+        } catch {
+            // Ignore localStorage restrictions
+        }
+        setDesktopCameraConsent(true);
+        setStreamNonce((n) => n + 1);
+    };
+
+    const handleToggleMaximize = useCallback(() => {
+        setIsMaximized((prev) => !prev);
+    }, []);
 
     // Live frame corner probe loop (runs every 280ms when camera is active)
     useEffect(() => {
@@ -712,11 +741,19 @@ export function ScannerCamera({
         torchSupported,
     ]);
 
-    // Desktop spacebar capture shortcut
+    // Desktop keyboard shortcuts (Spacebar capture, Escape reduces maximized view or cancels)
     useEffect(() => {
-        if (!isDesktop || !cameraReady) return;
+        if (!isDesktop) return;
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.code !== "Space") return;
+            if (e.code === "Escape") {
+                if (isMaximized) {
+                    setIsMaximized(false);
+                } else {
+                    onClose();
+                }
+                return;
+            }
+            if (!cameraReady || !desktopCameraConsent || e.code !== "Space") return;
             const target = e.target as HTMLElement | null;
             const tag = target?.tagName?.toLowerCase();
             if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button") {
@@ -727,7 +764,7 @@ export function ScannerCamera({
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [cameraReady, captureAndProcessFrame, isDesktop]);
+    }, [cameraReady, captureAndProcessFrame, desktopCameraConsent, isDesktop, isMaximized, onClose]);
 
     const handleSelectCamera = (nextId: string) => {
         const chosen = cameraDevices.find((d) => d.deviceId === nextId);
@@ -857,16 +894,22 @@ export function ScannerCamera({
         onGalleryFiles(files);
     };
 
-    const outerContainerClass =
-        variant === "embedded"
-            ? "rounded-3xl overflow-hidden border border-slate-200 bg-slate-950 text-white flex flex-col h-[580px] xl:h-[650px] shadow-sm"
-            : "fixed inset-0 z-50 bg-slate-950 text-white flex flex-col";
+    const isDesktopModal = isDesktop && variant === "modal";
+    const outerContainerClass = isMaximized
+        ? "fixed inset-3 z-50 rounded-3xl overflow-hidden border border-white/15 bg-slate-950 text-white flex flex-col shadow-2xl"
+        : isDesktop && variant === "embedded"
+          ? "rounded-3xl overflow-hidden border border-slate-200 bg-slate-950 text-white flex flex-col h-[75vh] min-h-[420px] shadow-sm"
+          : isDesktopModal
+            ? "w-full max-w-5xl h-[75vh] min-h-[420px] rounded-3xl overflow-hidden border border-white/15 bg-slate-950 text-white flex flex-col shadow-2xl"
+            : variant === "embedded"
+              ? "rounded-3xl overflow-hidden border border-slate-200 bg-slate-950 text-white flex flex-col h-[75vh] min-h-[420px] shadow-sm"
+              : "fixed inset-0 z-50 bg-slate-950 text-white flex flex-col";
 
-    return (
+    const scannerDialog = (
         <div className={outerContainerClass}>
             {/* Top HUD Bar */}
             <div
-                className={`px-4 py-3 bg-slate-950/90 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 ${variant === "modal" ? "pt-[max(0.75rem,env(safe-area-inset-top))]" : ""}`}
+                className={`px-4 py-3 bg-slate-950/90 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 ${variant === "modal" && !isDesktop ? "pt-[max(0.75rem,env(safe-area-inset-top))]" : ""}`}
             >
                 <div className="min-w-0">
                     <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
@@ -922,26 +965,56 @@ export function ScannerCamera({
                         </button>
                     )}
 
-                    {variant === "embedded" && onExpandFullscreen && (
+                    {(isDesktop || (variant === "embedded" && onExpandFullscreen)) && (
                         <button
                             type="button"
-                            onClick={onExpandFullscreen}
-                            aria-label="Fullscreen Camera"
-                            title="Fullscreen Camera"
-                            className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                            onClick={
+                                isDesktop || !onExpandFullscreen
+                                    ? handleToggleMaximize
+                                    : onExpandFullscreen
+                            }
+                            aria-label={
+                                isMaximized
+                                    ? "Reduce scanner to initial 75% height"
+                                    : "Maximize scanner"
+                            }
+                            title={
+                                isMaximized
+                                    ? "Reduce back to 75% screen height"
+                                    : "Maximize scanner"
+                            }
+                            className={`h-8 px-2.5 rounded-lg border text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors ${isMaximized
+                                ? "bg-primary text-white border-primary"
+                                : "bg-white/10 hover:bg-white/20 text-slate-200 border-white/15"
+                                }`}
                         >
-                            <Maximize2 className="h-3.5 w-3.5" />
+                            {isMaximized ? (
+                                <>
+                                    <Minimize2 className="h-3.5 w-3.5" />
+                                    <span>Reduce</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Maximize2 className="h-3.5 w-3.5" />
+                                    <span>Maximize</span>
+                                </>
+                            )}
                         </button>
                     )}
 
-                    {variant === "modal" && (
+                    {(isDesktop || variant === "modal") && (
                         <button
                             type="button"
                             onClick={onClose}
-                            aria-label="Close Camera"
-                            className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                            aria-label={isDesktop ? "Cancel Scanning" : "Close Camera"}
+                            title={isDesktop ? "Cancel Scanning" : "Close Camera"}
+                            className={`h-8 rounded-lg border flex items-center justify-center gap-1.5 transition-colors ${isDesktop
+                                ? "px-2.5 bg-rose-500/15 hover:bg-rose-500/25 border-rose-400/30 text-rose-200 text-[10px] font-black uppercase tracking-wider"
+                                : "w-8 bg-white/10 hover:bg-white/20 border-white/15 text-white"
+                                }`}
                         >
-                            <X className="h-4 w-4" />
+                            <X className="h-3.5 w-3.5" />
+                            {isDesktop && <span className="hidden sm:inline">Cancel</span>}
                         </button>
                     )}
                 </div>
@@ -1030,7 +1103,44 @@ export function ScannerCamera({
                     </div>
                 )}
 
-                {cameraError ? (
+                {isDesktop && !desktopCameraConsent ? (
+                    <div className="p-6 max-w-md w-full mx-4 rounded-3xl bg-slate-900/95 border border-white/15 text-center space-y-4 shadow-2xl">
+                        <div className="mx-auto h-16 w-16 rounded-2xl bg-white p-2 flex items-center justify-center shadow-sm">
+                            <img
+                                src="/icon.png"
+                                alt="GenAlpha OMR Logo"
+                                className="h-full w-full object-contain"
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <div className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                                GenAlpha OMR Desktop
+                            </div>
+                            <h3 className="text-base font-black text-white">
+                                Camera Access Permission
+                            </h3>
+                            <p className="text-xs text-slate-300 leading-relaxed">
+                                Allow GenAlpha OMR to access your connected USB webcam or wireless camera to scan answer sheets. You can also upload sheet images below without camera access.
+                            </p>
+                        </div>
+                        <div className="flex items-center justify-center gap-2.5 pt-1">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-slate-200"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleAllowDesktopCamera}
+                                className="h-10 px-5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-black uppercase tracking-wider shadow-lg"
+                            >
+                                Allow Camera
+                            </button>
+                        </div>
+                    </div>
+                ) : cameraError ? (
                     <div className="p-6 max-w-sm text-center space-y-4">
                         <div className="mx-auto h-14 w-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
                             <AlertCircle className="h-7 w-7 text-amber-400" />
@@ -1106,9 +1216,9 @@ export function ScannerCamera({
 
             {/* Bottom Shutter & File Upload Bar (single or multi image files, strictly no folders) */}
             <div
-                className={`px-4 py-3.5 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3 shrink-0 ${variant === "modal" ? "pb-[max(1rem,env(safe-area-inset-bottom))]" : ""}`}
+                className={`px-4 py-3 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-2.5 shrink-0 ${variant === "modal" && !isDesktop ? "pb-[max(1rem,env(safe-area-inset-bottom))]" : ""}`}
             >
-                <label className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0">
+                <label className="h-10 sm:h-11 px-3.5 sm:px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0">
                     <ImagePlus className="h-4 w-4 text-slate-200" />
                     <span>{isDesktop ? "Upload Image(s)" : "Upload from Gallery"}</span>
                     <input
@@ -1123,25 +1233,47 @@ export function ScannerCamera({
                     />
                 </label>
 
-                <button
-                    type="button"
-                    disabled={isProcessing || !cameraReady}
-                    onClick={() => captureAndProcessFrame(true)}
-                    className={`flex-1 max-w-[280px] h-11 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
-                        ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
-                        : "bg-primary hover:bg-primary/90"
-                        }`}
-                >
-                    <Camera className="h-4 w-4 shrink-0" />
-                    <span>
-                        {isProcessing
-                            ? "Grading Sheet..."
-                            : isDesktop
-                                ? "Scan & Grade (Space)"
-                                : "Scan & Grade"}
-                    </span>
-                </button>
+                <div className="flex items-center gap-2 flex-1 justify-end">
+                    {isDesktop && (
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="h-10 sm:h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-slate-200 shrink-0"
+                        >
+                            Cancel
+                        </button>
+                    )}
+
+                    <button
+                        type="button"
+                        disabled={isProcessing || !cameraReady}
+                        onClick={() => captureAndProcessFrame(true)}
+                        className={`flex-1 max-w-[260px] h-10 sm:h-11 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
+                            ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
+                            : "bg-primary hover:bg-primary/90"
+                            }`}
+                    >
+                        <Camera className="h-4 w-4 shrink-0" />
+                        <span>
+                            {isProcessing
+                                ? "Grading Sheet..."
+                                : isDesktop
+                                    ? "Scan & Grade (Space)"
+                                    : "Scan & Grade"}
+                        </span>
+                    </button>
+                </div>
             </div>
         </div>
     );
+
+    if (isDesktopModal && !isMaximized) {
+        return (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+                {scannerDialog}
+            </div>
+        );
+    }
+
+    return scannerDialog;
 }

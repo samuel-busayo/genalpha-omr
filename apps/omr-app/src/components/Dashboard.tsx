@@ -53,9 +53,14 @@ import {
     recordOfflineGradedSheet,
     syncOmrPackages,
 } from "../lib/omrSync";
+import { completeExamGradingOnServer } from "../lib/omrSync";
 import { OmrExamPackage, gradeCandidateOmrSheet } from "../lib/omr/ScoringEngine";
 import type { ExpectedExamHint, ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
-import { SaveSheetParams, computeScanProgress } from "../lib/omr/galleryBatch";
+import {
+    ExamLifecycleState,
+    SaveSheetParams,
+    computeExamLifecycleState,
+} from "../lib/omr/galleryBatch";
 import { QuestionAnalysisGrid } from "./QuestionAnalysisGrid";
 import { ScannerCamera } from "./ScannerCamera";
 import { ScanReviewModal } from "./ScanReviewModal";
@@ -72,7 +77,7 @@ interface DashboardProps {
 }
 
 type BottomTab = "exams" | "scan" | "queue" | "profile";
-type ExamScopeFilter = "ALL" | "ASSIGNED_TO_YOU" | "OPEN_CAMPUS";
+type ExamScopeFilter = "ALL" | "ASSIGNED_TO_YOU" | "OPEN_CAMPUS" | "COMPLETED";
 type QueueFilter = "PENDING" | "SYNCED" | "REJECTED" | "CLOUD";
 
 function playRejectionChime() {
@@ -128,7 +133,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.8");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.9");
     const [runtimePlatform, setRuntimePlatform] = useState<string>(() =>
         typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
             ? "windows"
@@ -235,6 +240,9 @@ export function Dashboard({
 
             const freshExams = await syncOmrPackages(examiner.schoolId);
             setExams(freshExams);
+            setSelectedExam((prev) =>
+                prev ? freshExams.find((e) => e.id === prev.id) || null : null
+            );
 
             const [updatedSheets, cloudState] = await Promise.all([
                 getLocalGradedSheets(examiner.schoolId),
@@ -342,19 +350,58 @@ export function Dashboard({
     const pendingSheets = useMemo(() => sheets.filter((s) => !s.synced), [sheets]);
     const syncedSheets = useMemo(() => sheets.filter((s) => s.synced), [sheets]);
 
-    const scanProgressByExam = useMemo(() => {
-        const map = new Map<string, { scanned: number; total: number; complete: boolean }>();
+    const examLifecycleByExam = useMemo(() => {
+        const map = new Map<string, ExamLifecycleState>();
         for (const exam of exams) {
-            map.set(exam.id, computeScanProgress(exam, sheets, rejectedSheets));
+            map.set(exam.id, computeExamLifecycleState(exam, sheets, rejectedSheets));
         }
         return map;
     }, [exams, sheets, rejectedSheets]);
 
+    const scanProgressByExam = useMemo(() => {
+        const map = new Map<string, { scanned: number; total: number; complete: boolean }>();
+        for (const [id, st] of examLifecycleByExam.entries()) {
+            map.set(id, { scanned: st.scanned, total: st.total, complete: st.complete });
+        }
+        return map;
+    }, [examLifecycleByExam]);
+
+    const examScopeCounts = useMemo(() => {
+        let allActive = 0;
+        let assignedActive = 0;
+        let openActive = 0;
+        let completed = 0;
+        for (const exam of exams) {
+            const closed = Boolean(examLifecycleByExam.get(exam.id)?.closed);
+            if (closed) {
+                completed += 1;
+            } else {
+                allActive += 1;
+                if (exam.isAssignedToMe) assignedActive += 1;
+                if (exam.assignmentScope === "OPEN_CAMPUS") openActive += 1;
+            }
+        }
+        return {
+            ALL: allActive,
+            ASSIGNED_TO_YOU: assignedActive,
+            OPEN_CAMPUS: openActive,
+            COMPLETED: completed,
+        };
+    }, [exams, examLifecycleByExam]);
+
     const filteredExams = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         return exams.filter((e) => {
-            if (scopeFilter === "ASSIGNED_TO_YOU" && !e.isAssignedToMe) return false;
-            if (scopeFilter === "OPEN_CAMPUS" && e.assignmentScope !== "OPEN_CAMPUS") return false;
+            const closed = Boolean(examLifecycleByExam.get(e.id)?.closed);
+            if (scopeFilter === "COMPLETED") {
+                if (!closed) return false;
+            } else {
+                if (closed) return false;
+                if (scopeFilter === "ASSIGNED_TO_YOU" && !e.isAssignedToMe) return false;
+                if (scopeFilter === "OPEN_CAMPUS" && e.assignmentScope !== "OPEN_CAMPUS") {
+                    return false;
+                }
+            }
             if (!q) return true;
             return (
                 e.title.toLowerCase().includes(q) ||
@@ -363,9 +410,22 @@ export function Dashboard({
                 e.className.toLowerCase().includes(q)
             );
         });
-    }, [exams, scopeFilter, searchQuery]);
+    }, [exams, scopeFilter, searchQuery, examLifecycleByExam]);
+
+    const activeSelectableExams = useMemo(
+        () => exams.filter((e) => !examLifecycleByExam.get(e.id)?.closed),
+        [exams, examLifecycleByExam]
+    );
 
     const openExamForScanning = (exam: OmrExamPackage) => {
+        const lifecycle = examLifecycleByExam.get(exam.id);
+        if (lifecycle?.closed) {
+            setBannerMsg({
+                text: `Grading for ${exam.examCode} is already completed and submitted. It is locked unless an admin rejects a script for re-scanning.`,
+                tone: "warn",
+            });
+            return;
+        }
         setSelectedExam(exam);
         setActiveTab("scan");
         setSheetBarcodeInput("");
@@ -375,6 +435,71 @@ export function Dashboard({
         setStudentIdentifier("");
         setStudentName("");
         setBubbleAnswers({});
+    };
+
+    const handleFinishExamGrading = async (exam: OmrExamPackage) => {
+        if (isSyncing) return;
+        const lifecycle = examLifecycleByExam.get(exam.id);
+        if (lifecycle && lifecycle.rejectedRemaining > 0) {
+            setBannerMsg({
+                text: `Re-scan and upload all ${lifecycle.rejectedRemaining} admin-rejected script(s) before finishing grading.`,
+                tone: "warn",
+            });
+            return;
+        }
+        if (!isOnline) {
+            setBannerMsg({
+                text: "Connect to the internet to finalize and submit exam grading.",
+                tone: "warn",
+            });
+            return;
+        }
+
+        setIsSyncing(true);
+        try {
+            if ((lifecycle?.pendingUploadCount || 0) > 0) {
+                const pushRes = await pushPendingOmrResults(examiner.schoolId, examiner.userId);
+                if (pushRes.failedCount > 0) {
+                    setBannerMsg({
+                        text:
+                            pushRes.errorMessage ||
+                            "Upload pending scripts before finishing exam grading.",
+                        tone: "error",
+                    });
+                    return;
+                }
+            }
+
+            const res = await completeExamGradingOnServer(examiner.schoolId, exam.id);
+            if (!res.ok) {
+                setBannerMsg({
+                    text: res.error || "Could not finalize exam grading.",
+                    tone: "error",
+                });
+                return;
+            }
+
+            const freshExams = await syncOmrPackages(examiner.schoolId);
+            setExams(freshExams);
+            const [updatedSheets, cloudState] = await Promise.all([
+                getLocalGradedSheets(examiner.schoolId),
+                fetchCloudExaminerState(examiner.schoolId, examiner.userId),
+            ]);
+            setSheets(updatedSheets);
+            setCloudHistory(cloudState.packages);
+            setRejectedSheets(cloudState.rejectedItems);
+            prevRejectedIdsRef.current = new Set(cloudState.rejectedItems.map((r) => r.id));
+
+            setSelectedExam(null);
+            setActiveTab("exams");
+            setScopeFilter("COMPLETED");
+            setBannerMsg({
+                text: `${exam.examCode} finalized and moved to Completed Exam Grading. Regrading is locked unless an admin rejects a script.`,
+                tone: "success",
+            });
+        } finally {
+            setIsSyncing(false);
+        }
     };
 
     const openRejectedQueue = () => {
@@ -466,6 +591,15 @@ export function Dashboard({
         pushNow: boolean
     ) => {
         if (!selectedExam) return;
+        const lifecycle = examLifecycleByExam.get(selectedExam.id);
+        if (lifecycle?.closed) {
+            setBannerMsg({
+                text: `Grading for ${selectedExam.examCode} is completed and closed. Regrading is only allowed if an admin rejects a script.`,
+                tone: "warn",
+            });
+            setPendingReviewScan(null);
+            return;
+        }
 
         const scored = gradeCandidateOmrSheet(params.answers, selectedExam);
         const newSheet: LocalGradedSheetRecord = {
@@ -534,11 +668,32 @@ export function Dashboard({
             const latestSaved = refreshed.find((r) => r.id === newSheet.id);
             if (latestSaved) setLastGradedSheet(latestSaved);
 
+            let examClosedNow = false;
+            if (pushRes.syncedCount > 0) {
+                try {
+                    const freshExams = await syncOmrPackages(examiner.schoolId);
+                    setExams(freshExams);
+                    const updatedExam = freshExams.find((e) => e.id === selectedExam.id) || null;
+                    if (updatedExam) {
+                        setSelectedExam(updatedExam);
+                        examClosedNow = computeExamLifecycleState(
+                            updatedExam,
+                            refreshed,
+                            postPushRejected
+                        ).closed;
+                    }
+                } catch {
+                    // Keep cached exam packages if post-upload refresh fails
+                }
+            }
+
             const statusLabel =
                 pushRes.conflictsCount > 0
                     ? "Flagged duplicate check!"
                     : pushRes.syncedCount > 0
-                        ? "Uploaded to portal!"
+                        ? examClosedNow
+                            ? "Uploaded — Exam grading completed & closed!"
+                            : "Uploaded to portal!"
                         : pushRes.failedCount > 0
                             ? `Upload queued (${pushRes.errorMessage || "retry in Queue"})`
                             : "Saved locally (queued for retry)";
@@ -583,6 +738,18 @@ export function Dashboard({
         setSheets(refreshed);
         setRejectedSheets(postPushRejected);
         prevRejectedIdsRef.current = new Set(postPushRejected.map((r) => r.id));
+
+        if (pushRes.syncedCount > 0) {
+            try {
+                const freshExams = await syncOmrPackages(examiner.schoolId);
+                setExams(freshExams);
+                setSelectedExam((prev) =>
+                    prev ? freshExams.find((e) => e.id === prev.id) || null : null
+                );
+            } catch {
+                // Keep existing state if exam package refresh fails
+            }
+        }
 
         const problems = pushRes.failedCount + pushRes.conflictsCount;
         setBannerMsg({
@@ -692,10 +859,15 @@ export function Dashboard({
         { id: "profile", label: "Settings", icon: Settings, badge: 0 },
     ] as const;
 
+    const selectedExamLifecycle = selectedExam
+        ? examLifecycleByExam.get(selectedExam.id)
+        : undefined;
+
     const showEmbeddedDesktopScanner =
         isWideDesktop &&
         activeTab === "scan" &&
         Boolean(selectedExam) &&
+        !selectedExamLifecycle?.closed &&
         !showCamera &&
         !galleryFiles &&
         !pendingReviewScan;
@@ -947,24 +1119,35 @@ export function Dashboard({
                                     />
                                 </div>
 
-                                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1">
+                                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1 flex-wrap">
                                     {(
                                         [
-                                            ["ALL", "All"],
+                                            ["ALL", "Active Exams"],
                                             ["ASSIGNED_TO_YOU", "Assigned to Me"],
                                             ["OPEN_CAMPUS", "Open to All"],
+                                            ["COMPLETED", "Completed Exam Grading"],
                                         ] as const
                                     ).map(([key, label]) => (
                                         <button
                                             key={key}
                                             type="button"
                                             onClick={() => setScopeFilter(key)}
-                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${scopeFilter === key
-                                                ? "bg-primary text-white"
+                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1.5 ${scopeFilter === key
+                                                ? key === "COMPLETED"
+                                                    ? "bg-purple-700 text-white"
+                                                    : "bg-primary text-white"
                                                 : "text-slate-600 hover:bg-slate-100"
                                                 }`}
                                         >
-                                            {label}
+                                            <span>{label}</span>
+                                            <span
+                                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${scopeFilter === key
+                                                    ? "bg-white/20 text-white"
+                                                    : "bg-slate-100 text-slate-600"
+                                                    }`}
+                                            >
+                                                {examScopeCounts[key]}
+                                            </span>
                                         </button>
                                     ))}
                                 </div>
@@ -976,12 +1159,16 @@ export function Dashboard({
                                     <h3 className="text-sm font-black text-slate-900">
                                         {exams.length === 0
                                             ? "No Exams Downloaded Yet"
-                                            : "No Exams Match Your Search"}
+                                            : scopeFilter === "COMPLETED"
+                                              ? "No Completed Exam Grading Yet"
+                                              : "No Active Exams Match This Filter"}
                                     </h3>
                                     <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
                                         {exams.length === 0
                                             ? "Tap below to download your school's published exams and student list so you can scan answer sheets offline."
-                                            : "Clear your search or switch the filter above to see more exams."}
+                                            : scopeFilter === "COMPLETED"
+                                              ? "Submitted and finalized exams will appear under Completed Exam Grading unless reopened by an admin script rejection."
+                                              : "Clear your search or switch between Active Exams and Completed Exam Grading above."}
                                     </p>
                                     {exams.length === 0 && (
                                         <button
@@ -997,10 +1184,19 @@ export function Dashboard({
                                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                                     {filteredExams.map((exam) => {
                                         const progress = scanProgressByExam.get(exam.id);
+                                        const lifecycle = examLifecycleByExam.get(exam.id);
+                                        const isClosed = Boolean(lifecycle?.closed);
+                                        const rejectedLeft = lifecycle?.rejectedRemaining || 0;
                                         return (
                                             <div
                                                 key={exam.id}
-                                                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs"
+                                                className={`bg-white rounded-2xl border p-4 space-y-3 shadow-xs ${
+                                                    isClosed
+                                                        ? "border-purple-200 bg-purple-50/20"
+                                                        : rejectedLeft > 0
+                                                          ? "border-rose-300"
+                                                          : "border-slate-200"
+                                                }`}
                                             >
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0">
@@ -1021,12 +1217,24 @@ export function Dashboard({
                                                                     Assigned to You
                                                                 </span>
                                                             )}
-                                                            {progress?.complete && (
-                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase">
-                                                                    <CheckCircle2 className="h-3 w-3" />
-                                                                    Scanning Completed
+                                                            {rejectedLeft > 0 && (
+                                                                <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black uppercase">
+                                                                    Reopened • {rejectedLeft} Re-Scan
                                                                 </span>
                                                             )}
+                                                            {isClosed ? (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-700 text-white text-[10px] font-black uppercase">
+                                                                    <CheckCircle2 className="h-3 w-3" />
+                                                                    Completed • Closed
+                                                                </span>
+                                                            ) : progress?.complete ? (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase">
+                                                                    <CheckCircle2 className="h-3 w-3" />
+                                                                    {lifecycle && lifecycle.pendingUploadCount > 0
+                                                                        ? "Ready to Upload"
+                                                                        : "Scanning Completed"}
+                                                                </span>
+                                                            ) : null}
                                                         </div>
                                                         <h3 className="text-sm font-black text-slate-900 mt-1.5">
                                                             {exam.title}
@@ -1074,9 +1282,11 @@ export function Dashboard({
                                                         </div>
                                                         <div
                                                             className={`text-xs font-black ${
-                                                                progress?.complete
-                                                                    ? "text-emerald-600"
-                                                                    : "text-primary"
+                                                                isClosed
+                                                                    ? "text-purple-700"
+                                                                    : progress?.complete
+                                                                      ? "text-emerald-600"
+                                                                      : "text-primary"
                                                             }`}
                                                         >
                                                             {progress?.scanned ?? 0}/{progress?.total ?? 0}
@@ -1084,15 +1294,26 @@ export function Dashboard({
                                                     </div>
                                                 </div>
 
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openExamForScanning(exam)}
-                                                    className="w-full h-11 rounded-xl bg-primary text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2"
-                                                >
-                                                    <Camera className="h-4 w-4" />
-                                                    Scan &amp; Grade Sheets
-                                                    <ChevronRight className="h-4 w-4" />
-                                                </button>
+                                                {isClosed ? (
+                                                    <div className="w-full h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2">
+                                                        <CheckCircle2 className="h-4 w-4 text-purple-700" />
+                                                        Completed &amp; Submitted — Regrading Locked
+                                                    </div>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openExamForScanning(exam)}
+                                                        className={`w-full h-11 rounded-xl text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 ${
+                                                            rejectedLeft > 0 ? "bg-rose-600 hover:bg-rose-700" : "bg-primary"
+                                                        }`}
+                                                    >
+                                                        <Camera className="h-4 w-4" />
+                                                        {rejectedLeft > 0
+                                                            ? `Re-Scan Rejected Script (${rejectedLeft})`
+                                                            : "Scan & Grade Sheets"}
+                                                        <ChevronRight className="h-4 w-4" />
+                                                    </button>
+                                                )}
                                             </div>
                                         );
                                     })}
@@ -1112,29 +1333,96 @@ export function Dashboard({
                                             Choose an Exam to Scan
                                         </h3>
                                         <p className="text-xs text-slate-500">
-                                            Pick a downloaded exam below to open the camera scanner.
+                                            Pick an active exam below to open the camera scanner.
                                         </p>
                                     </div>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                                        {exams.map((exam) => (
+                                    {activeSelectableExams.length === 0 ? (
+                                        <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center space-y-3">
+                                            <div className="text-xs font-bold text-slate-700">
+                                                All downloaded exams are currently in Completed Exam Grading.
+                                            </div>
                                             <button
-                                                key={exam.id}
                                                 type="button"
-                                                onClick={() => openExamForScanning(exam)}
-                                                className="w-full p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-left"
+                                                onClick={() => {
+                                                    setScopeFilter("COMPLETED");
+                                                    setActiveTab("exams");
+                                                }}
+                                                className="h-9 px-4 rounded-xl bg-purple-700 text-white text-xs font-black uppercase tracking-wider"
                                             >
-                                                <div>
-                                                    <div className="text-xs font-black text-slate-900">
-                                                        {exam.title}
-                                                    </div>
-                                                    <div className="text-[11px] font-mono text-slate-500">
-                                                        {exam.examCode} • {exam.totalQuestions} Qs •{" "}
-                                                        {exam.markingMode || "MANUAL"}
-                                                    </div>
-                                                </div>
-                                                <ChevronRight className="h-4 w-4 text-slate-400" />
+                                                View Completed Exam Grading
                                             </button>
-                                        ))}
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                            {activeSelectableExams.map((exam) => {
+                                                const rej = examLifecycleByExam.get(exam.id)?.rejectedRemaining || 0;
+                                                return (
+                                                    <button
+                                                        key={exam.id}
+                                                        type="button"
+                                                        onClick={() => openExamForScanning(exam)}
+                                                        className={`w-full p-3.5 rounded-2xl border flex items-center justify-between text-left ${
+                                                            rej > 0
+                                                                ? "border-rose-300 bg-rose-50 hover:bg-rose-100"
+                                                                : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                                        }`}
+                                                    >
+                                                        <div>
+                                                            <div className="text-xs font-black text-slate-900 flex items-center gap-2 flex-wrap">
+                                                                <span>{exam.title}</span>
+                                                                {rej > 0 && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
+                                                                        {rej} Rejected
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-[11px] font-mono text-slate-500">
+                                                                {exam.examCode} • {exam.totalQuestions} Qs •{" "}
+                                                                {exam.markingMode || "MANUAL"}
+                                                            </div>
+                                                        </div>
+                                                        <ChevronRight className="h-4 w-4 text-slate-400" />
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            ) : selectedExamLifecycle?.closed ? (
+                                <div className="bg-white rounded-3xl border border-purple-200 p-8 max-w-2xl mx-auto text-center space-y-4 shadow-xs">
+                                    <div className="h-12 w-12 rounded-2xl bg-purple-100 text-purple-700 mx-auto flex items-center justify-center">
+                                        <CheckCircle2 className="h-6 w-6" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <span className="inline-flex px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black uppercase tracking-wider">
+                                            Completed Exam Grading
+                                        </span>
+                                        <h3 className="text-base font-black text-slate-900">
+                                            {selectedExam.title} ({selectedExam.examCode})
+                                        </h3>
+                                        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                                            All submitted scripts ({selectedExamLifecycle.scanned}/{selectedExamLifecycle.total || selectedExamLifecycle.scanned}) have been graded and finalized. Regrading is locked unless an administrator rejects a specific script for re-scanning.
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedExam(null)}
+                                            className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black uppercase tracking-wider"
+                                        >
+                                            Switch Active Exam
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSelectedExam(null);
+                                                setScopeFilter("COMPLETED");
+                                                setActiveTab("exams");
+                                            }}
+                                            className="h-10 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black uppercase tracking-wider"
+                                        >
+                                            View Completed Exam Grading
+                                        </button>
                                     </div>
                                 </div>
                             ) : (
@@ -1148,11 +1436,13 @@ export function Dashboard({
                                                 expectedExam={buildExpectedExam(selectedExam)}
                                                 onScanComplete={(res) => setPendingReviewScan(res)}
                                                 onGalleryFiles={(files) => setGalleryFiles(files)}
-                                                onClose={() => setShowCamera(false)}
-                                                onExpandFullscreen={() => setShowCamera(true)}
+                                                onClose={() => {
+                                                    setSelectedExam(null);
+                                                    setActiveTab("exams");
+                                                }}
                                             />
                                         ) : (
-                                            <div className="rounded-3xl border border-slate-200 bg-slate-950 text-white h-[580px] xl:h-[650px] flex flex-col items-center justify-center p-6 text-center space-y-3">
+                                            <div className="rounded-3xl border border-slate-200 bg-slate-950 text-white h-[75vh] min-h-[420px] flex flex-col items-center justify-center p-6 text-center space-y-3">
                                                 <Camera className="h-9 w-9 text-slate-400" />
                                                 <div className="text-sm font-black">
                                                     {pendingReviewScan
@@ -1251,12 +1541,34 @@ export function Dashboard({
                                                 </p>
                                             </div>
 
+                                            {(selectedExamLifecycle?.rejectedRemaining || 0) > 0 && (
+                                                <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 text-xs font-black text-rose-800">
+                                                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                                                    Reopened: {selectedExamLifecycle!.rejectedRemaining} admin-rejected script(s) available to re-grade.
+                                                </div>
+                                            )}
+
                                             {scanProgressByExam.get(selectedExam.id)?.complete && (
                                                 <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-black text-emerald-800">
                                                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                                                     Scanning Completed — every student has been scanned.
                                                 </div>
                                             )}
+
+                                            {!selectedExamLifecycle?.closed &&
+                                                (selectedExamLifecycle?.scanned || 0) > 0 &&
+                                                (selectedExamLifecycle?.pendingUploadCount || 0) === 0 &&
+                                                (selectedExamLifecycle?.rejectedRemaining || 0) === 0 && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isSyncing || !isOnline}
+                                                        onClick={() => handleFinishExamGrading(selectedExam)}
+                                                        className="w-full h-10 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
+                                                    >
+                                                        <CheckCircle2 className="h-4 w-4" />
+                                                        Finish &amp; Move to Completed Exam Grading
+                                                    </button>
+                                                )}
 
                                             <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                                                 <span>
@@ -1973,7 +2285,10 @@ export function Dashboard({
             </nav>
 
             {/* Live Camera Scanner Modal (mobile viewports or explicit desktop fullscreen) */}
-            {showCamera && selectedExam && !showEmbeddedDesktopScanner && (
+            {showCamera &&
+                selectedExam &&
+                !selectedExamLifecycle?.closed &&
+                !showEmbeddedDesktopScanner && (
                 <ScannerCamera
                     isDesktop={isDesktopRuntime || isWideDesktop}
                     expectedExam={buildExpectedExam(selectedExam)}
@@ -1996,6 +2311,7 @@ export function Dashboard({
                     exam={selectedExam}
                     expectedExam={buildExpectedExam(selectedExam)}
                     existingSheets={sheets}
+                    rejectedSheets={rejectedSheets}
                     onSaveSheet={(params, scan) => saveSheetRecord(params, scan, false)}
                     onClose={handleGalleryClosed}
                 />

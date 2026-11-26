@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { normalizeMarkingMode, resolveGradeFromPercentage } from "@repo/omr-core";
 import { prisma } from "@/lib/db";
 import { authenticateOmrRequest } from "@/lib/omr-token";
+import { syncExamCompletionStatus } from "@/lib/omr-exam-lifecycle";
 
 export async function POST(req: Request) {
     try {
@@ -26,7 +27,13 @@ export async function POST(req: Request) {
 
         const exam = await (prisma as any).omrExam.findFirst({
             where: { id: String(examId), schoolId },
-            select: { id: true, examCode: true, markingMode: true, totalMarks: true },
+            select: {
+                id: true,
+                examCode: true,
+                markingMode: true,
+                totalMarks: true,
+                status: true,
+            },
         });
         if (!exam) {
             return NextResponse.json(
@@ -252,6 +259,34 @@ export async function POST(req: Request) {
                 },
             });
 
+            if (exam.status === "COMPLETED" && existingItem?.status !== "REJECTED") {
+                conflictsCount++;
+                await (prisma as any).resultConflict.create({
+                    data: {
+                        examId: String(examId),
+                        studentId: resolvedStudentId,
+                        studentIdentifier: resolvedStudentIdentifier,
+                        conflictType: "EXAM_GRADING_CLOSED",
+                        existingResultItemId: existingItem?.id || null,
+                        conflictingPackageId: resultPkg.id,
+                        conflictingAnswers: item.answers || {},
+                        conflictingScore: Number(item.rawScore) || 0,
+                        conflictingExaminerId: resolvedUserId,
+                        conflictingDeviceId: cleanDeviceId,
+                        status: "OPEN",
+                        incomingPayload: {
+                            rawScore: Number(item.rawScore) || 0,
+                            percentage: Number(item.percentage) || 0,
+                            answers: item.answers || {},
+                            reason:
+                                "This exam has completed grading and submission. Only scripts rejected by an admin can be re-graded.",
+                        },
+                        schoolId,
+                    },
+                });
+                continue;
+            }
+
             if (existingItem && existingItem.status !== "REJECTED") {
                 const existingAnswersStr = JSON.stringify(existingItem.answers || {});
                 const incomingAnswersStr = JSON.stringify(item.answers || {});
@@ -403,6 +438,12 @@ export async function POST(req: Request) {
             },
         });
 
+        const lifecycle = await syncExamCompletionStatus(
+            prisma,
+            String(examId),
+            schoolId
+        );
+
         return NextResponse.json(
             {
                 success: true,
@@ -410,6 +451,8 @@ export async function POST(req: Request) {
                 resultPackageId: resultPkg.id,
                 ingestedCount,
                 conflictsCount,
+                examStatus: lifecycle?.status || exam.status,
+                gradingClosed: lifecycle?.gradingClosed ?? false,
             },
             { status: 201 }
         );

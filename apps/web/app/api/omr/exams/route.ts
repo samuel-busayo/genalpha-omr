@@ -41,7 +41,7 @@ export async function GET(req: Request) {
         const exams = await (prisma as any).omrExam.findMany({
             where: {
                 schoolId,
-                status: { in: ["PUBLISHED", "ACTIVE"] },
+                status: { in: ["PUBLISHED", "ACTIVE", "COMPLETED"] },
             },
             orderBy: { createdAt: "desc" },
             include: {
@@ -57,7 +57,13 @@ export async function GET(req: Request) {
                     },
                 },
                 packages: { orderBy: { version: "desc" }, take: 1 },
-                _count: { select: { resultItems: true } },
+                resultItems: {
+                    select: {
+                        studentId: true,
+                        studentIdentifier: true,
+                        status: true,
+                    },
+                },
             },
         });
 
@@ -95,6 +101,28 @@ export async function GET(req: Request) {
                 const barcodeByStudentId = new Map<string, string>(
                     studentSheets.map((sheet: any) => [sheet.studentId, sheet.barcode])
                 );
+
+                const allItems: Array<{
+                    studentId: string | null;
+                    studentIdentifier: string;
+                    status: string;
+                }> = Array.isArray(exam.resultItems) ? exam.resultItems : [];
+                const activeItems = allItems.filter((ri) => ri.status !== "REJECTED");
+                const rejectedScriptsCount = allItems.length - activeItems.length;
+                const studentAdmById = new Map<string, string>(
+                    students.map((s: any) => [s.id, String(s.admissionNumber || "").trim()])
+                );
+                const gradedIdentifierSet = new Set<string>();
+                for (const ri of activeItems) {
+                    const cleanIdent = String(ri.studentIdentifier || "").trim();
+                    if (cleanIdent) gradedIdentifierSet.add(cleanIdent);
+                    if (ri.studentId && studentAdmById.has(ri.studentId)) {
+                        const adm = studentAdmById.get(ri.studentId)!;
+                        if (adm) gradedIdentifierSet.add(adm);
+                    }
+                }
+                const gradedStudentIdentifiers = Array.from(gradedIdentifierSet);
+                const gradingClosed = exam.status === "COMPLETED" && rejectedScriptsCount === 0;
 
                 const isAssignedToMe = Boolean(
                     examinerProfileId &&
@@ -136,7 +164,10 @@ export async function GET(req: Request) {
                     answerKey: exam.answerKey || {},
                     layoutConfig: exam.layoutConfig || {},
                     gradeRules,
-                    gradedSheetsCount: exam._count?.resultItems || 0,
+                    gradedSheetsCount: activeItems.length,
+                    gradedStudentIdentifiers,
+                    rejectedScriptsCount,
+                    gradingClosed,
                     packageVersion: latestPkg?.version || 1,
                     packageHash: latestPkg?.packageHash || "",
                     signature: latestPkg?.signature || "",

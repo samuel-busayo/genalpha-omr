@@ -17,6 +17,7 @@ type FilterTab =
   | "PENDING_KEY"
   | "INCOMPLETE"
   | "ATTENTION"
+  | "COMPLETED"
   | "ALL";
 
 interface ExaminerExamsClientProps {
@@ -36,48 +37,71 @@ export function ExaminerExamsClient({ school, exams }: ExaminerExamsClientProps)
   const schoolThemeColor = school.themePrimary || "#141f52";
 
   const counts = useMemo(() => {
-    const available = exams.filter((e) => e.isAssignedToMe || e.isOpenCampusExam);
+    const isClosed = (e: ExaminerPortalExamSummary) =>
+      Boolean(e.gradingClosed) ||
+      (e.status === "COMPLETED" && (e.rejectedSheetsCount || 0) === 0);
+    const active = exams.filter((e) => !isClosed(e));
+    const available = active.filter((e) => e.isAssignedToMe || e.isOpenCampusExam);
     return {
       AVAILABLE: available.length,
-      ASSIGNED_TO_ME: exams.filter((e) => e.isAssignedToMe).length,
-      OPEN_CAMPUS: exams.filter((e) => e.isOpenCampusExam).length,
+      ASSIGNED_TO_ME: active.filter((e) => e.isAssignedToMe).length,
+      OPEN_CAMPUS: active.filter((e) => e.isOpenCampusExam).length,
       PENDING_KEY: available.filter((e) => !e.keyReady || !e.latestPackage).length,
       INCOMPLETE: available.filter(
-        (e) => e.enrolledCount === 0 || e.gradedSheetsCount < e.enrolledCount
+        (e) =>
+          (e.rejectedSheetsCount || 0) > 0 ||
+          e.enrolledCount === 0 ||
+          e.gradedSheetsCount < e.enrolledCount
       ).length,
       ATTENTION: available.filter(
-        (e) => e.openConflictsCount > 0 || e.flaggedSheetsCount > 0
+        (e) =>
+          (e.rejectedSheetsCount || 0) > 0 ||
+          e.openConflictsCount > 0 ||
+          e.flaggedSheetsCount > 0
       ).length,
+      COMPLETED: exams.filter((e) => isClosed(e)).length,
       ALL: exams.length,
     };
   }, [exams]);
 
   const filteredExams = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const isClosed = (e: ExaminerPortalExamSummary) =>
+      Boolean(e.gradingClosed) ||
+      (e.status === "COMPLETED" && (e.rejectedSheetsCount || 0) === 0);
     return exams.filter((exam) => {
-      if (activeTab === "AVAILABLE" && !exam.isAssignedToMe && !exam.isOpenCampusExam) {
+      const closed = isClosed(exam);
+      if (activeTab === "COMPLETED" && !closed) return false;
+      if (activeTab === "AVAILABLE" && (closed || (!exam.isAssignedToMe && !exam.isOpenCampusExam))) {
         return false;
       }
-      if (activeTab === "ASSIGNED_TO_ME" && !exam.isAssignedToMe) return false;
-      if (activeTab === "OPEN_CAMPUS" && !exam.isOpenCampusExam) return false;
+      if (activeTab === "ASSIGNED_TO_ME" && (closed || !exam.isAssignedToMe)) return false;
+      if (activeTab === "OPEN_CAMPUS" && (closed || !exam.isOpenCampusExam)) return false;
       if (
         activeTab === "PENDING_KEY" &&
-        ((!exam.isAssignedToMe && !exam.isOpenCampusExam) ||
+        (closed ||
+          (!exam.isAssignedToMe && !exam.isOpenCampusExam) ||
           (exam.keyReady && Boolean(exam.latestPackage)))
       ) {
         return false;
       }
       if (
         activeTab === "INCOMPLETE" &&
-        ((!exam.isAssignedToMe && !exam.isOpenCampusExam) ||
-          (exam.enrolledCount > 0 && exam.gradedSheetsCount >= exam.enrolledCount))
+        (closed ||
+          (!exam.isAssignedToMe && !exam.isOpenCampusExam) ||
+          ((exam.rejectedSheetsCount || 0) === 0 &&
+            exam.enrolledCount > 0 &&
+            exam.gradedSheetsCount >= exam.enrolledCount))
       ) {
         return false;
       }
       if (
         activeTab === "ATTENTION" &&
-        ((!exam.isAssignedToMe && !exam.isOpenCampusExam) ||
-          (exam.openConflictsCount === 0 && exam.flaggedSheetsCount === 0))
+        (closed ||
+          (!exam.isAssignedToMe && !exam.isOpenCampusExam) ||
+          ((exam.rejectedSheetsCount || 0) === 0 &&
+            exam.openConflictsCount === 0 &&
+            exam.flaggedSheetsCount === 0))
       ) {
         return false;
       }
@@ -102,12 +126,13 @@ export function ExaminerExamsClient({ school, exams }: ExaminerExamsClientProps)
   }, [exams, activeTab, query]);
 
   const tabs: Array<{ id: FilterTab; label: string; count: number }> = [
-    { id: "AVAILABLE", label: "All Available (Assigned + Open)", count: counts.AVAILABLE },
+    { id: "AVAILABLE", label: "Active Available (Assigned + Open)", count: counts.AVAILABLE },
     { id: "ASSIGNED_TO_ME", label: "Assigned to Me", count: counts.ASSIGNED_TO_ME },
     { id: "OPEN_CAMPUS", label: "Open Campus", count: counts.OPEN_CAMPUS },
     { id: "PENDING_KEY", label: "Pending Setup / Key", count: counts.PENDING_KEY },
     { id: "INCOMPLETE", label: "Grading Incomplete", count: counts.INCOMPLETE },
-    { id: "ATTENTION", label: "Conflicts / Flagged", count: counts.ATTENTION },
+    { id: "ATTENTION", label: "Rejected / Flagged", count: counts.ATTENTION },
+    { id: "COMPLETED", label: "Completed Exam Grading", count: counts.COMPLETED },
     { id: "ALL", label: "All Campus Exams", count: counts.ALL },
   ];
 

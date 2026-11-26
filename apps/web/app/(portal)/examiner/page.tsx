@@ -44,7 +44,10 @@ export default async function ExaminerDashboardPage() {
   const schoolThemeColor = school.themePrimary || "#141f52";
 
   const availableExams: ExaminerPortalExamSummary[] = exams.filter(
-    (e: ExaminerPortalExamSummary) => e.isAssignedToMe || e.isOpenCampusExam
+    (e: ExaminerPortalExamSummary) =>
+      !e.gradingClosed &&
+      !(e.status === "COMPLETED" && (e.rejectedSheetsCount || 0) === 0) &&
+      (e.isAssignedToMe || e.isOpenCampusExam)
   );
   const assignedCount = availableExams.filter((e) => e.isAssignedToMe).length;
   const openCampusCount = availableExams.filter((e) => e.isOpenCampusExam).length;

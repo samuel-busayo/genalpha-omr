@@ -159,6 +159,12 @@ export const ENDPOINTS = {
     examDetail(examId: string) {
         return `${getApiBaseUrl()}/api/omr/exams/${encodeURIComponent(examId)}`;
     },
+    examComplete(examId: string) {
+        return `${getApiBaseUrl()}/api/omr/exams/${encodeURIComponent(examId)}/complete`;
+    },
+    examCompleteFallback(examId: string) {
+        return `${getPortalBaseUrl()}/api/omr/exams/${encodeURIComponent(examId)}/complete`;
+    },
     get submissions() {
         return `${getApiBaseUrl()}/api/omr/results/ingest`;
     },

@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(target_os = "windows")]
+use tauri::Manager;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +38,39 @@ fn get_app_runtime_info(app: tauri::AppHandle) -> AppRuntimeInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|_app| {
+            #[cfg(target_os = "windows")]
+            if let Some(main_window) = _app.get_webview_window("main") {
+                let _ = main_window.with_webview(|platform_webview| {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::{
+                        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                    };
+                    use webview2_com::PermissionRequestedEventHandler;
+
+                    unsafe {
+                        if let Ok(webview) = platform_webview.controller().CoreWebView2() {
+                            let mut token: i64 = 0;
+                            let _ = webview.add_PermissionRequested(
+                                &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                                    let Some(args) = args else {
+                                        return Ok(());
+                                    };
+                                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                                    args.PermissionKind(&mut kind)?;
+                                    if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                                    }
+                                    Ok(())
+                                })),
+                                &mut token,
+                            );
+                        }
+                    }
+                });
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_store::Builder::default().build())

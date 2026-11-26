@@ -41,6 +41,7 @@ interface GalleryBatchScannerProps {
     exam: OmrExamPackage;
     expectedExam: ExpectedExamHint;
     existingSheets: GradedSheetResult[];
+    rejectedSheets?: { examId: string; studentIdentifier: string }[];
     onSaveSheet: (params: SaveSheetParams, scan: ProcessedOmrSheetResult) => Promise<void>;
     /** Called once when the examiner closes this screen. */
     onClose: (savedCount: number) => void;
@@ -51,6 +52,7 @@ export function GalleryBatchScanner({
     exam,
     expectedExam,
     existingSheets,
+    rejectedSheets = [],
     onSaveSheet,
     onClose,
 }: GalleryBatchScannerProps) {
@@ -147,7 +149,8 @@ export function GalleryBatchScanner({
                         scan,
                         exam,
                         existingRef.current,
-                        seenStudentIds
+                        seenStudentIds,
+                        rejectedSheets
                     );
 
                     if (decision.kind === "review") {
@@ -297,63 +300,61 @@ export function GalleryBatchScanner({
 
             <div className="flex-1 overflow-y-auto px-4 pb-6 pt-2">
                 <div
-                    className={`max-w-5xl mx-auto w-full grid gap-2.5 ${
-                        isSingle ? "grid-cols-1 max-w-2xl" : "grid-cols-1 md:grid-cols-2"
-                    }`}
-                >
-                {items.map((it) => (
-                    <div
-                        key={it.id}
-                        className={`rounded-2xl border p-3 flex items-start gap-3 bg-white ${
-                            it.status === "saved"
-                                ? "border-emerald-200"
-                                : it.status === "check"
-                                  ? "border-amber-300"
-                                  : it.status === "wrong" || it.status === "failed"
-                                    ? "border-rose-300"
-                                    : "border-slate-200"
+                    className={`max-w-5xl mx-auto w-full grid gap-2.5 ${isSingle ? "grid-cols-1 max-w-2xl" : "grid-cols-1 md:grid-cols-2"
                         }`}
-                    >
-                        <div className="mt-0.5 shrink-0">
-                            {it.status === "saved" ? (
-                                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                            ) : it.status === "check" ? (
-                                <AlertTriangle className="h-5 w-5 text-amber-600" />
-                            ) : it.status === "wrong" || it.status === "failed" ? (
-                                <XCircle className="h-5 w-5 text-rose-600" />
-                            ) : it.status === "reading" ? (
-                                <Loader2 className="h-5 w-5 text-primary animate-spin" />
-                            ) : (
-                                <Clock className="h-5 w-5 text-slate-400" />
+                >
+                    {items.map((it) => (
+                        <div
+                            key={it.id}
+                            className={`rounded-2xl border p-3 flex items-start gap-3 bg-white ${it.status === "saved"
+                                    ? "border-emerald-200"
+                                    : it.status === "check"
+                                        ? "border-amber-300"
+                                        : it.status === "wrong" || it.status === "failed"
+                                            ? "border-rose-300"
+                                            : "border-slate-200"
+                                }`}
+                        >
+                            <div className="mt-0.5 shrink-0">
+                                {it.status === "saved" ? (
+                                    <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                                ) : it.status === "check" ? (
+                                    <AlertTriangle className="h-5 w-5 text-amber-600" />
+                                ) : it.status === "wrong" || it.status === "failed" ? (
+                                    <XCircle className="h-5 w-5 text-rose-600" />
+                                ) : it.status === "reading" ? (
+                                    <Loader2 className="h-5 w-5 text-primary animate-spin" />
+                                ) : (
+                                    <Clock className="h-5 w-5 text-slate-400" />
+                                )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 text-xs font-black truncate">
+                                    <ImageIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                    <span className="truncate">{it.studentName || it.name}</span>
+                                </div>
+                                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                                    {it.status === "waiting" && "Waiting..."}
+                                    {it.status === "reading" && "Reading answers..."}
+                                    {it.status === "saved" && `Saved • ${it.name}`}
+                                    {(it.status === "check" ||
+                                        it.status === "wrong" ||
+                                        it.status === "failed") &&
+                                        (it.message || "Please check this sheet.")}
+                                </div>
+                            </div>
+                            {it.scan && (it.status === "check" || it.status === "wrong") && (
+                                <button
+                                    type="button"
+                                    onClick={() => setReviewingId(it.id)}
+                                    className="shrink-0 h-8 px-3 rounded-lg bg-primary text-white text-[11px] font-black flex items-center gap-1"
+                                >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    {it.status === "wrong" ? "View" : "Check"}
+                                </button>
                             )}
                         </div>
-                        <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-xs font-black truncate">
-                                <ImageIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                                <span className="truncate">{it.studentName || it.name}</span>
-                            </div>
-                            <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
-                                {it.status === "waiting" && "Waiting..."}
-                                {it.status === "reading" && "Reading answers..."}
-                                {it.status === "saved" && `Saved • ${it.name}`}
-                                {(it.status === "check" ||
-                                    it.status === "wrong" ||
-                                    it.status === "failed") &&
-                                    (it.message || "Please check this sheet.")}
-                            </div>
-                        </div>
-                        {it.scan && (it.status === "check" || it.status === "wrong") && (
-                            <button
-                                type="button"
-                                onClick={() => setReviewingId(it.id)}
-                                className="shrink-0 h-8 px-3 rounded-lg bg-primary text-white text-[11px] font-black flex items-center gap-1"
-                            >
-                                <Eye className="h-3.5 w-3.5" />
-                                {it.status === "wrong" ? "View" : "Check"}
-                            </button>
-                        )}
-                    </div>
-                ))}
+                    ))}
                 </div>
             </div>
 

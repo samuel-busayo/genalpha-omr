@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "GenAlpha OMR",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "identifier": "com.genalpha.omr",
   "build": {
     "beforeDevCommand": "npm run vite",
@@ -43,10 +43,15 @@
       "digestAlgorithm": "sha256",
       "timestampUrl": "",
       "nsis": {
+        "installerIcon": "icons/icon.ico",
         "headerImage": "icons/installer-header.bmp",
         "sidebarImage": "icons/installer-sidebar.bmp",
         "installMode": "currentUser",
         "displayLanguageSelector": false
+      },
+      "wix": {
+        "bannerPath": "icons/wix-banner.bmp",
+        "dialogImagePath": "icons/wix-dialog.bmp"
       }
     },
     "iOS": {

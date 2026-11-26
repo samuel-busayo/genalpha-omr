@@ -1324,4 +1324,34 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
             expect(res.readings[q - 1]?.state).toBe("empty");
         }
     }, 15000);
+
+    it("lays out question bubbles in vertical columns top-to-bottom across each column", () => {
+        const { layout, rows } = computeOmrBubbleCoordinatesMm({
+            totalQuestions: 50,
+            optionsCount: 4,
+        });
+        expect(layout.columns).toBe(3);
+        expect(layout.rows).toBe(17);
+
+        // Q1 and Q2 are stacked vertically in column 0; Q18 starts column 1 at row 0
+        expect(rows[0]!.questionNumber).toBe(1);
+        expect(rows[0]!.colIndex).toBe(0);
+        expect(rows[0]!.rowIndex).toBe(0);
+
+        expect(rows[1]!.questionNumber).toBe(2);
+        expect(rows[1]!.colIndex).toBe(0);
+        expect(rows[1]!.rowIndex).toBe(1);
+
+        expect(rows[16]!.questionNumber).toBe(17);
+        expect(rows[16]!.colIndex).toBe(0);
+        expect(rows[16]!.rowIndex).toBe(16);
+
+        expect(rows[17]!.questionNumber).toBe(18);
+        expect(rows[17]!.colIndex).toBe(1);
+        expect(rows[17]!.rowIndex).toBe(0);
+
+        expect(rows[49]!.questionNumber).toBe(50);
+        expect(rows[49]!.colIndex).toBe(2);
+        expect(rows[49]!.rowIndex).toBe(15);
+    });
 });

@@ -50,6 +50,8 @@ export interface ExaminerPortalExamSummary {
     createdAt: string;
   } | null;
   gradedSheetsCount: number;
+  rejectedSheetsCount?: number;
+  gradingClosed?: boolean;
   flaggedSheetsCount: number;
   passedSheetsCount: number;
   lastResultAt: string | null;
@@ -140,8 +142,13 @@ export function ExaminerExamCard({
                   exam.status
                 )}`}
               >
-                {exam.status}
+                {exam.gradingClosed ? "Completed • Closed" : exam.status}
               </span>
+              {(exam.rejectedSheetsCount || 0) > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                  {exam.rejectedSheetsCount} Admin Rejected • Re-Scan
+                </span>
+              )}
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
                   exam.markingMode === "AUTOMATIC"
@@ -315,13 +322,20 @@ export function ExaminerExamCard({
 
         {/* Footer Quick Links */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
-          <span className="inline-flex items-center gap-1.5 text-slate-500">
-            <ScanLine className="w-3.5 h-3.5 text-primary" />
-            Scan &amp; grade scripts on the{" "}
-            <Link href="/examiner/app" className="font-semibold text-primary hover:underline">
-              GenAlpha OMR Mobile App
-            </Link>
-          </span>
+          {exam.gradingClosed ? (
+            <span className="inline-flex items-center gap-1.5 text-purple-700 font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Completed Exam Grading &mdash; closed unless an admin rejects a script
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-slate-500">
+              <ScanLine className="w-3.5 h-3.5 text-primary" />
+              Scan &amp; grade scripts on the{" "}
+              <Link href="/examiner/app" className="font-semibold text-primary hover:underline">
+                GenAlpha OMR Mobile App
+              </Link>
+            </span>
+          )}
 
           <div className="flex items-center gap-3">
             <Link

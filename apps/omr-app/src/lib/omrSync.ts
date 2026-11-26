@@ -435,3 +435,62 @@ export async function fetchCloudExaminerHistory(
     const state = await fetchCloudExaminerState(schoolId, examinerId);
     return state.packages;
 }
+
+/**
+ * Mark an examination's grading & submission completed on the server (moving it to
+ * Completed Exam Grading until/unless an administrator rejects a script).
+ */
+export async function completeExamGradingOnServer(
+    schoolId: string,
+    examId: string
+): Promise<{
+    ok: boolean;
+    error?: string;
+    status?: string;
+    gradingClosed?: boolean;
+}> {
+    const { headers, hasToken } = await buildAuthHeaders();
+    if (!hasToken) {
+        return { ok: false, error: "Not signed in to OMR cloud." };
+    }
+
+    const urls = deduplicateEndpointUrls([
+        ENDPOINTS.examComplete(examId),
+        ENDPOINTS.examCompleteFallback(examId),
+    ]);
+
+    let lastError = "Could not finalize exam grading right now.";
+    for (const url of urls) {
+        try {
+            const res = await fetch(url, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ schoolId }),
+                connectTimeout: 15000,
+            } as any);
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 401 || res.status === 403) {
+                return {
+                    ok: false,
+                    error: data?.error || "Session expired or unauthorized for this exam.",
+                };
+            }
+            if (!res.ok) {
+                lastError = data?.error || `Server error (${res.status})`;
+                continue;
+            }
+            await appendLocalAuditLog(schoolId, null, "COMPLETE_OMR_EXAM_GRADING", {
+                examId,
+            });
+            return {
+                ok: true,
+                status: data?.status || "COMPLETED",
+                gradingClosed: Boolean(data?.gradingClosed ?? true),
+            };
+        } catch (err: any) {
+            lastError = err?.message || lastError;
+        }
+    }
+
+    return { ok: false, error: lastError };
+}

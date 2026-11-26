@@ -243,10 +243,10 @@ export function computeOmrPdfGridLayout(
         columns === 1
             ? Math.min(11.5, Math.max(9.5, rowPitch * 0.6))
             : columns === 2
-              ? Math.min(10.2, Math.max(8.4, rowPitch * 0.72))
-              : columns === 3
-                ? Math.min(9.0, Math.max(7.6, rowPitch * 0.85))
-                : Math.min(8.2, Math.max(7.2, rowPitch * 1.05));
+                ? Math.min(10.2, Math.max(8.4, rowPitch * 0.72))
+                : columns === 3
+                    ? Math.min(9.0, Math.max(7.6, rowPitch * 0.85))
+                    : Math.min(8.2, Math.max(7.2, rowPitch * 1.05));
 
     const optFontSize = Math.max(5.8, Math.min(9.5, bubbleRadius * 2.85));
 
@@ -301,11 +301,12 @@ export function computeOmrBubbleCoordinatesMm(params: {
 
     const cyOffset = layout.rowPitch * 0.48;
     const rows: OmrQuestionRowCoordsMm[] = [];
+    const safeRows = Math.max(1, layout.rows);
 
     for (let i = 0; i < safeCount; i++) {
         const qNum = i + 1;
-        const rowIndex = Math.floor(i / layout.columns);
-        const colIndex = i % layout.columns;
+        const colIndex = Math.floor(i / safeRows);
+        const rowIndex = i % safeRows;
         const cellXMm = gridLeftMm + colIndex * (layout.colWidth + layout.colGap);
         const cellYMm = gridStartY + rowIndex * layout.rowPitch;
         const cyMm = cellYMm + cyOffset;

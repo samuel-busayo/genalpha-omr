@@ -827,6 +827,7 @@ function renderSingleExamSheetIntoDoc(
 
         const {
             columns,
+            rows: gridRows,
             colWidth,
             colGap,
             rowPitch,
@@ -847,18 +848,14 @@ function renderSingleExamSheetIntoDoc(
         const cyOffset = rowPitch * 0.48;
         const qBaselineOffset = cyOffset + qFontSize * 0.125;
         const optBaselineOffset = optFontSize * 0.125;
+        const safeRows = Math.max(1, gridRows || Math.ceil(slice.length / Math.max(1, columns)));
 
         for (let i = 0; i < slice.length; i++) {
             const qNum = slice[i]!;
-            const rowIndex = Math.floor(i / columns);
-            const colIndex = i % columns;
+            const colIndex = Math.floor(i / safeRows);
+            const rowIndex = i % safeRows;
             const cellX = 18 + colIndex * (colWidth + colGap);
             const cellY = startY + rowIndex * rowPitch;
-
-            if (qNum % 2 === 0) {
-                doc.setFillColor(...mixWithWhite(primary, 0.04));
-                doc.rect(cellX, cellY, colWidth, rowPitch - 0.3, "F");
-            }
 
             doc.setDrawColor(...mixWithWhite(primary, 0.22));
             doc.setLineWidth(0.2);

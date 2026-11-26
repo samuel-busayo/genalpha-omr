@@ -81,6 +81,9 @@ export interface OmrExamPackage {
     };
     gradeRules?: OmrGradeRuleInput[];
     gradedSheetsCount: number;
+    gradedStudentIdentifiers?: string[];
+    rejectedScriptsCount?: number;
+    gradingClosed?: boolean;
     packageVersion: number;
     packageHash: string;
     signature: string;

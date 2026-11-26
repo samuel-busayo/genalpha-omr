@@ -1,6 +1,6 @@
 [package]
 name = "genalpha-omr"
-version = "0.0.8"
+version = "0.0.9"
 description = "GenAlpha OMR Examiner Application (Android, iOS & Windows Desktop)"
 authors = ["GenAlpha OMR"]
 edition = "2021"
@@ -21,6 +21,9 @@ tauri-plugin-http = "2"
 tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38.2"
 
 [profile.dev]
 debug = false
