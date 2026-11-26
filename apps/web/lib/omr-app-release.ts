@@ -48,8 +48,8 @@ interface TargetConfig {
 
 const BUNDLED_OMR_VERSION = "0.0.9";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 63370324,
-  "windows-exe": 8161999,
+  android: 63411556,
+  "windows-exe": 8160433,
   "windows-msi": 10002432,
 };
 const DEFAULT_RELEASE_NOTES =
