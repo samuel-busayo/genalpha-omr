@@ -693,6 +693,7 @@ export async function processOmrSheetFrame(
                 OMR_CANONICAL_HEIGHT_PX
             );
             rotateLuma180InPlace(illumination.correctedLuma);
+            rotateLuma180InPlace(illumination.correctedInkLuma);
             mmToSrcH = solveSheetMmToSourceHomography({
                 topLeft: fiducials.corners.bottomRight,
                 topRight: fiducials.corners.bottomLeft,
@@ -803,7 +804,8 @@ export async function processOmrSheetFrame(
 
     const bubbles = extractSheetBubblesFromWarpedLuma(
         illumination.correctedLuma,
-        resolvedSpec
+        resolvedSpec,
+        illumination.correctedInkLuma
     );
     const reviewPreview = buildReviewPreviewRgba(warpedRgba);
     const cleanPreview = buildReviewPreviewRgba(illumination.correctedRgba);

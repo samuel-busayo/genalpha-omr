@@ -1278,9 +1278,77 @@ export function solveSheetMmToSourceHomography(detectedCorners: SheetCorners): F
 }
 
 /**
+ * Bridge isolated dark blocks surrounded by lit paper and apply bilateral edge-preserving
+ * smoothing using pre-bridged luma weights derived from the paper surface.
+ */
+function smoothChannelWithLumaRef(
+    srcGrid: Float32Array,
+    rawLumaGrid: Float32Array,
+    bridgedLumaRef: Float32Array,
+    gw: number,
+    gh: number
+): Float32Array {
+    const bridged = new Float32Array(srcGrid);
+    for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+            const idx = gy * gw + gx;
+            const c = rawLumaGrid[idx]!;
+            const lIdx = gx > 1 ? idx - 2 : -1;
+            const rIdx = gx + 2 < gw ? idx + 2 : -1;
+            const uIdx = gy > 1 ? (gy - 2) * gw + gx : -1;
+            const dIdx = gy + 2 < gh ? (gy + 2) * gw + gx : -1;
+
+            const lVal = lIdx >= 0 ? rawLumaGrid[lIdx]! : 0;
+            const rVal = rIdx >= 0 ? rawLumaGrid[rIdx]! : 0;
+            const uVal = uIdx >= 0 ? rawLumaGrid[uIdx]! : 0;
+            const dVal = dIdx >= 0 ? rawLumaGrid[dIdx]! : 0;
+
+            const horizOppMin = Math.min(lVal, rVal);
+            const vertOppMin = Math.min(uVal, dVal);
+            if (Math.max(horizOppMin, vertOppMin) - c > 45) {
+                if (horizOppMin >= vertOppMin && lIdx >= 0 && rIdx >= 0) {
+                    bridged[idx] = (srcGrid[lIdx]! + srcGrid[rIdx]!) * 0.5;
+                } else if (uIdx >= 0 && dIdx >= 0) {
+                    bridged[idx] = (srcGrid[uIdx]! + srcGrid[dIdx]!) * 0.5;
+                }
+            }
+        }
+    }
+
+    const smooth = new Float32Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+            const idx = gy * gw + gx;
+            const centerRef = bridgedLumaRef[idx]!;
+            let sum = bridged[idx]! * 4;
+            let wt = 4;
+            for (const [dy, dx] of [
+                [-1, 0],
+                [1, 0],
+                [0, -1],
+                [0, 1],
+            ] as const) {
+                const ny = gy + dy;
+                const nx = gx + dx;
+                if (ny >= 0 && ny < gh && nx >= 0 && nx < gw) {
+                    const nIdx = ny * gw + nx;
+                    if (Math.abs(bridgedLumaRef[nIdx]! - centerRef) <= 32) {
+                        sum += bridged[nIdx]!;
+                        wt += 1;
+                    }
+                }
+            }
+            smooth[idx] = sum / wt;
+        }
+    }
+    return smooth;
+}
+
+/**
  * Remove shadows & uneven illumination across the canonical sheet using a multi-scale
- * local background surface (88th-percentile paper grid -> smoothed -> divided out),
- * returning both shadow-corrected luma and contrast-enhanced grayscale RGBA for QR/barcode/UI.
+ * local background surface (90th-percentile paper grid -> smoothed -> divided out),
+ * returning shadow-corrected luma, chroma-normalized ink luma (for red/blue pen marks),
+ * and contrast-enhanced grayscale RGBA for QR/barcode/UI.
  */
 export function removeShadowsAndCorrectIllumination(
     warpedRgba: Uint8ClampedArray,
@@ -1288,6 +1356,7 @@ export function removeShadowsAndCorrectIllumination(
     height: number
 ): {
     correctedLuma: Uint8Array;
+    correctedInkLuma: Uint8Array;
     correctedRgba: Uint8ClampedArray;
     shadowCorrected: boolean;
 } {
@@ -1296,11 +1365,14 @@ export function removeShadowsAndCorrectIllumination(
     const gw = Math.max(2, Math.ceil(width / blockSize));
     const gh = Math.max(2, Math.ceil(height / blockSize));
     const grid = new Float32Array(gw * gh);
+    const gridR = new Float32Array(gw * gh);
+    const gridG = new Float32Array(gw * gh);
+    const gridB = new Float32Array(gw * gh);
 
     let minBg = 255;
     let maxBg = 0;
 
-    // 1. Estimate white paper background per 3mm block via 90th-percentile luma
+    // 1. Estimate white paper background per 3mm block via 90th-percentile luma + white-paper RGB
     const cellSamples: number[] = [];
     for (let gy = 0; gy < gh; gy++) {
         const y0 = gy * blockSize;
@@ -1315,20 +1387,54 @@ export function removeShadowsAndCorrectIllumination(
                     cellSamples.push(rawLuma[rowOff + x]!);
                 }
             }
+            const gIdx = gy * gw + gx;
             if (cellSamples.length === 0) {
-                grid[gy * gw + gx] = 245;
+                grid[gIdx] = 245;
+                gridR[gIdx] = 245;
+                gridG[gIdx] = 245;
+                gridB[gIdx] = 245;
                 continue;
             }
             cellSamples.sort((a, b) => a - b);
+            const p80 = cellSamples[Math.floor(cellSamples.length * 0.8)]!;
             const p90 = cellSamples[Math.floor(cellSamples.length * 0.9)]!;
-            grid[gy * gw + gx] = Math.max(40, p90);
+            const p96 = cellSamples[Math.floor(cellSamples.length * 0.96)]!;
+            const bgVal = Math.max(40, p90);
+            grid[gIdx] = bgVal;
             if (p90 < minBg) minBg = p90;
             if (p90 > maxBg) maxBg = p90;
+
+            let sumR = 0;
+            let sumG = 0;
+            let sumB = 0;
+            let paperCount = 0;
+            for (let y = y0; y < y1; y += 2) {
+                const rowOff = y * width;
+                for (let x = x0; x < x1; x += 2) {
+                    const lum = rawLuma[rowOff + x]!;
+                    if (lum >= p80 && lum <= p96) {
+                        const p = (rowOff + x) * 4;
+                        sumR += warpedRgba[p]!;
+                        sumG += warpedRgba[p + 1]!;
+                        sumB += warpedRgba[p + 2]!;
+                        paperCount++;
+                    }
+                }
+            }
+            if (paperCount > 0) {
+                gridR[gIdx] = Math.max(40, sumR / paperCount);
+                gridG[gIdx] = Math.max(40, sumG / paperCount);
+                gridB[gIdx] = Math.max(40, sumB / paperCount);
+            } else {
+                gridR[gIdx] = bgVal;
+                gridG[gIdx] = bgVal;
+                gridB[gIdx] = bgVal;
+            }
         }
     }
 
-    // 2. Bridge ONLY narrow dark printed stripes/squares where BOTH opposing sides are bright paper
-    // (never bleed lit brightness across a one-sided shadow cliff!)
+    // 2. Bridge narrow dark printed stripes & apply edge-preserving bilateral smooth
+    // Compute bridged-luma scalar grid matching original luma path exactly
     const bridged = new Float32Array(grid);
     for (let gy = 0; gy < gh; gy++) {
         for (let gx = 0; gx < gw; gx++) {
@@ -1337,16 +1443,12 @@ export function removeShadowsAndCorrectIllumination(
             const r = gx + 2 < gw ? grid[gy * gw + gx + 2]! : 0;
             const u = gy > 1 ? grid[(gy - 2) * gw + gx]! : 0;
             const d = gy + 2 < gh ? grid[(gy + 2) * gw + gx]! : 0;
-            const horizOppMin = Math.min(l, r);
-            const vertOppMin = Math.min(u, d);
-            const oppBright = Math.max(horizOppMin, vertOppMin);
+            const oppBright = Math.max(Math.min(l, r), Math.min(u, d));
             if (oppBright - c > 45) {
                 bridged[gy * gw + gx] = oppBright;
             }
         }
     }
-
-    // Light local smoothing that stays crisp near steep shadow edges
     const smooth = new Float32Array(gw * gh);
     for (let gy = 0; gy < gh; gy++) {
         for (let gx = 0; gx < gw; gx++) {
@@ -1363,7 +1465,6 @@ export function removeShadowsAndCorrectIllumination(
                 const nx = gx + dx;
                 if (ny >= 0 && ny < gh && nx >= 0 && nx < gw) {
                     const nb = bridged[ny * gw + nx]!;
-                    // Edge-preserving bilateral weight so bright regions don't darken shadowed boundary cells
                     if (Math.abs(nb - center) <= 32) {
                         sum += nb;
                         wt += 1;
@@ -1374,12 +1475,17 @@ export function removeShadowsAndCorrectIllumination(
         }
     }
 
+    const smoothR = smoothChannelWithLumaRef(gridR, grid, bridged, gw, gh);
+    const smoothG = smoothChannelWithLumaRef(gridG, grid, bridged, gw, gh);
+    const smoothB = smoothChannelWithLumaRef(gridB, grid, bridged, gw, gh);
+
     const total = width * height;
     const correctedLuma = new Uint8Array(total);
+    const correctedInkLuma = new Uint8Array(total);
     const correctedRgba = new Uint8ClampedArray(total * 4);
     const targetPaper = 248;
 
-    // 3. Divide out spatial shadow field + subtle crispness boost for dark pencil/ink
+    // 3. Divide out spatial shadow field + subtle crispness boost + colored-ink sensitivity
     for (let y = 0; y < height; y++) {
         const fyFull = (y + 0.5) / blockSize - 0.5;
         const gy0 = Math.max(0, Math.min(gh - 1, Math.floor(fyFull)));
@@ -1395,9 +1501,31 @@ export function removeShadowsAndCorrectIllumination(
             const gx1 = Math.max(0, Math.min(gw - 1, gx0 + 1));
             const tx = Math.max(0, Math.min(1, fxFull - gx0));
 
-            const bgTop = smooth[row0 + gx0]! * (1 - tx) + smooth[row0 + gx1]! * tx;
-            const bgBot = smooth[row1 + gx0]! * (1 - tx) + smooth[row1 + gx1]! * tx;
-            const bg = Math.max(42, bgTop * (1 - ty) + bgBot * ty);
+            const w00 = (1 - tx) * (1 - ty);
+            const w10 = tx * (1 - ty);
+            const w01 = (1 - tx) * ty;
+            const w11 = tx * ty;
+            const i00 = row0 + gx0;
+            const i10 = row0 + gx1;
+            const i01 = row1 + gx0;
+            const i11 = row1 + gx1;
+
+            const bg = Math.max(
+                42,
+                smooth[i00]! * w00 + smooth[i10]! * w10 + smooth[i01]! * w01 + smooth[i11]! * w11
+            );
+            const bgR = Math.max(
+                42,
+                smoothR[i00]! * w00 + smoothR[i10]! * w10 + smoothR[i01]! * w01 + smoothR[i11]! * w11
+            );
+            const bgG = Math.max(
+                42,
+                smoothG[i00]! * w00 + smoothG[i10]! * w10 + smoothG[i01]! * w01 + smoothG[i11]! * w11
+            );
+            const bgB = Math.max(
+                42,
+                smoothB[i00]! * w00 + smoothB[i10]! * w10 + smoothB[i01]! * w01 + smoothB[i11]! * w11
+            );
 
             const idx = pixRow + x;
             const normalized = Math.min(255, Math.round((rawLuma[idx]! * targetPaper) / bg));
@@ -1411,6 +1539,21 @@ export function removeShadowsAndCorrectIllumination(
 
             correctedLuma[idx] = enhanced;
             const p = idx * 4;
+            const nR = Math.min(255, Math.round((warpedRgba[p]! * targetPaper) / bgR));
+            const nG = Math.min(255, Math.round((warpedRgba[p + 1]! * targetPaper) / bgG));
+            const nB = Math.min(255, Math.round((warpedRgba[p + 2]! * targetPaper) / bgB));
+            const minN = Math.min(nR, nG, nB);
+            const chromaN = Math.max(nR, nG, nB) - minN;
+            if (chromaN > 24) {
+                const chromaWeight = Math.min(1, (chromaN - 24) / 36);
+                const coloredInk = Math.min(enhanced, Math.round(minN * 0.85 + enhanced * 0.15));
+                correctedInkLuma[idx] = Math.round(
+                    enhanced * (1 - chromaWeight) + coloredInk * chromaWeight
+                );
+            } else {
+                correctedInkLuma[idx] = enhanced;
+            }
+
             correctedRgba[p] = enhanced;
             correctedRgba[p + 1] = enhanced;
             correctedRgba[p + 2] = enhanced;
@@ -1420,6 +1563,7 @@ export function removeShadowsAndCorrectIllumination(
 
     return {
         correctedLuma,
+        correctedInkLuma,
         correctedRgba,
         shadowCorrected: maxBg - minBg > 24 || minBg < 210,
     };
@@ -1791,13 +1935,316 @@ export function computeBarcodeMidbandLuma(crop: ImageCropBuffer): Uint8Array {
     return row;
 }
 
+type BubbleRowCoord = ReturnType<typeof computeOmrBubbleCoordinatesMm>["rows"][number];
+
+const RING_ALIGN_ANGLES = 12;
+const RING_COS = Array.from({ length: RING_ALIGN_ANGLES }, (_, k) =>
+    Math.cos((k * Math.PI * 2) / RING_ALIGN_ANGLES)
+);
+const RING_SIN = Array.from({ length: RING_ALIGN_ANGLES }, (_, k) =>
+    Math.sin((k * Math.PI * 2) / RING_ALIGN_ANGLES)
+);
+
+function sampleCanonicalBilinear(luma: Uint8Array, x: number, y: number): number {
+    const cx = Math.max(0, Math.min(OMR_CANONICAL_WIDTH_PX - 1.001, x));
+    const cy = Math.max(0, Math.min(OMR_CANONICAL_HEIGHT_PX - 1.001, y));
+    const x0 = Math.floor(cx);
+    const y0 = Math.floor(cy);
+    const fx = cx - x0;
+    const fy = cy - y0;
+    const row0 = y0 * OMR_CANONICAL_WIDTH_PX;
+    const row1 = row0 + OMR_CANONICAL_WIDTH_PX;
+    const v00 = luma[row0 + x0]!;
+    const v10 = luma[row0 + x0 + 1]!;
+    const v01 = luma[row1 + x0]!;
+    const v11 = luma[row1 + x0 + 1]!;
+    const top = v00 + (v10 - v00) * fx;
+    const bot = v01 + (v11 - v01) * fx;
+    return top + (bot - top) * fy;
+}
+
+function scoreBubbleRingAt(
+    luma: Uint8Array,
+    cx: number,
+    cy: number,
+    rPx: number
+): { total: number; moatBright: number } {
+    const rOut = rPx + Math.min(3.5, Math.max(2.2, rPx * 0.24));
+    const rMoat = rPx * 0.64;
+    let total = 0;
+    let moatSum = 0;
+
+    for (let k = 0; k < RING_ALIGN_ANGLES; k++) {
+        const cosK = RING_COS[k]!;
+        const sinK = RING_SIN[k]!;
+        const ringLum = sampleCanonicalBilinear(luma, cx + cosK * rPx, cy + sinK * rPx);
+        const outLum = sampleCanonicalBilinear(luma, cx + cosK * rOut, cy + sinK * rOut);
+        const moatLum = sampleCanonicalBilinear(luma, cx + cosK * rMoat, cy + sinK * rMoat);
+        const outerEdge = Math.max(-25, Math.min(130, outLum - ringLum));
+        const innerMoat = Math.max(0, Math.min(110, moatLum - ringLum));
+        total += outerEdge + innerMoat * 0.4;
+        moatSum += moatLum;
+    }
+
+    return { total, moatBright: moatSum / RING_ALIGN_ANGLES };
+}
+
+/**
+ * Estimate per-bubble sub-pixel (dx, dy) corrections to compensate for non-planar
+ * paper folds, creases, and local row tilt/compression across A..D:
+ * 1) Coarse row lock regularized smoothly down each column;
+ * 2) Per-bubble fine lock within ±6px regularized along each row's linear baseline.
+ */
+function estimatePerBubbleAlignments(
+    luma: Uint8Array,
+    rows: BubbleRowCoord[],
+    pxMm: number
+): Array<Array<{ dx: number; dy: number }>> {
+    const rawRowOffsets: Array<{ dx: number; dy: number }> = new Array(rows.length);
+
+    const scoreRowShift = (row: BubbleRowCoord, dxShift: number, dyShift: number): number => {
+        let sum = 0;
+        for (const b of row.bubbles) {
+            const { total } = scoreBubbleRingAt(
+                luma,
+                b.cxMm * pxMm + dxShift,
+                b.cyMm * pxMm + dyShift,
+                b.radiusMm * pxMm
+            );
+            sum += total;
+        }
+        return sum - (dxShift * dxShift * 1.4 + dyShift * dyShift * 0.8);
+    };
+
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]!;
+        const sampleBubble = row.bubbles[0];
+        if (!sampleBubble) {
+            rawRowOffsets[i] = { dx: 0, dy: 0 };
+            continue;
+        }
+        const rPx = sampleBubble.radiusMm * pxMm;
+        const maxDx = Math.min(9, Math.max(4, Math.floor(rPx * 0.65)));
+        const maxDy = Math.min(15, Math.max(7, Math.floor(rPx * 0.95)));
+
+        let bestDx = 0;
+        let bestDy = 0;
+        let bestScore = -Infinity;
+
+        for (let dy = -maxDy; dy <= maxDy; dy += 2) {
+            for (let dx = -maxDx; dx <= maxDx; dx += 2) {
+                const s = scoreRowShift(row, dx, dy);
+                if (s > bestScore) {
+                    bestScore = s;
+                    bestDx = dx;
+                    bestDy = dy;
+                }
+            }
+        }
+
+        const fineX0 = Math.max(-maxDx, bestDx - 2);
+        const fineX1 = Math.min(maxDx, bestDx + 2);
+        const fineY0 = Math.max(-maxDy, bestDy - 2);
+        const fineY1 = Math.min(maxDy, bestDy + 2);
+        for (let dy = fineY0; dy <= fineY1; dy++) {
+            for (let dx = fineX0; dx <= fineX1; dx++) {
+                const s = scoreRowShift(row, dx, dy);
+                if (s > bestScore) {
+                    bestScore = s;
+                    bestDx = dx;
+                    bestDy = dy;
+                }
+            }
+        }
+        rawRowOffsets[i] = { dx: bestDx, dy: bestDy };
+    }
+
+    const rowOffsets = rawRowOffsets.map((o) => ({ ...o }));
+    const byCol = new Map<number, number[]>();
+    for (let i = 0; i < rows.length; i++) {
+        const col = rows[i]!.colIndex;
+        const list = byCol.get(col) ?? [];
+        list.push(i);
+        byCol.set(col, list);
+    }
+
+    const median3 = (a: number, b: number, c: number): number => {
+        if (a <= b) {
+            if (b <= c) return b;
+            return a <= c ? c : a;
+        }
+        if (a <= c) return a;
+        return b <= c ? c : b;
+    };
+
+    for (const indices of byCol.values()) {
+        indices.sort((ia, ib) => rows[ia]!.rowIndex - rows[ib]!.rowIndex);
+        if (indices.length < 3) continue;
+
+        const medDx = indices.map((idx, pos) => {
+            const prev = pos > 0 ? rawRowOffsets[indices[pos - 1]!]!.dx : rawRowOffsets[idx]!.dx;
+            const curr = rawRowOffsets[idx]!.dx;
+            const next =
+                pos + 1 < indices.length
+                    ? rawRowOffsets[indices[pos + 1]!]!.dx
+                    : rawRowOffsets[idx]!.dx;
+            return median3(prev, curr, next);
+        });
+        const medDy = indices.map((idx, pos) => {
+            const prev = pos > 0 ? rawRowOffsets[indices[pos - 1]!]!.dy : rawRowOffsets[idx]!.dy;
+            const curr = rawRowOffsets[idx]!.dy;
+            const next =
+                pos + 1 < indices.length
+                    ? rawRowOffsets[indices[pos + 1]!]!.dy
+                    : rawRowOffsets[idx]!.dy;
+            return median3(prev, curr, next);
+        });
+
+        for (let pos = 0; pos < indices.length; pos++) {
+            const idx = indices[pos]!;
+            const prevW = pos > 0 ? 0.25 : 0;
+            const nextW = pos + 1 < indices.length ? 0.25 : 0;
+            const selfW = 1 - prevW - nextW;
+            rowOffsets[idx] = {
+                dx:
+                    (pos > 0 ? medDx[pos - 1]! * 0.25 : 0) +
+                    medDx[pos]! * selfW +
+                    (pos + 1 < indices.length ? medDx[pos + 1]! * 0.25 : 0),
+                dy:
+                    (pos > 0 ? medDy[pos - 1]! * 0.25 : 0) +
+                    medDy[pos]! * selfW +
+                    (pos + 1 < indices.length ? medDy[pos + 1]! * 0.25 : 0),
+            };
+        }
+    }
+
+    // Refine each individual bubble around its row alignment, then regularize along row line
+    const bubbleAlignments: Array<Array<{ dx: number; dy: number }>> = new Array(rows.length);
+
+    for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+        const row = rows[rowIdx]!;
+        const baseOff = rowOffsets[rowIdx]!;
+        const rawB: Array<{ dx: number; dy: number; weight: number }> = [];
+
+        for (const b of row.bubbles) {
+            const baseCx = b.cxMm * pxMm + baseOff.dx;
+            const baseCy = b.cyMm * pxMm + baseOff.dy;
+            const rPx = b.radiusMm * pxMm;
+            const maxLocal = Math.min(6, Math.max(3, Math.floor(rPx * 0.42)));
+
+            let bestLocX = 0;
+            let bestLocY = 0;
+            let bestLocScore = -Infinity;
+            let bestMoatBright = 0;
+
+            for (let ddy = -maxLocal; ddy <= maxLocal; ddy += 2) {
+                for (let ddx = -maxLocal; ddx <= maxLocal; ddx += 2) {
+                    const { total, moatBright } = scoreBubbleRingAt(
+                        luma,
+                        baseCx + ddx,
+                        baseCy + ddy,
+                        rPx
+                    );
+                    const s = total - (ddx * ddx + ddy * ddy) * 0.9;
+                    if (s > bestLocScore) {
+                        bestLocScore = s;
+                        bestLocX = ddx;
+                        bestLocY = ddy;
+                        bestMoatBright = moatBright;
+                    }
+                }
+            }
+
+            const fx0 = Math.max(-maxLocal, bestLocX - 1);
+            const fx1 = Math.min(maxLocal, bestLocX + 1);
+            const fy0 = Math.max(-maxLocal, bestLocY - 1);
+            const fy1 = Math.min(maxLocal, bestLocY + 1);
+            for (let ddy = fy0; ddy <= fy1; ddy++) {
+                for (let ddx = fx0; ddx <= fx1; ddx++) {
+                    const { total, moatBright } = scoreBubbleRingAt(
+                        luma,
+                        baseCx + ddx,
+                        baseCy + ddy,
+                        rPx
+                    );
+                    const s = total - (ddx * ddx + ddy * ddy) * 0.9;
+                    if (s > bestLocScore) {
+                        bestLocScore = s;
+                        bestLocX = ddx;
+                        bestLocY = ddy;
+                        bestMoatBright = moatBright;
+                    }
+                }
+            }
+
+            // Unshaded crisp circles (bright interior moat) get stronger weight in linear fit
+            const unshadedBonus = bestMoatBright > 190 ? 1.8 : 0.7;
+            const wt = Math.max(10, Math.min(2500, bestLocScore)) * unshadedBonus;
+            rawB.push({
+                dx: baseOff.dx + bestLocX,
+                dy: baseOff.dy + bestLocY,
+                weight: wt,
+            });
+        }
+
+        const n = rawB.length;
+        if (n < 2) {
+            bubbleAlignments[rowIdx] = rawB.map((r) => ({ dx: r.dx, dy: r.dy }));
+            continue;
+        }
+
+        let wSum = 0;
+        let wxSum = 0;
+        let wDxSum = 0;
+        let wDySum = 0;
+        for (let k = 0; k < n; k++) {
+            const w = rawB[k]!.weight;
+            wSum += w;
+            wxSum += w * k;
+            wDxSum += w * rawB[k]!.dx;
+            wDySum += w * rawB[k]!.dy;
+        }
+        const xBar = wxSum / wSum;
+        const dxBar = wDxSum / wSum;
+        const dyBar = wDySum / wSum;
+
+        let denom = 0;
+        let numX = 0;
+        let numY = 0;
+        for (let k = 0; k < n; k++) {
+            const w = rawB[k]!.weight;
+            const d = k - xBar;
+            denom += w * d * d;
+            numX += w * d * (rawB[k]!.dx - dxBar);
+            numY += w * d * (rawB[k]!.dy - dyBar);
+        }
+        const clampSlope = (s: number) => Math.max(-3.5, Math.min(3.5, s));
+        const slopeX = denom > 1e-3 ? clampSlope(numX / denom) : 0;
+        const slopeY = denom > 1e-3 ? clampSlope(numY / denom) : 0;
+
+        const clampResid = (val: number) => Math.max(-1.5, Math.min(1.5, val));
+        bubbleAlignments[rowIdx] = rawB.map((rb, k) => {
+            const lineDx = dxBar + slopeX * (k - xBar);
+            const lineDy = dyBar + slopeY * (k - xBar);
+            return {
+                dx: lineDx + clampResid(rb.dx - lineDx),
+                dy: lineDy + clampResid(rb.dy - lineDy),
+            };
+        });
+    }
+
+    return bubbleAlignments;
+}
+
 /**
  * Measure all answer bubbles across the warped 1260x1782 canonical A4 luma buffer
- * using the exact millimeter layout from @repo/omr-core.
+ * using the exact millimeter layout from @repo/omr-core, compensating for local
+ * paper crease drift / row tilt and rejecting printed center letters.
  */
 export function extractSheetBubblesFromWarpedLuma(
     warpedLuma: Uint8Array,
-    spec: OmrLayoutSpecInput
+    spec: OmrLayoutSpecInput,
+    inkLuma?: Uint8Array
 ): SheetBubbleExtractionResult {
     const pxMm = OMR_CANONICAL_PX_PER_MM;
     const { rows } = computeOmrBubbleCoordinatesMm({
@@ -1808,27 +2255,35 @@ export function extractSheetBubblesFromWarpedLuma(
         minRowPitchMm: spec.minRowPitchMm,
     });
 
+    const sampleBuffer = inkLuma ?? warpedLuma;
+    const perBubbleAlignments = estimatePerBubbleAlignments(warpedLuma, rows, pxMm);
+
     const readings: ScannedQuestionReading[] = [];
     const answers: Record<string, string[]> = {};
     const flaggedQuestions: number[] = [];
     let problemCount = 0;
     let confSum = 0;
 
-    for (const row of rows) {
+    for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+        const row = rows[rowIdx]!;
+        const rowBubbleAligns = perBubbleAlignments[rowIdx] ?? [];
         const bubbleScores: ScannedBubbleScore[] = [];
 
-        for (const b of row.bubbles) {
-            const cxPx = b.cxMm * pxMm;
-            const cyPx = b.cyMm * pxMm;
+        for (let optIdx = 0; optIdx < row.bubbles.length; optIdx++) {
+            const b = row.bubbles[optIdx]!;
+            const align = rowBubbleAligns[optIdx] ?? { dx: 0, dy: 0 };
+            const cxPx = b.cxMm * pxMm + align.dx;
+            const cyPx = b.cyMm * pxMm + align.dy;
             const rPx = b.radiusMm * pxMm;
 
-            // Inner circle (0.70 * radius) avoids printed 0.34mm border ring;
-            // Outer belt (0.40r..0.70r) separates real light HB pencil fills from faint center printed option letters
-            const innerR = Math.max(2.5, rPx * 0.7);
-            const innerR2 = innerR * innerR;
-            const centerGlyphR2 = (rPx * 0.4) ** 2;
+            // Sample circular moat between printed A/B/C/D letter (<0.48r) and outer circle ring (>0.82r);
+            // keep inner core (<0.48r) separately only to catch dense solid center blobs (>45% filled).
+            const beltInnerR = Math.max(2.0, rPx * 0.49);
+            const beltOuterR = Math.min(rPx * 0.76, Math.max(beltInnerR + 1.8, rPx - 2.4));
+            const beltInnerR2 = beltInnerR * beltInnerR;
+            const beltOuterR2 = beltOuterR * beltOuterR;
             const ringMinR2 = (rPx * 1.18) ** 2;
-            const ringMaxR2 = (rPx * 1.88) ** 2;
+            const ringMaxR2 = Math.min(rPx * 1.88, rPx * 1.18 + 9) ** 2;
 
             const boxR = Math.ceil(rPx * 1.9);
             const x0 = Math.max(0, Math.floor(cxPx - boxR));
@@ -1836,8 +2291,8 @@ export function extractSheetBubblesFromWarpedLuma(
             const y0 = Math.max(0, Math.floor(cyPx - boxR));
             const y1 = Math.min(OMR_CANONICAL_HEIGHT_PX - 1, Math.ceil(cyPx + boxR));
 
-            const innerSamples: number[] = [];
             const beltSamples: number[] = [];
+            const coreSamples: number[] = [];
             const ringSamples: number[] = [];
 
             for (let y = y0; y <= y1; y++) {
@@ -1847,12 +2302,11 @@ export function extractSheetBubblesFromWarpedLuma(
                 for (let x = x0; x <= x1; x++) {
                     const dx = x - cxPx;
                     const dist2 = dx * dx + dy2;
-                    const pix = warpedLuma[rowOff + x]!;
-                    if (dist2 <= innerR2) {
-                        innerSamples.push(pix);
-                        if (dist2 >= centerGlyphR2) {
-                            beltSamples.push(pix);
-                        }
+                    const pix = sampleBuffer[rowOff + x]!;
+                    if (dist2 < beltInnerR2) {
+                        coreSamples.push(pix);
+                    } else if (dist2 <= beltOuterR2) {
+                        beltSamples.push(pix);
                     } else if (dist2 >= ringMinR2 && dist2 <= ringMaxR2) {
                         ringSamples.push(pix);
                     }
@@ -1867,45 +2321,56 @@ export function extractSheetBubblesFromWarpedLuma(
             }
 
             let darkPixels = 0;
-            let innerSum = 0;
-            // Threshold distinguishes heavy pen/pencil shade from light gray option hint letter
+            let softPixels = 0;
+            let beltSum = 0;
             const darkThreshold = Math.min(
                 paperBaseline - 42,
                 Math.round(paperBaseline * 0.72)
             );
+            const pencilThreshold = paperBaseline - 28;
 
-            for (const lum of innerSamples) {
-                innerSum += lum;
-                if (lum <= darkThreshold) darkPixels++;
-            }
-
-            const nInner = Math.max(1, innerSamples.length);
-            const inkFraction = darkPixels / nInner;
-            const meanInner = innerSum / nInner;
-            const darknessNorm = Math.max(
-                0,
-                Math.min(1, (paperBaseline - meanInner) / Math.max(45, paperBaseline - 28))
-            );
-
-            // Outer-belt soft pencil signal: detects lighter HB pencil shading that fills the belt
-            // without being fooled by the faint printed A/B/C/D glyph in the center
-            let beltSoftPixels = 0;
-            let beltSum = 0;
-            const pencilThreshold = paperBaseline - 32;
             for (const lum of beltSamples) {
                 beltSum += lum;
-                if (lum <= pencilThreshold) beltSoftPixels++;
+                if (lum <= darkThreshold) darkPixels++;
+                if (lum <= pencilThreshold) softPixels++;
             }
+
             const nBelt = Math.max(1, beltSamples.length);
-            const beltFraction = beltSoftPixels / nBelt;
-            const beltDrop = Math.max(0, paperBaseline - beltSum / nBelt);
+            const inkFraction = darkPixels / nBelt;
+            const meanBelt = beltSum / nBelt;
+            const darknessNorm = Math.max(
+                0,
+                Math.min(1, (paperBaseline - meanBelt) / Math.max(45, paperBaseline - 28))
+            );
+            const beltFraction = softPixels / nBelt;
+            const beltDrop = Math.max(0, paperBaseline - meanBelt);
             const pencilSignal = Math.min(
                 1,
-                beltFraction * 0.65 + Math.max(0, (beltDrop - 24) / 135) * 0.35
+                beltFraction * 0.65 + Math.max(0, (beltDrop - 22) / 130) * 0.35
             );
 
+            // Detect solidly filled center blobs without reacting to bold printed A/B/C/D center letters
+            // (real sheets' printed letters reach ~0.72 core ink density with <=0.02 outer dark belt ink).
+            let coreDarkPixels = 0;
+            for (const lum of coreSamples) {
+                if (lum <= darkThreshold) coreDarkPixels++;
+            }
+            const coreInkFraction = coreDarkPixels / Math.max(1, coreSamples.length);
+            const solidCoreSignal =
+                coreInkFraction > 0.78 && inkFraction >= 0.03 && beltFraction >= 0.14
+                    ? Math.min(
+                          0.85,
+                          ((coreInkFraction - 0.78) / 0.2) * 0.42 +
+                              beltFraction * 0.95 +
+                              inkFraction * 0.65
+                      )
+                    : 0;
+
             const baseFill = inkFraction * 0.62 + darknessNorm * 0.38;
-            const fillScore = Math.max(0, Math.min(1, Math.max(baseFill, pencilSignal * 0.78)));
+            const fillScore = Math.max(
+                0,
+                Math.min(1, Math.max(baseFill, pencilSignal * 0.78, solidCoreSignal))
+            );
 
             bubbleScores.push({
                 option: b.option,
@@ -1935,8 +2400,8 @@ export function extractSheetBubblesFromWarpedLuma(
         let confidence = 0.92;
 
         if (selectedOptions.length === 0) {
-            // Check for faint smudge below hard cutoff
-            if (top1 - minRowFill >= 0.08 && top1 >= 0.2) {
+            // Check for faint erased smudge below hard cutoff without triggering on minor blank noise
+            if (top1 - minRowFill >= 0.11 && top1 >= 0.2) {
                 state = "smudged";
                 confidence = 0.62;
             } else {

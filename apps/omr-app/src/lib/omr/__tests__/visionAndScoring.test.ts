@@ -1188,4 +1188,140 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
         expect(res.answers["14"]).toEqual(["C"]);
         expect(res.answers["20"]).toEqual(["D"]);
     });
+
+    it("accurately reads folded/creased sheets with bold black printed letters and red ink without false-flagging blank rows", async () => {
+        const totalQuestions = 50;
+        const shadedRed: Record<string, string> = {
+            "1": "C",
+            "2": "B",
+            "5": "C",
+            "7": "D",
+        };
+        const shadedPencil: Record<string, string> = {
+            "25": "C",
+            "26": "B",
+        };
+        const sheet = renderSyntheticCanonicalA4({
+            examCode: "FLD50",
+            totalQuestions,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            studentBarcode: "GA-FLD50-9876ABCD",
+            shadedAnswers: {},
+        });
+
+        const geo = buildStandardSheetGeometry({
+            headerHeightMm: 34,
+            totalQuestions,
+            optionsCount: 4,
+        });
+        const { rows } = computeOmrBubbleCoordinatesMm({
+            totalQuestions,
+            optionsCount: 4,
+            gridStartYPage1Mm: geo.gridStartYPage1Mm,
+            availHeightPage1Mm: geo.availHeightPage1Mm,
+            minRowPitchMm: geo.minRowPitchMm,
+        });
+
+        const pxMm = OMR_CANONICAL_PX_PER_MM;
+        // Clear nominal flat grid so we can draw warped/creased bubbles with bold #0F172A letters
+        fillRectRgba(
+            sheet,
+            OMR_CANONICAL_WIDTH_PX,
+            OMR_CANONICAL_HEIGHT_PX,
+            15 * pxMm,
+            (geo.gridStartYPage1Mm - 3) * pxMm,
+            180 * pxMm,
+            (geo.availHeightPage1Mm + 6) * pxMm,
+            248,
+            249,
+            251
+        );
+
+        for (const row of rows) {
+            const qKey = String(row.questionNumber);
+            for (let optIdx = 0; optIdx < row.bubbles.length; optIdx++) {
+                const b = row.bubbles[optIdx]!;
+                // Simulate quarter-folded paper drift (±10px bow + 4.5px row tilt across A..D)
+                const foldDx = 4.2 * Math.sin(row.rowIndex * 0.28 + row.colIndex * 1.1) - optIdx * 0.7;
+                const foldDy = 9.5 * Math.cos(row.rowIndex * 0.21 + row.colIndex * 0.9) + optIdx * 1.4;
+                const cx = b.cxMm * pxMm + foldDx;
+                const cy = b.cyMm * pxMm + foldDy;
+                const r = b.radiusMm * pxMm;
+                const isRed = shadedRed[qKey] === b.option;
+                const isPencil = shadedPencil[qKey] === b.option;
+                const fillR = qKey === "2" && isRed ? r * 0.62 : r * 0.85;
+
+                const r2 = r * r;
+                const innerRing2 = Math.max(0, r - 2.0) ** 2;
+                const x0 = Math.max(0, Math.floor(cx - r - 1));
+                const x1 = Math.min(OMR_CANONICAL_WIDTH_PX - 1, Math.ceil(cx + r + 1));
+                const y0 = Math.max(0, Math.floor(cy - r - 1));
+                const y1 = Math.min(OMR_CANONICAL_HEIGHT_PX - 1, Math.ceil(cy + r + 1));
+
+                for (let py = y0; py <= y1; py++) {
+                    for (let px = x0; px <= x1; px++) {
+                        const dx = px - cx;
+                        const dy = py - cy;
+                        const d2 = dx * dx + dy * dy;
+                        const p = (py * OMR_CANONICAL_WIDTH_PX + px) * 4;
+                        if (isRed && d2 <= fillR * fillR) {
+                            sheet[p] = 192;
+                            sheet[p + 1] = 56;
+                            sheet[p + 2] = 58;
+                        } else if (isPencil && d2 <= fillR * fillR) {
+                            sheet[p] = 108;
+                            sheet[p + 1] = 110;
+                            sheet[p + 2] = 118;
+                        } else if (d2 <= r2 && d2 >= innerRing2) {
+                            sheet[p] = 15;
+                            sheet[p + 1] = 23;
+                            sheet[p + 2] = 42;
+                        } else {
+                            // Solid #0F172A center option glyph strokes (wider core on B/C/D like real PDFs)
+                            const glyphScale = optIdx === 0 ? 0.34 : 0.42;
+                            const glyphHole = optIdx >= 1 && Math.abs(dx) < 1.8 && Math.abs(dy) < 1.8;
+                            if (!glyphHole && d2 <= (r * glyphScale) ** 2 && (Math.abs(dx) < 3.5 || Math.abs(dy) < 3.5)) {
+                                sheet[p] = 15;
+                                sheet[p + 1] = 23;
+                                sheet[p + 2] = 42;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        const photo = simulatePhoneCameraPhoto(sheet);
+        const res = await processOmrSheetFrame({
+            rgba: photo.data,
+            width: photo.width,
+            height: photo.height,
+            expectedExam: {
+                examCode: "FLD50",
+                totalQuestions,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+                validStudentBarcodes: ["GA-FLD50-9876ABCD"],
+            },
+            forceProcess: true,
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.flaggedQuestions).toEqual([]);
+        expect(res.answers["1"]).toEqual(["C"]);
+        expect(res.answers["2"]).toEqual(["B"]);
+        expect(res.answers["5"]).toEqual(["C"]);
+        expect(res.answers["7"]).toEqual(["D"]);
+        expect(res.answers["25"]).toEqual(["C"]);
+        expect(res.answers["26"]).toEqual(["B"]);
+
+        for (let q = 1; q <= totalQuestions; q++) {
+            const key = String(q);
+            if (shadedRed[key] || shadedPencil[key]) continue;
+            expect(res.answers[key]).toEqual([]);
+            expect(res.readings[q - 1]?.state).toBe("empty");
+        }
+    }, 15000);
 });

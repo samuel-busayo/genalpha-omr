@@ -4,9 +4,9 @@ import { ShieldCheck, ShieldAlert } from "lucide-react";
 
 export default function ControlLoginPage() {
     return (
-        <div className="h-screen w-full bg-white overflow-hidden flex items-center justify-center">
+        <div className="min-h-screen min-h-[100dvh] w-full bg-white overflow-x-clip flex flex-col px-4 py-6 sm:py-8">
             {/* Login Container */}
-            <div className="relative z-20 w-full max-w-[450px] mx-4 p-8 sm:p-12">
+            <div className="relative z-20 w-full max-w-[440px] mx-auto my-auto p-4 sm:p-10">
                 <div className="flex flex-col items-center group mb-8">
                     <img src="/icon.png" alt="GenAlpha OMR Logo" className="h-16 w-auto object-contain mb-4 transform group-hover:scale-105 transition-transform duration-300" />
                     <h1 className="text-2xl font-black text-slate-900 tracking-tight leading-tight">

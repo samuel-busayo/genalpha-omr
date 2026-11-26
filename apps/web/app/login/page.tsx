@@ -96,26 +96,26 @@ export default async function LoginPage() {
     };
 
     return (
-        <div className="h-screen w-full bg-white overflow-hidden flex">
+        <div className="min-h-screen min-h-[100dvh] w-full bg-white overflow-x-clip flex flex-col lg:flex-row">
             {getThemeStyles()}
 
             {/* Left side: Form */}
-            <div className="flex w-full flex-col justify-center px-6 sm:px-12 lg:flex-none lg:w-[450px] xl:w-[500px] lg:px-12 xl:px-20 bg-white z-20 relative shadow-2xl lg:shadow-[20px_0_60px_-15px_rgba(0,0,0,0.05)]">
-                <div className="mx-auto w-full max-w-sm sm:max-w-md animate-in fade-in duration-150 flex flex-col items-center text-center">
-                    <div className="flex flex-col items-center group mt-6 sm:mt-8 transition-all duration-500 hover:scale-105">
-                        <Link href="/" className="inline-flex items-center gap-3">
+            <div className="flex w-full min-w-0 flex-1 lg:flex-none lg:w-[440px] xl:w-[480px] 2xl:w-[520px] flex-col px-5 py-6 sm:px-10 sm:py-8 lg:px-10 xl:px-14 2xl:px-16 bg-white z-20 relative shadow-2xl lg:shadow-[20px_0_60px_-15px_rgba(0,0,0,0.05)]">
+                <div className="mx-auto my-auto w-full min-w-0 max-w-sm sm:max-w-[400px] animate-in fade-in duration-150 flex flex-col items-center text-center">
+                    <div className="flex flex-col items-center group max-w-full transition-all duration-500 hover:scale-105">
+                        <Link href="/" className="inline-flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 max-w-full">
                             {schoolLogoUrl ? (
-                                <img src={schoolLogoUrl} alt={`${schoolName} Logo`} className="h-12 sm:h-16 w-auto object-contain drop-shadow-sm transition-transform duration-300" />
+                                <img src={schoolLogoUrl} alt={`${schoolName} Logo`} className="h-11 sm:h-14 w-auto max-w-[220px] object-contain drop-shadow-sm transition-transform duration-300" />
                             ) : schoolName ? (
-                                <div className="flex items-center gap-3">
-                                    <div className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl bg-primary text-white flex items-center justify-center font-black text-xl sm:text-2xl shadow-sm">
+                                <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 max-w-full">
+                                    <div className="h-9 w-9 sm:h-11 sm:w-11 shrink-0 rounded-xl bg-primary text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-sm">
                                         {schoolName.substring(0, 1).toUpperCase()}
                                     </div>
-                                    <span className="text-lg sm:text-xl font-bold tracking-tight text-primary">{schoolName}</span>
+                                    <span className="text-base sm:text-xl font-bold tracking-tight text-primary break-words">{schoolName}</span>
                                 </div>
                             ) : (
                                 <div className="flex items-center gap-2.5">
-                                    <div className="h-9 w-9 rounded-xl bg-primary flex items-center justify-center text-white shadow-sm">
+                                    <div className="h-9 w-9 shrink-0 rounded-xl bg-primary flex items-center justify-center text-white shadow-sm">
                                         <ScanLine className="h-5 w-5" />
                                     </div>
                                     <span className="text-lg sm:text-xl font-bold tracking-tight text-primary">GenAlpha OMR</span>
@@ -124,8 +124,8 @@ export default async function LoginPage() {
                         </Link>
                     </div>
 
-                    <div className="mt-6">
-                        <h2 className="text-[19px] sm:text-[22px] font-bold text-primary tracking-tight leading-tight capitalize">
+                    <div className="mt-3 sm:mt-4 w-full min-w-0">
+                        <h2 className="text-[18px] sm:text-[21px] font-bold text-primary tracking-tight leading-tight capitalize break-words">
                             {title}
                         </h2>
                         <p className="mt-1 text-[11px] sm:text-[12px] font-medium text-slate-500 leading-relaxed">
@@ -133,7 +133,7 @@ export default async function LoginPage() {
                         </p>
                     </div>
 
-                    <div className="py-2 w-full text-left">
+                    <div className="py-1 w-full text-left">
                         <LoginClientForm
                             subdomain={subdomain || ""}
                             isMultiCampus={isMultiCampusGroup}
@@ -143,17 +143,18 @@ export default async function LoginPage() {
                         />
                     </div>
 
-                    <div className="mt-4 mb-4 sm:mb-6 pt-3 sm:pt-4 border-t border-slate-100 w-full">
-                        <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.2em] flex items-center justify-center gap-2">
-                            <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            {schoolName ? `Powered by GenAlpha OMR Engine v0.0.8` : `GenAlpha OMR Engine v0.0.8`}
+                    <div className="mt-4 pt-3 border-t border-slate-100 w-full">
+                        <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.14em] sm:tracking-[0.2em] flex items-center justify-center gap-2 text-center">
+                            <span className="h-px w-4 sm:w-8 shrink-0 bg-slate-200" />
+                            <span>{schoolName ? `Powered by GenAlpha OMR Engine v0.0.8` : `GenAlpha OMR Engine v0.0.8`}</span>
+                            <span className="h-px w-4 sm:w-8 shrink-0 bg-slate-200" />
                         </p>
                     </div>
                 </div>
             </div>
 
             {/* Right side: Image */}
-            <div className="relative hidden w-0 flex-1 lg:block bg-slate-900">
+            <div className="relative hidden lg:flex lg:flex-1 lg:min-w-0 lg:sticky lg:top-0 lg:h-[100dvh] bg-slate-900 overflow-hidden items-end">
                 <img
                     className="absolute inset-0 h-full w-full object-cover"
                     src="/portalLogin_image.png"
@@ -162,9 +163,11 @@ export default async function LoginPage() {
                 <div className="absolute inset-0 bg-primary/60 mix-blend-multiply" />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/40 to-transparent" />
 
-                <div className="absolute bottom-16 left-16 right-16 text-white z-10 space-y-4">
-                    <h2 className="text-5xl font-extrabold leading-tight">Zero-Friction <br />OMR Assessment</h2>
-                    <p className="text-xl text-slate-200 max-w-lg leading-relaxed">
+                <div className="relative w-full p-8 lg:p-10 xl:p-14 2xl:p-16 text-white z-10 space-y-3 xl:space-y-4 max-w-2xl">
+                    <h2 className="text-3xl xl:text-4xl 2xl:text-5xl font-extrabold leading-tight tracking-tight break-words">
+                        Zero-Friction <br />OMR Assessment
+                    </h2>
+                    <p className="text-base xl:text-lg 2xl:text-xl text-slate-200 max-w-lg leading-relaxed">
                         Generate high-precision vector bubble sheets, grade offline with the Examiner App, and publish verified results in minutes.
                     </p>
                 </div>
