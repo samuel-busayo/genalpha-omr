@@ -99,9 +99,9 @@ export function normalizeSubdomainInput(raw: string): string {
     clean = clean.replace(/:\d+$/, "");
     // Strip leading www. when followed by a subdomain + domain
     clean = clean.replace(/^www\./, "");
-    // Strip known root domains (e.g. honeyland.genalphaedtech.com -> honeyland)
+    // Strip known root domains (e.g. honeyland.omrtech.app or honeyland.genalphaedtech.com -> honeyland)
     clean = clean.replace(
-        /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+        /\.(?:omr\.)?(?:omrtech\.app|genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
         ""
     );
     // If still dotted (e.g. custom domain), take the leftmost subdomain label

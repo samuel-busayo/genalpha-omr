@@ -24,7 +24,7 @@ export default function SuperAdminLoginPage() {
                         <div className="space-y-5">
                             <div className="space-y-2">
                                 <Label htmlFor="email" className="text-slate-300">Staff Email</Label>
-                                <Input id="email" type="email" required placeholder="staff@genalphaedtech.com" className="h-11 bg-slate-50 border-slate-700 text-white placeholder:text-slate-600" />
+                                <Input id="email" type="email" required placeholder="staff@omrtech.app" className="h-11 bg-slate-50 border-slate-700 text-white placeholder:text-slate-600" />
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="password" className="text-slate-300">Password</Label>

@@ -1006,4 +1006,186 @@ describe("OMR On-Device Vision Pipeline & Scoring Parity", () => {
         expect(missingCodeCheck.mismatchKind).toBe("MISSING_SHEET_CODE");
         expect(missingCodeCheck.mismatchReason).toContain("Wrong or Unverified OMR-Sheet");
     });
+
+    it("removes heavy uneven shadows and reads light HB pencil shading cleanly", async () => {
+        const totalQuestions = 20;
+        const darkAnswers: Record<string, string[]> = {
+            "1": ["A"],
+            "2": ["C"],
+            "5": ["D"],
+            "10": ["B"],
+            "15": ["A"],
+        };
+        const faintPencilQuestions = new Set(["3", "4", "8", "12", "18"]);
+        const expectedAll: Record<string, string[]> = {
+            ...darkAnswers,
+            "3": ["B"],
+            "4": ["D"],
+            "8": ["A"],
+            "12": ["C"],
+            "18": ["B"],
+        };
+
+        const sheet = renderSyntheticCanonicalA4({
+            examCode: "SHD101",
+            totalQuestions,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            studentBarcode: "GA-SHD101-CAFE1234",
+            shadedAnswers: darkAnswers,
+        });
+
+        // Paint light HB pencil marks (~164 luma vs ~249 paper) onto specific answers
+        const geo = buildStandardSheetGeometry({
+            headerHeightMm: 34,
+            totalQuestions,
+            optionsCount: 4,
+        });
+        const { rows } = computeOmrBubbleCoordinatesMm({
+            totalQuestions,
+            optionsCount: 4,
+            gridStartYPage1Mm: geo.gridStartYPage1Mm,
+            availHeightPage1Mm: geo.availHeightPage1Mm,
+            minRowPitchMm: geo.minRowPitchMm,
+        });
+        const pxMm = OMR_CANONICAL_PX_PER_MM;
+        for (const row of rows) {
+            const qKey = String(row.questionNumber);
+            if (!faintPencilQuestions.has(qKey)) continue;
+            const targetOpt = expectedAll[qKey]![0]!;
+            for (const b of row.bubbles) {
+                if (b.option !== targetOpt) continue;
+                const cx = b.cxMm * pxMm;
+                const cy = b.cyMm * pxMm;
+                const r = b.radiusMm * pxMm;
+                const rFill2 = (r * 0.78) ** 2;
+                for (let py = Math.floor(cy - r); py <= Math.ceil(cy + r); py++) {
+                    for (let px = Math.floor(cx - r); px <= Math.ceil(cx + r); px++) {
+                        if ((px - cx) ** 2 + (py - cy) ** 2 <= rFill2) {
+                            const p = (py * OMR_CANONICAL_WIDTH_PX + px) * 4;
+                            sheet[p] = 160;
+                            sheet[p + 1] = 162;
+                            sheet[p + 2] = 168;
+                        }
+                    }
+                }
+            }
+        }
+
+        const photo = simulatePhoneCameraPhoto(sheet);
+        // Apply deep diagonal phone/hand shadow (0.36x brightness) with realistic ~40px penumbra across sheet, QR & barcode
+        const smoothStep = (edge0: number, edge1: number, x: number) => {
+            const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+            return t * t * (3 - 2 * t);
+        };
+        for (let y = 0; y < photo.height; y++) {
+            for (let x = 0; x < photo.width; x++) {
+                const diag = x / photo.width + y / photo.height;
+                const enter = smoothStep(0.75, 0.81, diag);
+                const exit = smoothStep(1.49, 1.55, diag);
+                const shadowDepth = enter * (1 - exit);
+                const shadowFactor = 1 - 0.64 * shadowDepth;
+                if (shadowFactor < 1) {
+                    const p = (y * photo.width + x) * 4;
+                    photo.data[p] = Math.round(photo.data[p]! * shadowFactor);
+                    photo.data[p + 1] = Math.round(photo.data[p + 1]! * shadowFactor);
+                    photo.data[p + 2] = Math.round(photo.data[p + 2]! * shadowFactor);
+                }
+            }
+        }
+
+        const res = await processOmrSheetFrame({
+            rgba: photo.data,
+            width: photo.width,
+            height: photo.height,
+            expectedExam: {
+                examCode: "SHD101",
+                totalQuestions,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+                validStudentBarcodes: ["GA-SHD101-CAFE1234"],
+            },
+            forceProcess: true,
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.shadowRemoved).toBe(true);
+        expect(res.qrPayload?.examCode).toBe("SHD101");
+        expect(res.detectedBarcode).toBe("GA-SHD101-CAFE1234");
+        expect(res.qrExamMismatch).toBeNull();
+        for (let q = 1; q <= totalQuestions; q++) {
+            expect(res.answers[String(q)]).toEqual(expectedAll[String(q)] || []);
+        }
+    });
+
+    it("recovers sheet geometry via document boundary edges when one corner fiducial is washed out", async () => {
+        const totalQuestions = 20;
+        const shaded: Record<string, string[]> = {
+            "1": ["B"],
+            "2": ["D"],
+            "7": ["A"],
+            "14": ["C"],
+            "20": ["D"],
+        };
+        const sheet = renderSyntheticCanonicalA4({
+            examCode: "BND202",
+            totalQuestions,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            studentBarcode: "GA-BND202-1234ABCD",
+            shadedAnswers: shaded,
+        });
+
+        // Paint over bottom-right corner fiducial so only 3 black squares exist
+        const pxMm = OMR_CANONICAL_PX_PER_MM;
+        const br = OMR_FIDUCIAL_CENTERS_MM.bottomRight;
+        fillRectRgba(
+            sheet,
+            OMR_CANONICAL_WIDTH_PX,
+            OMR_CANONICAL_HEIGHT_PX,
+            (br.x - 10) * pxMm,
+            (br.y - 10) * pxMm,
+            20 * pxMm,
+            20 * pxMm,
+            248,
+            249,
+            251
+        );
+
+        const photo = simulatePhoneCameraPhoto(sheet);
+        // Darken desk surface around the sheet so document border has realistic contrast
+        for (let i = 0; i < photo.data.length; i += 4) {
+            if (photo.data[i]! < 190 && photo.data[i + 1]! < 175 && photo.data[i]! > photo.data[i + 2]! + 15) {
+                photo.data[i] = 65;
+                photo.data[i + 1] = 58;
+                photo.data[i + 2] = 52;
+            }
+        }
+
+        const res = await processOmrSheetFrame({
+            rgba: photo.data,
+            width: photo.width,
+            height: photo.height,
+            expectedExam: {
+                examCode: "BND202",
+                totalQuestions,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+                validStudentBarcodes: ["GA-BND202-1234ABCD"],
+            },
+            forceProcess: true,
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.boundaryAssisted).toBe(true);
+        expect(res.qrPayload?.examCode).toBe("BND202");
+        expect(res.detectedBarcode).toBe("GA-BND202-1234ABCD");
+        expect(res.answers["1"]).toEqual(["B"]);
+        expect(res.answers["2"]).toEqual(["D"]);
+        expect(res.answers["7"]).toEqual(["A"]);
+        expect(res.answers["14"]).toEqual(["C"]);
+        expect(res.answers["20"]).toEqual(["D"]);
+    });
 });

@@ -27,8 +27,10 @@ import {
     extractStudentBarcodeCropFromSource,
     lightingAnalyzer,
     measureLaplacianSharpness,
+    removeShadowsAndCorrectIllumination,
     resolveLayoutSpec,
     rgbaToLuma,
+    rotateLuma180InPlace,
     rotateRgba180InPlace,
     solveSheetMmToSourceHomography,
     warpSheetToCanonicalA4,
@@ -146,7 +148,7 @@ async function decodeQrWithZxing(crop: ImageCropBuffer): Promise<OmrSheetQrMetad
     return null;
 }
 
-async function decodeCode128FromCrop(crop: ImageCropBuffer): Promise<string | null> {
+function decodeCode128ScanlineFromCrop(crop: ImageCropBuffer): string | null {
     // Pass 1: Fast pure-TS subpixel Code-128 scanline decoder across vertical bands
     const bandFractions = [0.5, 0.42, 0.58, 0.34, 0.66];
     for (const frac of bandFractions) {
@@ -176,7 +178,10 @@ async function decodeCode128FromCrop(crop: ImageCropBuffer): Promise<string | nu
     ) {
         return decodedMid.toUpperCase();
     }
+    return null;
+}
 
+async function decodeCode128ZxingFromCrop(crop: ImageCropBuffer): Promise<string | null> {
     // Pass 2: ZXing WASM with LocalAverage then GlobalHistogram binarization
     try {
         await ensureZxingReady();
@@ -300,7 +305,15 @@ export interface ProcessedOmrSheetResult {
     averageConfidence: number;
     flaggedQuestions: number[];
     problemCount: number;
+    shadowRemoved?: boolean;
+    boundaryAssisted?: boolean;
     reviewPreview: {
+        data: Uint8ClampedArray;
+        width: number;
+        height: number;
+        scale: number;
+    };
+    cleanPreview?: {
         data: Uint8ClampedArray;
         width: number;
         height: number;
@@ -578,6 +591,11 @@ export async function processOmrSheetFrame(
     }
 
     const warpedRgba = warpSheetToCanonicalA4(rgba, width, height, fiducials.corners);
+    const illumination = removeShadowsAndCorrectIllumination(
+        warpedRgba,
+        OMR_CANONICAL_WIDTH_PX,
+        OMR_CANONICAL_HEIGHT_PX
+    );
     let mmToSrcH = solveSheetMmToSourceHomography(fiducials.corners);
 
     async function tryDecodeQrFromCandidates(
@@ -612,27 +630,34 @@ export async function processOmrSheetFrame(
     }
 
     let isUpsideDownFixed = false;
-    const qrCropsCanonical = extractQrCropsFromCanonical(warpedRgba);
-    let qrPayload = await tryDecodeQrFromCandidates([
+    const qrCropsCanonical = extractQrCropsFromCanonical(illumination.correctedRgba);
+    const headerQrCropsNormal = [
         ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, false),
         qrCropsCanonical.normal,
-    ]);
+    ];
+    const headerQrFoundByJsQr = headerQrCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
 
-    const hintInfoYs = buildCandidateInfoYs(
-        qrPayload?.infoYMm ?? expectedExam?.infoYMm,
-        typeof qrPayload?.infoYMm === "number"
+    const initialHintInfoYs = buildCandidateInfoYs(
+        headerQrFoundByJsQr?.infoYMm ?? expectedExam?.infoYMm,
+        typeof headerQrFoundByJsQr?.infoYMm === "number"
     );
     let candidateQrPayload = await tryDecodeQrFromCandidates([
-        ...extractCandidateQrCropsFromSource(rgba, width, height, mmToSrcH, hintInfoYs, false),
-        extractCandidateQrCropFromCanonical(warpedRgba, hintInfoYs[0], false),
-    ], 2);
+        ...extractCandidateQrCropsFromSource(rgba, width, height, mmToSrcH, initialHintInfoYs, false),
+        extractCandidateQrCropFromCanonical(illumination.correctedRgba, initialHintInfoYs[0], false),
+    ], headerQrFoundByJsQr ? 1 : 2);
+
+    // If header jsQR missed, try ZXing on high-res source + shadow-cleaned canonical crop (capped to 1 if GA2 already decoded)
+    let qrPayload =
+        headerQrFoundByJsQr ||
+        (await tryDecodeQrFromCandidates(headerQrCropsNormal, candidateQrPayload ? 1 : 3));
 
     if (!qrPayload && !candidateQrPayload) {
-        const upsideDownHeaderQr = await tryDecodeQrFromCandidates([
+        const upsideDownHeaderCrops = [
             ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, true),
             qrCropsCanonical.rotated180,
-        ]);
-        const upsideDownCandQr = !upsideDownHeaderQr
+        ];
+        const upsideDownHeaderJsQr = upsideDownHeaderCrops.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
+        const upsideDownCandQr = !upsideDownHeaderJsQr
             ? await tryDecodeQrFromCandidates(
                 [
                     ...extractCandidateQrCropsFromSource(
@@ -640,14 +665,21 @@ export async function processOmrSheetFrame(
                         width,
                         height,
                         mmToSrcH,
-                        hintInfoYs,
+                        initialHintInfoYs,
                         true
                     ),
-                    extractCandidateQrCropFromCanonical(warpedRgba, hintInfoYs[0], true),
+                    extractCandidateQrCropFromCanonical(
+                        illumination.correctedRgba,
+                        initialHintInfoYs[0],
+                        true
+                    ),
                 ],
                 2
             )
             : null;
+        const upsideDownHeaderQr =
+            upsideDownHeaderJsQr ||
+            (await tryDecodeQrFromCandidates(upsideDownHeaderCrops, upsideDownCandQr ? 1 : 3));
 
         if (upsideDownHeaderQr || upsideDownCandQr) {
             rotateRgba180InPlace(
@@ -655,6 +687,12 @@ export async function processOmrSheetFrame(
                 OMR_CANONICAL_WIDTH_PX,
                 OMR_CANONICAL_HEIGHT_PX
             );
+            rotateRgba180InPlace(
+                illumination.correctedRgba,
+                OMR_CANONICAL_WIDTH_PX,
+                OMR_CANONICAL_HEIGHT_PX
+            );
+            rotateLuma180InPlace(illumination.correctedLuma);
             mmToSrcH = solveSheetMmToSourceHomography({
                 topLeft: fiducials.corners.bottomRight,
                 topRight: fiducials.corners.bottomLeft,
@@ -669,16 +707,21 @@ export async function processOmrSheetFrame(
                 const postFlipYs = buildCandidateInfoYs(
                     qrPayload.infoYMm ?? expectedExam?.infoYMm
                 );
-                candidateQrPayload = await tryDecodeQrFromCandidates(
-                    extractCandidateQrCropsFromSource(
+                candidateQrPayload = await tryDecodeQrFromCandidates([
+                    ...extractCandidateQrCropsFromSource(
                         rgba,
                         width,
                         height,
                         mmToSrcH,
                         postFlipYs,
                         false
-                    )
-                );
+                    ),
+                    extractCandidateQrCropFromCanonical(
+                        illumination.correctedRgba,
+                        postFlipYs[0],
+                        false
+                    ),
+                ]);
             }
         }
     }
@@ -715,25 +758,39 @@ export async function processOmrSheetFrame(
         candidateQrPayload?.studentBarcode || qrPayload?.studentBarcode || null;
 
     if (markingMode === "AUTOMATIC" && !detectedBarcode && !detectedStudentIdentifier) {
+        const hasKnownInfoY = typeof manifestMeta?.infoYMm === "number";
         const candidateInfoYs = buildCandidateInfoYs(
-            manifestMeta?.infoYMm ?? expectedExam?.infoYMm
+            manifestMeta?.infoYMm ?? expectedExam?.infoYMm,
+            hasKnownInfoY
         );
+        const barcodeCrops: ImageCropBuffer[] = [];
         for (const candidateY of candidateInfoYs) {
-            const hiResCrop = extractStudentBarcodeCropFromSource(
-                rgba,
-                width,
-                height,
-                mmToSrcH,
-                candidateY,
-                14
+            barcodeCrops.push(
+                extractStudentBarcodeCrop(illumination.correctedRgba, candidateY),
+                extractStudentBarcodeCropFromSource(
+                    rgba,
+                    width,
+                    height,
+                    mmToSrcH,
+                    candidateY,
+                    14
+                )
             );
-            detectedBarcode = await decodeCode128FromCrop(hiResCrop);
+        }
+
+        // Pass 1: Fast pure-TS Code-128 scanline check across shadow-corrected + source crops (~2ms each)
+        for (const crop of barcodeCrops) {
+            detectedBarcode = decodeCode128ScanlineFromCrop(crop);
             if (detectedBarcode) break;
         }
 
+        // Pass 2: Heavy ZXing WASM fallback capped on top priority crops when scanline missed
         if (!detectedBarcode) {
-            const bcCrop = extractStudentBarcodeCrop(warpedRgba, resolvedSpec.infoYMm);
-            detectedBarcode = await decodeCode128FromCrop(bcCrop);
+            const zxingMax = hasKnownInfoY ? 2 : 4;
+            for (let i = 0; i < Math.min(zxingMax, barcodeCrops.length); i++) {
+                detectedBarcode = await decodeCode128ZxingFromCrop(barcodeCrops[i]!);
+                if (detectedBarcode) break;
+            }
         }
     }
 
@@ -744,13 +801,12 @@ export async function processOmrSheetFrame(
         detectedBarcode,
     });
 
-    const warpedLuma = rgbaToLuma(
-        warpedRgba,
-        OMR_CANONICAL_WIDTH_PX,
-        OMR_CANONICAL_HEIGHT_PX
+    const bubbles = extractSheetBubblesFromWarpedLuma(
+        illumination.correctedLuma,
+        resolvedSpec
     );
-    const bubbles = extractSheetBubblesFromWarpedLuma(warpedLuma, resolvedSpec);
     const reviewPreview = buildReviewPreviewRgba(warpedRgba);
+    const cleanPreview = buildReviewPreviewRgba(illumination.correctedRgba);
 
     return {
         ok: true,
@@ -773,6 +829,9 @@ export async function processOmrSheetFrame(
         averageConfidence: bubbles.averageConfidence,
         flaggedQuestions: bubbles.flaggedQuestions,
         problemCount: bubbles.problemCount,
+        shadowRemoved: illumination.shadowCorrected || lighting.hasShadow,
+        boundaryAssisted: fiducials.detectionMethod === "boundary_assisted",
         reviewPreview,
+        cleanPreview,
     };
 }

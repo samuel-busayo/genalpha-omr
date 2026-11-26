@@ -125,7 +125,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.0.7");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.0.8");
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
     const hasAutoSyncedRef = useRef(false);
 

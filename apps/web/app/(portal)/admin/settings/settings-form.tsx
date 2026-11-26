@@ -181,7 +181,7 @@ export function SettingsForm({ school }: { school: { name: string; subdomain: st
                             className="h-11 rounded-l-none rounded-r-none bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed"
                         />
                         <div className="flex items-center justify-center px-4 border border-l-0 border-slate-200 bg-slate-100 rounded-r-md text-slate-500 font-medium text-sm">
-                            .{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}
+                            .{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}
                         </div>
                     </div>
                     <p className="text-[11px] text-slate-500 font-medium mt-1">Subdomains cannot be changed once registered.</p>

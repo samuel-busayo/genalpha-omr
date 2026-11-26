@@ -85,7 +85,7 @@ export default function RegisterPage() {
     const [error, setError] = useState<string | null>(null);
     const [successData, setSuccessData] = useState<{ portalUrl: string; adminEmail: string; campusType?: "SINGLE" | "MULTI" } | null>(null);
 
-    const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
+    const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app";
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -358,7 +358,7 @@ export default function RegisterPage() {
                     <div className="mt-auto py-6 sm:py-8 border-t border-slate-100 w-full">
                         <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Engine v0.0.7
+                            GenAlpha OMR Engine v0.0.8
                         </p>
                     </div>
                 </div>

@@ -100,8 +100,8 @@ export function LoginClientForm({
                         isControlRoom
                             ? "Invalid SuperAdmin credentials or unauthorized Control Room access"
                             : showMultiCampusSelector && effectiveMode === "DIRECTOR"
-                              ? "Invalid School Director credentials for this institution"
-                              : "Invalid credentials or unauthorized campus access"
+                                ? "Invalid School Director credentials for this institution"
+                                : "Invalid credentials or unauthorized campus access"
                     );
                 }
                 setIsLoading(false);
@@ -152,11 +152,10 @@ export function LoginClientForm({
                                             setSelectedCampusId(campuses[0].id);
                                         }
                                     }}
-                                    className={`h-9 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                                        loginMode === "CAMPUS"
-                                            ? "bg-white text-primary shadow-sm border border-slate-200/80"
-                                            : "text-slate-500 hover:text-slate-800"
-                                    }`}
+                                    className={`h-9 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${loginMode === "CAMPUS"
+                                        ? "bg-white text-primary shadow-sm border border-slate-200/80"
+                                        : "text-slate-500 hover:text-slate-800"
+                                        }`}
                                 >
                                     <Building2 className="h-3.5 w-3.5 shrink-0" />
                                     <span>Campus Portal</span>
@@ -168,11 +167,10 @@ export function LoginClientForm({
                                         setLoginMode("DIRECTOR");
                                         setError(null);
                                     }}
-                                    className={`h-9 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                                        loginMode === "DIRECTOR"
-                                            ? "bg-white text-primary shadow-sm border border-slate-200/80"
-                                            : "text-slate-500 hover:text-slate-800"
-                                    }`}
+                                    className={`h-9 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${loginMode === "DIRECTOR"
+                                        ? "bg-white text-primary shadow-sm border border-slate-200/80"
+                                        : "text-slate-500 hover:text-slate-800"
+                                        }`}
                                 >
                                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                                     <span>School Director</span>
@@ -233,8 +231,8 @@ export function LoginClientForm({
                         {isControlRoom
                             ? "SuperAdmin Email"
                             : showMultiCampusSelector && loginMode === "DIRECTOR"
-                              ? "Director Email Address"
-                              : "Email or Examiner ID"}
+                                ? "Director Email Address"
+                                : "Email or Examiner ID"}
                     </Label>
                     <Input
                         id="email"
@@ -243,10 +241,10 @@ export function LoginClientForm({
                         required
                         placeholder={
                             isControlRoom
-                                ? "admin@genalphaedtech.com"
+                                ? "admin@omrtech.app"
                                 : showMultiCampusSelector && loginMode === "DIRECTOR"
-                                  ? "director@school.com"
-                                  : "admin@school.com or EXM-2026-001"
+                                    ? "director@school.com"
+                                    : "admin@school.com or EXM-2026-001"
                         }
                         className="h-10 sm:h-11 bg-slate-50 border-slate-200 rounded-xl focus:bg-white transition-all text-sm font-medium"
                         disabled={isLoading}

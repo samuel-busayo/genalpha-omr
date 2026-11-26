@@ -38,7 +38,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.0.7");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.0.8");
     const [isDownloading, setIsDownloading] = useState(false);
 
     const isIOS =
@@ -78,7 +78,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         setErrorMessage("");
 
         try {
-            let current = currentVersion || "0.0.7";
+            let current = currentVersion || "0.0.8";
             try {
                 current = await getVersion();
                 setCurrentVersion(current);
@@ -92,6 +92,8 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 `${portalBase}/api/omr/version`,
                 ...(!IS_DEV_BUILD
                     ? [
+                          "https://www.omrtech.app/api/omr/version",
+                          "https://omrtech.app/api/omr/version",
                           "https://www.genalphaedtech.com/api/omr/version",
                           "https://genalphaedtech.com/api/omr/version",
                       ]

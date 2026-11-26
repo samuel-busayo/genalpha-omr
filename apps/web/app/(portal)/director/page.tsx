@@ -69,7 +69,7 @@ export default async function DirectorDashboardPage() {
                                 Executive Governance
                             </span>
                             <span className="text-xs text-muted-foreground font-mono">
-                                {group.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}
+                                {group.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}
                             </span>
                         </div>
                         <h1 className="text-3xl font-extrabold tracking-tight mt-1.5 text-foreground truncate">
@@ -317,11 +317,10 @@ export default async function DirectorDashboardPage() {
                                         <TableCell className="text-center">
                                             <Badge
                                                 variant="outline"
-                                                className={`text-xs font-semibold ${
-                                                    campus.status === "ACTIVE"
-                                                        ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                                                        : "bg-rose-500/10 text-rose-600 border-rose-500/20"
-                                                }`}
+                                                className={`text-xs font-semibold ${campus.status === "ACTIVE"
+                                                    ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
+                                                    : "bg-rose-500/10 text-rose-600 border-rose-500/20"
+                                                    }`}
                                             >
                                                 {campus.status}
                                             </Badge>

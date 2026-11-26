@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_ROOT_DOMAIN
       ? `https://${process.env.NEXT_PUBLIC_ROOT_DOMAIN}`
-      : "https://genalphaedtech.com"
+      : "https://omrtech.app"
   ),
   title: {
     default: "GenAlpha OMR | High-Precision Optical Mark Recognition Platform",
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
     "Multi-Campus Assessment Portal",
     "GenAlpha EdTech Solution",
   ],
-  authors: [{ name: "GenAlpha EdTech Solution LTD", url: "https://genalphaedtech.com" }],
+  authors: [{ name: "GenAlpha EdTech Solution LTD", url: "https://omrtech.app" }],
   creator: "GenAlpha EdTech Solution LTD",
   publisher: "GenAlpha EdTech Solution LTD",
   openGraph: {

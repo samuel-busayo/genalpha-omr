@@ -6,6 +6,7 @@ export async function GET(req: NextRequest) {
   // Base domains we know about. (Includes localhost for dev)
   const BASE_DOMAINS = [
     process.env.NEXT_PUBLIC_ROOT_DOMAIN,
+    "omrtech.app",
     "genalphaedtech.com",
     "genalphaomr.vercel.app",
     "localhost:3000",
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
     // Root domain: Allow crawling, block protected paths.
     const baseUrl = process.env.NEXT_PUBLIC_ROOT_DOMAIN 
       ? `https://${process.env.NEXT_PUBLIC_ROOT_DOMAIN}` 
-      : "https://genalphaedtech.com";
+      : "https://omrtech.app";
 
     const body = `User-agent: *
 Allow: /
@@ -30,7 +31,7 @@ Disallow: /control-room/
 
 Sitemap: ${baseUrl}/sitemap.xml
 Sitemap: ${baseUrl}/sitemap-main.xml
-Sitemap: https://demo.${process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}/sitemap-demo.xml
+Sitemap: https://demo.${process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}/sitemap-demo.xml
 `;
     return new NextResponse(body, {
       headers: { "Content-Type": "text/plain" }

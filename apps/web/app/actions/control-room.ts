@@ -78,7 +78,7 @@ export async function unsuspendSchool(schoolId: string) {
             }
         });
 
-        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
+        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app";
         const loginUrl = `https://${school.subdomain}.${ROOT_DOMAIN}/login`;
 
         // Fire unsuspend email to all admins of this school
@@ -329,7 +329,7 @@ export async function upgradeSchoolToMultiCampus(data: {
             return newGroup;
         });
 
-        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
+        const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app";
         const loginUrl = `https://${subdomain}.${ROOT_DOMAIN}/login`;
 
         // Send Director Welcome Email

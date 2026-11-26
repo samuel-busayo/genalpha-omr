@@ -81,6 +81,13 @@ export function ScannerCamera({
     const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
     const [zoomValue, setZoomValue] = useState(1);
     const [autoMode, setAutoMode] = useState(autoCaptureEnabled);
+    const [focusCapabilities, setFocusCapabilities] = useState<{
+        hasContinuousAf: boolean;
+        hasContinuousAe: boolean;
+        hasPointsOfInterest: boolean;
+    }>({ hasContinuousAf: false, hasContinuousAe: false, hasPointsOfInterest: false });
+    const [tapFocusPoint, setTapFocusPoint] = useState<{ x: number; y: number } | null>(null);
+    const focusTimerRef = useRef<number | null>(null);
 
     const stableFramesRef = useRef(0);
     const processingLockRef = useRef(false);
@@ -387,6 +394,29 @@ export function ScannerCamera({
                         });
                         setZoomValue(caps.zoom.min || 1);
                     }
+
+                    // Configure hardware Auto-Focus and Auto-Exposure when supported by WebView Camera
+                    const focusModes: string[] = Array.isArray(caps?.focusMode) ? caps.focusMode : [];
+                    const exposureModes: string[] = Array.isArray(caps?.exposureMode)
+                        ? caps.exposureMode
+                        : [];
+                    const hasContinuousAf = focusModes.includes("continuous");
+                    const hasContinuousAe = exposureModes.includes("continuous");
+                    const hasPointsOfInterest = Boolean(
+                        caps?.pointsOfInterest || focusModes.includes("single-shot")
+                    );
+                    setFocusCapabilities({
+                        hasContinuousAf,
+                        hasContinuousAe,
+                        hasPointsOfInterest,
+                    });
+
+                    const adv: Record<string, unknown> = {};
+                    if (hasContinuousAf) adv.focusMode = "continuous";
+                    if (hasContinuousAe) adv.exposureMode = "continuous";
+                    if (Object.keys(adv).length > 0 && typeof track.applyConstraints === "function") {
+                        track.applyConstraints({ advanced: [adv as any] }).catch(() => undefined);
+                    }
                 }
 
                 if (videoRef.current) {
@@ -408,6 +438,9 @@ export function ScannerCamera({
             cancelled = true;
             if (probeTimerRef.current) {
                 window.clearInterval(probeTimerRef.current);
+            }
+            if (focusTimerRef.current) {
+                window.clearTimeout(focusTimerRef.current);
             }
             streamRef.current?.getTracks().forEach((t) => t.stop());
             streamRef.current = null;
@@ -566,6 +599,52 @@ export function ScannerCamera({
         }
     };
 
+    const handleTapToFocus = async (e: React.MouseEvent<HTMLDivElement>) => {
+        if (!cameraReady || cameraError) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const normX = Math.max(0.05, Math.min(0.95, px / rect.width));
+        const normY = Math.max(0.05, Math.min(0.95, py / rect.height));
+
+        setTapFocusPoint({ x: normX * 100, y: normY * 100 });
+        if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = window.setTimeout(() => setTapFocusPoint(null), 950);
+
+        const track = streamRef.current?.getVideoTracks()[0];
+        if (!track || typeof track.applyConstraints !== "function") return;
+        const caps = typeof track.getCapabilities === "function" ? (track.getCapabilities() as any) : {};
+        const focusModes: string[] = Array.isArray(caps?.focusMode) ? caps.focusMode : [];
+
+        try {
+            if (focusModes.includes("single-shot")) {
+                await track.applyConstraints({
+                    advanced: [
+                        {
+                            focusMode: "single-shot",
+                            ...(caps?.pointsOfInterest ? { pointsOfInterest: [{ x: normX, y: normY }] } : {}),
+                        } as any,
+                    ],
+                });
+                if (focusModes.includes("continuous")) {
+                    window.setTimeout(() => {
+                        track
+                            .applyConstraints({ advanced: [{ focusMode: "continuous" } as any] })
+                            .catch(() => undefined);
+                    }, 900);
+                }
+            } else if (caps?.pointsOfInterest) {
+                await track.applyConstraints({
+                    advanced: [{ pointsOfInterest: [{ x: normX, y: normY }] } as any],
+                });
+            }
+        } catch {
+            // Tap focus indicator still helps guide framing; ignore unsupported hardware constraints
+        }
+    };
+
     const handlePhotoUpload = (files: FileList | null) => {
         if (!files || files.length === 0 || processingLockRef.current) return;
         // One photo or many: the upload screen reads, grades and saves them.
@@ -580,8 +659,22 @@ export function ScannerCamera({
                     <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
                         Scanning {expectedExam.examCode}
                     </div>
-                    <div className="text-xs font-bold truncate">
-                        {expectedExam.totalQuestions} Questions ({expectedExam.optionsCount} Options)
+                    <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                        <span>{expectedExam.totalQuestions} Questions ({expectedExam.optionsCount} Options)</span>
+                        {(focusCapabilities.hasContinuousAf ||
+                            focusCapabilities.hasContinuousAe ||
+                            focusCapabilities.hasPointsOfInterest) && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-black uppercase">
+                                {[
+                                    focusCapabilities.hasContinuousAf || focusCapabilities.hasPointsOfInterest
+                                        ? "AF"
+                                        : null,
+                                    focusCapabilities.hasContinuousAe ? "AE" : null,
+                                ]
+                                    .filter(Boolean)
+                                    .join("•")}
+                            </span>
+                        )}
                     </div>
                 </div>
 
@@ -628,7 +721,16 @@ export function ScannerCamera({
             </div>
 
             {/* Live Camera Stage */}
-            <div className="relative flex-1 bg-black overflow-hidden flex items-center justify-center">
+            <div
+                onClick={handleTapToFocus}
+                className="relative flex-1 bg-black overflow-hidden flex items-center justify-center"
+            >
+                {tapFocusPoint && (
+                    <div
+                        className="pointer-events-none absolute z-20 h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-xl border-2 border-amber-400 shadow-[0_0_0_2px_rgba(0,0,0,0.35)] animate-pulse"
+                        style={{ left: `${tapFocusPoint.x}%`, top: `${tapFocusPoint.y}%` }}
+                    />
+                )}
                 {cameraError ? (
                     <div className="p-6 max-w-sm text-center space-y-4">
                         <div className="mx-auto h-14 w-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
@@ -680,7 +782,10 @@ export function ScannerCamera({
 
                 {/* Optional Optical Zoom Control */}
                 {zoomRange && zoomRange.max > zoomRange.min && (
-                    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-slate-950/80 border border-white/15 flex items-center gap-2">
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-slate-950/80 border border-white/15 flex items-center gap-2"
+                    >
                         <ZoomIn className="h-3.5 w-3.5 text-slate-300" />
                         <input
                             type="range"

@@ -42,11 +42,11 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.0.7";
-const BUNDLED_ANDROID_APK_SIZE_BYTES = 63372372;
+const BUNDLED_OMR_VERSION = "0.0.8";
+const BUNDLED_ANDROID_APK_SIZE_BYTES = 63370324;
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR Mobile App v0.0.7: Upload sheet photos from your gallery - one photo to check it, or many photos to scan and grade them all at once. Shows a Scanning Completed badge when every student has been scanned. Plus wrong-sheet checks, Light/Dark/System themes and examiner-only sign-in.";
+  "GenAlpha OMR Mobile App v0.0.8: Adds shadow removal & illumination correction, paper-boundary corner recovery, lighter HB pencil sensitivity, Clean View sheet preview, and camera auto-focus/auto-exposure controls.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
@@ -58,8 +58,9 @@ const TARGET_CONFIGS: TargetConfig[] = [
       "Install on Android phones and tablets (Android 8.0+) for offline and online camera sheet scanning.",
     mimeType: "application/vnd.android.package-archive",
     envOverrideKey: "OMR_INSTALLER_ANDROID_URL",
-    defaultFileName: (v) => `genalpha-omr-android-${v}.apk`,
+    defaultFileName: (v) => `omrtech-android-${v}.apk`,
     candidateFilePatterns: [
+      /omrtech.*android.*\.apk$/i,
       /genalpha.*omr.*\.apk$/i,
       /app-universal-release\.apk$/i,
       /app-release\.apk$/i,
@@ -192,8 +193,8 @@ function locateTargetArtifact(config: TargetConfig, version: string): LocatedArt
       const aPreferred = a.fileName.toLowerCase() === expectedName.toLowerCase() ? 1 : 0;
       const bPreferred = b.fileName.toLowerCase() === expectedName.toLowerCase() ? 1 : 0;
       if (aPreferred !== bPreferred) return bPreferred - aPreferred;
-      const aExact = a.fileName.toLowerCase().includes("genalpha") ? 1 : 0;
-      const bExact = b.fileName.toLowerCase().includes("genalpha") ? 1 : 0;
+      const aExact = a.fileName.toLowerCase().includes("omrtech") ? 1 : 0;
+      const bExact = b.fileName.toLowerCase().includes("omrtech") ? 1 : 0;
       if (aExact !== bExact) return bExact - aExact;
       return b.mtimeMs - a.mtimeMs;
     });

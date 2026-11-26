@@ -17,7 +17,7 @@ dotenv.config();
 const app = express();
 app.disable("x-powered-by");
 const PORT = process.env.PORT || 3001;
-const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.7";
+const APP_VERSION = process.env.OMR_APP_VERSION || "0.0.8";
 
 const allowedCorsOrigins = (process.env.CORS_ALLOWED_ORIGINS || "")
     .split(",")
@@ -82,7 +82,7 @@ const cleanSubdomainValue = (raw: unknown): string => {
     s = s.replace(/^https?:\/\//i, "").split(/[/?#]/)[0] || "";
     s = s.replace(/:\d+$/, "").replace(/^www\./, "");
     s = s.replace(
-        /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+        /\.(?:omr\.)?(?:omrtech\.app|genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
         ""
     );
     if (s.includes(".")) s = s.split(".")[0] || s;
@@ -1197,7 +1197,7 @@ app.post("/api/omr/logs", async (req: Request, res: Response) => {
 });
 
 app.get("/api/omr/version", (_req: Request, res: Response) => {
-    const portalBase = (process.env.PORTAL_BASE_URL || "https://www.genalphaedtech.com").replace(/\/+$/, "");
+    const portalBase = (process.env.PORTAL_BASE_URL || "https://www.omrtech.app").replace(/\/+$/, "");
     res.json({
         version: APP_VERSION,
         appName: "GenAlpha OMR Mobile App",
@@ -1206,7 +1206,7 @@ app.get("/api/omr/version", (_req: Request, res: Response) => {
             `GenAlpha OMR Mobile App v${APP_VERSION}: Improved exam syncing, simplified interface, dark/light/system themes, and password visibility toggle.`,
         pubDate: new Date().toISOString(),
         downloads: {
-            android: `${portalBase}/downloads/genalpha-omr-android-${APP_VERSION}.apk`,
+            android: `${portalBase}/downloads/omrtech-android-${APP_VERSION}.apk`,
             ios: `${portalBase}/api/omr/download/ios`,
         },
     });

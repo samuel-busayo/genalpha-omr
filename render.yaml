@@ -24,7 +24,7 @@ services:
       - key: PORT
         value: "3001"
       - key: OMR_APP_VERSION
-        value: "0.0.7"
+        value: "0.0.8"
       - key: DATABASE_URL
         sync: false
       - key: NEXTAUTH_SECRET
@@ -36,6 +36,6 @@ services:
       - key: OMR_PACKAGE_SIGNING_KEY
         sync: false
       - key: CORS_ALLOWED_ORIGINS
-        value: https://genalphaedtech.com,https://www.genalphaedtech.com,https://omr.genalphaedtech.com
+        value: https://omrtech.app,https://www.omrtech.app,https://omr.omrtech.app,https://genalphaedtech.com,https://www.genalphaedtech.com
       - key: PORTAL_BASE_URL
-        value: https://genalphaedtech.com
+        value: https://www.omrtech.app

@@ -6,7 +6,7 @@ function cleanSubdomainParam(raw: string): string {
     s = s.replace(/^https?:\/\//i, "").split(/[/?#]/)[0] || "";
     s = s.replace(/:\d+$/, "").replace(/^www\./, "");
     s = s.replace(
-        /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+        /\.(?:omr\.)?(?:omrtech\.app|genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
         ""
     );
     if (s.includes(".")) s = s.split(".")[0] || s;

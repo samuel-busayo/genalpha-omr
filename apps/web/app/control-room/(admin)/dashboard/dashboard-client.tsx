@@ -365,7 +365,7 @@ export function DashboardClient({ schools, metrics }: DashboardClientProps) {
                                                     </span>
                                                 )}
                                             </div>
-                                            <span className="text-[11px] font-mono text-slate-500 lowercase mt-0.5">{school.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</span>
+                                            <span className="text-[11px] font-mono text-slate-500 lowercase mt-0.5">{school.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</span>
                                         </div>
                                     </TableCell>
                                     <TableCell className="py-4">

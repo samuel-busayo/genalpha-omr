@@ -69,6 +69,9 @@ self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
             if (payload.ok && payload.reviewPreview?.data?.buffer) {
                 transferables.push(payload.reviewPreview.data.buffer);
             }
+            if (payload.ok && payload.cleanPreview?.data?.buffer) {
+                transferables.push(payload.cleanPreview.data.buffer);
+            }
             const msg: VisionWorkerResponse = {
                 id: req.id,
                 type: "PROCESS_RESULT",

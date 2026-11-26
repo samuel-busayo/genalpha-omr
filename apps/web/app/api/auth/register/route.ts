@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
     const hostHeader = req.headers.get("host") || "localhost:3000";
     const isLocal = hostHeader.includes("localhost") || hostHeader.startsWith("127.");
     const localPort = hostHeader.includes(":") ? hostHeader.split(":")[1] : "3000";
-    const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
+    const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app";
 
     const portalUrl = isLocal
       ? `http://${cleanSubdomain}.localhost:${localPort}/login`

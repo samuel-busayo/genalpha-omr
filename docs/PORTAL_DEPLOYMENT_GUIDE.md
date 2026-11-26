@@ -1,12 +1,12 @@
 # GenAlpha OMR — Complete Production Deployment Guide
 
-This guide walks through deploying the **GenAlpha OMR Monorepo Platform** end-to-end on **`genalphaedtech.com`**:
+This guide walks through deploying the **GenAlpha OMR Monorepo Platform** end-to-end on **`omrtech.app`**:
 
 1. **PostgreSQL Database (`packages/db`)** — Supabase PostgreSQL (`omr-system`, project ref `vjcoeyscisvzopecbpqw`, region `eu-north-1`) + Prisma `6.19.3`
 2. **Companion Mobile Sync API (`apps/api`)** — Render Web Service (`https://genalpha-omr-api.onrender.com`)
-3. **Multi-Tenant Web Portal (`apps/web`)** — Vercel (`https://genalphaedtech.com` & wildcard `*.genalphaedtech.com`)
-4. **Transactional Email Engine (`apps/web/lib/email.ts`)** — Resend (`noreply@genalphaedtech.com`)
-5. **Offline-First Mobile Scanner App (`apps/omr-app`)** — Tauri v2 signed universal Android release APK (`v0.0.4`)
+3. **Multi-Tenant Web Portal (`apps/web`)** — Vercel (`https://omrtech.app`, `https://www.omrtech.app` & wildcard `*.omrtech.app`)
+4. **Transactional Email Engine (`apps/web/lib/email.ts`)** — Resend (`noreply@omrtech.app`)
+5. **Offline-First Mobile Scanner App (`apps/omr-app`)** — Tauri v2 signed universal Android release APK (`v0.0.8`)
 
 ---
 
@@ -15,7 +15,7 @@ This guide walks through deploying the **GenAlpha OMR Monorepo Platform** end-to
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │                  Vercel (apps/web — Next.js 16)                │
-│   Multi-tenant Subdomain Portal (*.genalphaedtech.com)         │
+│   Multi-tenant Subdomain Portal (*.omrtech.app)                │
 │   SuperAdmin Control Room • Director • Admin • Examiner Web    │
 │   Resend Transactional Emails • 25x25mm Square Candidate QR    │
 └───────────────────────────────┬────────────────────────────────┘
@@ -77,10 +77,10 @@ The portal's email engine ([`apps/web/lib/email.ts`](file:///c:/Users/sammy_coor
 - Profile Security Alert (`sendProfileUpdateEmail`)
 - School Suspension / Reactivation / Deletion & Bulk Newsletters (`sendSchoolSuspensionEmail`, `sendSchoolUnsuspendEmail`, `sendSchoolDeletionEmail`, `sendNewsletterEmail`)
 
-### Verify `genalphaedtech.com` in Resend
+### Verify `omrtech.app` in Resend
 1. Log in to [Resend Dashboard → Domains](https://resend.com/domains) and click **Add Domain**.
-2. Enter `genalphaedtech.com` (choose region closest to your users, e.g. `eu-west-1` Ireland).
-3. Copy the DNS records shown by Resend (**SPF `TXT`**, **DKIM `TXT`**, and optional **DMARC `TXT`**) into your `genalphaedtech.com` DNS provider.
+2. Enter `omrtech.app` (choose region closest to your users, e.g. `eu-west-1` Ireland).
+3. Copy the DNS records shown by Resend (**SPF `TXT`**, **DKIM `TXT`**, and optional **DMARC `TXT`**) into Vercel DNS for `omrtech.app`.
 4. Click **Verify DNS Records** in Resend until the status turns **Verified**.
    *(Note: If an email is triggered before DNS verification finishes, `apps/web/lib/email.ts` logs the Resend response and automatically retries via `GenAlpha OMR <onboarding@resend.dev>`.)*
 
@@ -93,7 +93,7 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
 1. Commit and push your repository to GitHub (`main` branch).
 2. In [Render Dashboard](https://dashboard.render.com/), click **New + → Web Service** (or **Blueprint**) and connect your GitHub repository.
 3. Use these settings:
-   - **Name**: `genalpha-omr-api` *(produces `https://genalpha-omr-api.onrender.com`, matching the mobile app's `.env.production`)*
+   - **Name**: `genalpha-omr-api` *(produces `https://genalpha-omr-api.onrender.com`)*
    - **Region**: `Frankfurt (EU Central)` *(closest to Supabase `eu-north-1`)*
    - **Branch**: `main`
    - **Root Directory**: *(leave blank — monorepo root)*
@@ -105,9 +105,9 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
    - `NODE_ENV` = `production`
    - `DATABASE_URL` = **Supabase Session Pooler (`:5432`)**:
      `postgresql://postgres.vjcoeyscisvzopecbpqw:[YOUR-PASSWORD]@aws-1-eu-north-1.pooler.supabase.com:5432/postgres?sslmode=require`
-   - `PORTAL_BASE_URL` = `https://genalphaedtech.com`
-   - `CORS_ALLOWED_ORIGINS` = `https://genalphaedtech.com,https://www.genalphaedtech.com,https://omr.genalphaedtech.com`
-   - `OMR_APP_VERSION` = `0.0.4`
+   - `PORTAL_BASE_URL` = `https://www.omrtech.app`
+   - `CORS_ALLOWED_ORIGINS` = `https://omrtech.app,https://www.omrtech.app,https://omr.omrtech.app,https://genalphaedtech.com,https://www.genalphaedtech.com`
+   - `OMR_APP_VERSION` = `0.0.8`
    - `NEXTAUTH_SECRET` = *(64-char hex secret — must match Vercel)*
    - `OMR_APP_AUTH_SECRET` = *(64-char hex secret — must match Vercel)*
    - `OMR_PACKAGE_SIGNING_KEY` = *(64-char hex secret — must match Vercel)*
@@ -126,9 +126,9 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
 3. Configure **Environment Variables** in Vercel (see [`apps/web/.env.example`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/.env.example)):
    - `DATABASE_URL` = **Supabase Transaction Pooler (`:6543`)**:
      `postgresql://postgres.vjcoeyscisvzopecbpqw:[YOUR-PASSWORD]@aws-1-eu-north-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=3&sslmode=require`
-   - `NEXTAUTH_URL` = `https://genalphaedtech.com`
-   - `NEXT_PUBLIC_ROOT_DOMAIN` = `genalphaedtech.com`
-   - `NEXT_PUBLIC_PORTAL_URL` = `https://genalphaedtech.com`
+   - `NEXTAUTH_URL` = `https://www.omrtech.app`
+   - `NEXT_PUBLIC_ROOT_DOMAIN` = `omrtech.app`
+   - `NEXT_PUBLIC_PORTAL_URL` = `https://www.omrtech.app`
    - `NEXTAUTH_SECRET` = *(exact same value as Render)*
    - `OMR_APP_AUTH_SECRET` = *(exact same value as Render)*
    - `OMR_PACKAGE_SIGNING_KEY` = *(exact same value as Render)*
@@ -136,23 +136,22 @@ Render configuration is pre-wired in [`render.yaml`](file:///c:/Users/sammy_coor
    - `PASSWORD_VAULT_SECRET` = *(64-char hex secret for encrypted staff password vault)*
    - `CRON_SECRET` = *(64-char hex secret for `/api/cron/backup`)*
    - `RESEND_API_KEY` = *(your Resend API key `re_...`)*
-   - `EMAIL_FROM` = `GenAlpha OMR <noreply@genalphaedtech.com>`
+   - `EMAIL_FROM` = `GenAlpha OMR <noreply@omrtech.app>`
    - `NEXT_PUBLIC_SUPABASE_URL` = `https://vjcoeyscisvzopecbpqw.supabase.co`
    - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = *(your `sb_publishable_...` key)*
    - `SUPABASE_SERVICE_ROLE_KEY` = *(your `sb_secret_...` key)*
-   - `OMR_APP_VERSION` = `0.0.4`
-   - `OMR_INSTALLER_ANDROID_URL` = `https://github.com/samuel-busayo/genalpha-omr/releases/download/v0.0.4/genalpha-omr-android-0.0.4.apk` *(upload the signed release APK to GitHub Releases or storage CDN)*
+   - `OMR_APP_VERSION` = `0.0.8`
+   - `OMR_INSTALLER_ANDROID_URL` = `https://www.omrtech.app/downloads/omrtech-android-0.0.8.apk` *(optional override when not bundled)*
 4. Attach **Custom Domains** in **Vercel → Project → Settings → Domains**:
-   - Add `genalphaedtech.com` and `www.genalphaedtech.com` (configure the apex `A` record to `76.76.21.21` or per Vercel instructions).
-   - Add wildcard `*.genalphaedtech.com` so tenant school subdomains (e.g. `springfield.genalphaedtech.com`) route dynamically (configure a wildcard `CNAME` record `*` → `cname.vercel-dns.com` in your DNS provider).
+   - Add `omrtech.app`, `www.omrtech.app`, and `*.omrtech.app` (since Vercel is your domain provider, Vercel configures apex/www/wildcard DNS automatically once added to the project).
 5. Verify health after deployment:
-   - `GET https://genalphaedtech.com/api/health` → HTTP `200` (`{"status":"ok","database":"connected"}`)
+   - `GET https://www.omrtech.app/api/health` → HTTP `200` (`{"status":"ok","database":"connected"}`)
 
 ---
 
 ## Step 5: Mobile App Production Release (`apps/omr-app`)
 
-The signed production release APK is built from [`apps/omr-app/.env.production`](file:///c:/Users/sammy_coord/genalpha_omr/apps/omr-app/.env.production) (`VITE_PORTAL_BASE_URL=https://genalphaedtech.com`, `VITE_API_BASE_URL=https://genalpha-omr-api.onrender.com`, `IS_DEV_BUILD=false`):
+The signed production release APK is built from [`apps/omr-app/.env.production`](file:///c:/Users/sammy_coord/genalpha_omr/apps/omr-app/.env.production) (`VITE_PORTAL_BASE_URL=https://www.omrtech.app`, `VITE_API_BASE_URL=https://www.omrtech.app`, `IS_DEV_BUILD=false`):
 
-- The current release APK is tracked directly in [`apps/web/public/downloads/genalpha-omr-android-0.0.4.apk`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/public/downloads/genalpha-omr-android-0.0.4.apk) (previous versions removed to minimize repo and Vercel storage footprint).
-- Served directly from Vercel's static Edge CDN at `https://genalphaedtech.com/downloads/genalpha-omr-android-0.0.4.apk` (and `/api/omr/download/android` redirects directly to it).
+- The current release APK is tracked directly in [`apps/web/public/downloads/omrtech-android-0.0.8.apk`](file:///c:/Users/sammy_coord/genalpha_omr/apps/web/public/downloads/omrtech-android-0.0.8.apk) (previous versions removed to minimize repo and Vercel storage footprint).
+- Served directly from Vercel's static Edge CDN at `https://www.omrtech.app/downloads/omrtech-android-0.0.8.apk` (and `/api/omr/download/android` redirects directly to it).

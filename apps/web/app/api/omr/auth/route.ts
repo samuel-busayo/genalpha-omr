@@ -24,7 +24,7 @@ export async function POST(req: Request) {
             .replace(/:\d+$/, "")
             .replace(/^www\./, "")
             .replace(
-                /\.(?:omr\.)?(?:genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
+                /\.(?:omr\.)?(?:omrtech\.app|genalphaedtech\.com|genalphaomr\.com|omrportal\.(?:com|app|vercel\.app)|localhost)$/i,
                 ""
             )
             .split(".")[0]!;

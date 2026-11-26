@@ -12,8 +12,8 @@ const DEFAULT_LAN_HOST_IP =
 const DEV_PORTAL = `http://${DEFAULT_LAN_HOST_IP}:3000`;
 const DEV_API = `http://${DEFAULT_LAN_HOST_IP}:3000`;
 
-const PROD_PORTAL = "https://www.genalphaedtech.com";
-const PROD_API = "https://www.genalphaedtech.com";
+const PROD_PORTAL = "https://www.omrtech.app";
+const PROD_API = "https://www.omrtech.app";
 
 export const IS_DEV_BUILD: boolean =
     Boolean(import.meta.env.DEV) ||

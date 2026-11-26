@@ -171,7 +171,7 @@ export default function NotFound() {
                 {/* Extra links row */}
                 <div className="flex items-center gap-6 mt-8 text-xs text-slate-500">
                     <a
-                        href="https://demo.genalphaedtech.com"
+                        href="https://demo.omrtech.app"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center gap-1.5 hover:text-yellow-400 transition-colors duration-200"

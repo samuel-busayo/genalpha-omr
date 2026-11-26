@@ -10,7 +10,7 @@
 **GenAlpha OMR** is a multi-tenant, enterprise-grade SaaS platform designed for schools, universities, and examination boards to create, distribute, scan, and grade Optical Mark Recognition (OMR) bubble sheets with zero friction.
 
 ### Key Capabilities
-- 🏫 **Multi-Tenant Workspaces**: Isolated subdomains (`https://{school-slug}-omr.genalphaedtech.com`) and unified Super Admin management.
+- 🏫 **Multi-Tenant Workspaces**: Isolated subdomains (`https://{school-slug}-omr.omrtech.app`) and unified Super Admin management.
 - 📄 **Dynamic OMR Sheet Generation**: High-precision vector PDF generation with cryptographically verifiable QR codes and corner alignment markers.
 - 📱 **Offline-First Mobile Examiner App**: Real-time camera viewfinder OMR detection, instant perspective correction, offline bubble grading (<150ms), and automated delta sync with the cloud.
 - 📊 **Exam Management & Analytics**: Real-time batch progress tracking, multi-section grading, item analysis, CSV/PDF score exports, and examiner roster assignments.

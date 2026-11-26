@@ -1,9 +1,9 @@
 import { Resend } from "resend";
 
-const DEFAULT_FROM = "GenAlpha OMR <noreply@genalphaedtech.com>";
+const DEFAULT_FROM = "GenAlpha OMR <noreply@omrtech.app>";
 const FALLBACK_ONBOARDING_FROM = "GenAlpha OMR <onboarding@resend.dev>";
 const DEFAULT_REPLY_TO = "genalphaedtechltd@gmail.com";
-const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com";
+const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app";
 
 export interface EmailDispatchResult {
     success: boolean;

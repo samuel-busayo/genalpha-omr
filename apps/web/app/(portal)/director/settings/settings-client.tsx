@@ -198,7 +198,7 @@ export function SettingsClient({ group }: SettingsClientProps) {
                                 <Globe className="w-4 h-4 text-primary" />
                                 <span>https://</span>
                                 <strong className="text-primary">{group.subdomain}</strong>
-                                <span>.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</span>
+                                <span>.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</span>
                             </div>
                             <p className="text-[11px] text-muted-foreground">
                                 This single subdomain serves as the unified entry point for all campuses in your group.

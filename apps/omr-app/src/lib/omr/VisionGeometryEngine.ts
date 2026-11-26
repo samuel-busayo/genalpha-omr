@@ -57,6 +57,7 @@ export interface FiducialDetectionResult {
     corners: SheetCorners | null;
     perspectiveScore: number;
     confidence: number;
+    detectionMethod?: "fiducials" | "boundary_assisted";
 }
 
 export interface ScannedBubbleScore {
@@ -331,7 +332,13 @@ interface CandidateBlob {
 /**
  * Compute adaptive threshold binary dark mask (1 = dark ink, 0 = light paper) using integral image.
  */
-function buildAdaptiveDarkMask(luma: Uint8Array, width: number, height: number): Uint8Array {
+function buildAdaptiveDarkMask(
+    luma: Uint8Array,
+    width: number,
+    height: number,
+    thresholdFactor = 0.76,
+    maxDarkLuma = 195
+): Uint8Array {
     const integral = new Float64Array((width + 1) * (height + 1));
     const iw = width + 1;
     for (let y = 0; y < height; y++) {
@@ -347,7 +354,6 @@ function buildAdaptiveDarkMask(luma: Uint8Array, width: number, height: number):
 
     const mask = new Uint8Array(width * height);
     const radius = Math.max(10, Math.round(Math.min(width, height) * 0.048));
-    const thresholdFactor = 0.76; // Pixel dark if < 76% of local neighborhood mean
 
     for (let y = 0; y < height; y++) {
         const yMin = Math.max(0, y - radius);
@@ -365,7 +371,8 @@ function buildAdaptiveDarkMask(luma: Uint8Array, width: number, height: number):
                 integral[r1 + xMax + 1]! -
                 integral[r2 + xMin]! +
                 integral[r1 + xMin]!;
-            if (luma[srcRow + x]! * count < sum * thresholdFactor && luma[srcRow + x]! < 165) {
+            const pix = luma[srcRow + x]!;
+            if (pix * count < sum * thresholdFactor && pix < maxDarkLuma) {
                 mask[srcRow + x] = 1;
             }
         }
@@ -509,25 +516,284 @@ function refineCentroidHighRes(
     return { x: sumX / wSum, y: sumY / wSum };
 }
 
+function fitLineTheilSen(pts: Point2D[], vertical = false): { m: number; c: number } | null {
+    if (pts.length < 4) return null;
+    const slopes: number[] = [];
+    const stride = Math.max(1, Math.floor(pts.length / 18));
+    for (let i = 0; i < pts.length; i += stride) {
+        for (let j = i + stride; j < pts.length; j += stride) {
+            const a = pts[i]!;
+            const b = pts[j]!;
+            if (vertical) {
+                const dy = b.y - a.y;
+                if (Math.abs(dy) >= 6) slopes.push((b.x - a.x) / dy);
+            } else {
+                const dx = b.x - a.x;
+                if (Math.abs(dx) >= 6) slopes.push((b.y - a.y) / dx);
+            }
+        }
+    }
+    if (slopes.length === 0) return null;
+    slopes.sort((a, b) => a - b);
+    const m = slopes[Math.floor(slopes.length / 2)]!;
+    const intercepts = pts.map((p) => (vertical ? p.x - m * p.y : p.y - m * p.x)).sort((a, b) => a - b);
+    const c = intercepts[Math.floor(intercepts.length / 2)]!;
+    return { m, c };
+}
+
+function intersectEdges(
+    horiz: { m: number; c: number },
+    vert: { m: number; c: number }
+): Point2D | null {
+    const denom = 1 - horiz.m * vert.m;
+    if (Math.abs(denom) < 1e-4) return null;
+    const x = (vert.m * horiz.c + vert.c) / denom;
+    const y = horiz.m * x + horiz.c;
+    return { x, y };
+}
+
 /**
- * Detect the 4 corner A4 fiducial registration squares (10,10), (200,10), (10,287), (200,287 mm).
+ * Detect the 4 outer paper corners of the bright sheet against a darker desk/background
+ * via radial paper-region flood and robust line fitting along the 4 edges.
  */
-export function detectSheetFiducials(
+export function detectDocumentBoundary(
     luma: Uint8Array,
     width: number,
     height: number
-): FiducialDetectionResult {
-    const small = downscaleLuma(luma, width, height, 600);
-    const mask = buildAdaptiveDarkMask(small.data, small.width, small.height);
-    const blobs = extractFiducialCandidates(mask, small.width, small.height);
-
-    if (blobs.length < 4) {
-        return { corners: null, perspectiveScore: 0, confidence: 0 };
-    }
-
+): { corners: SheetCorners; confidence: number } | null {
+    const small = downscaleLuma(luma, width, height, 360);
     const W = small.width;
     const H = small.height;
-    const pickNearestCornerCandidates = (tx: number, ty: number, qxMin: number, qxMax: number, qyMin: number, qyMax: number) =>
+    const d = small.data;
+
+    // Sample center paper brightness (median-like 70th percentile inside central 40%)
+    const cx0 = Math.floor(W * 0.3);
+    const cx1 = Math.ceil(W * 0.7);
+    const cy0 = Math.floor(H * 0.3);
+    const cy1 = Math.ceil(H * 0.7);
+    const centerSamples: number[] = [];
+    for (let y = cy0; y < cy1; y += 2) {
+        const row = y * W;
+        for (let x = cx0; x < cx1; x += 2) {
+            centerSamples.push(d[row + x]!);
+        }
+    }
+    if (centerSamples.length < 16) return null;
+    centerSamples.sort((a, b) => a - b);
+    const paperRef = centerSamples[Math.floor(centerSamples.length * 0.72)]!;
+
+    // Edge border median (to measure paper-vs-desk contrast)
+    const borderSamples: number[] = [];
+    for (let x = 2; x < W - 2; x += 3) {
+        borderSamples.push(d[2 * W + x]!, d[(H - 3) * W + x]!);
+    }
+    for (let y = 2; y < H - 2; y += 3) {
+        borderSamples.push(d[y * W + 2]!, d[y * W + (W - 3)]!);
+    }
+    borderSamples.sort((a, b) => a - b);
+    const borderLow = borderSamples[Math.floor(borderSamples.length * 0.25)]!;
+    const contrastGap = paperRef - borderLow;
+    if (contrastGap < 18) return null;
+
+    const cutoff = borderLow + contrastGap * 0.45;
+    const leftPts: Point2D[] = [];
+    const rightPts: Point2D[] = [];
+    const topPts: Point2D[] = [];
+    const bottomPts: Point2D[] = [];
+
+    // Scan horizontal spans from mid-band toward left & right paper borders
+    for (let y = Math.floor(H * 0.14); y <= Math.floor(H * 0.86); y += Math.max(2, Math.floor(H / 90))) {
+        const row = y * W;
+        let lx = -1;
+        for (let x = 1; x < Math.floor(W * 0.48); x++) {
+            if (d[row + x]! >= cutoff && d[row + x + 1]! >= cutoff && d[row + x + 2]! >= cutoff) {
+                lx = x;
+                break;
+            }
+        }
+        let rx = -1;
+        for (let x = W - 2; x > Math.ceil(W * 0.52); x--) {
+            if (d[row + x]! >= cutoff && d[row + x - 1]! >= cutoff && d[row + x - 2]! >= cutoff) {
+                rx = x;
+                break;
+            }
+        }
+        if (lx >= 1 && lx < W * 0.45) leftPts.push({ x: lx, y });
+        if (rx > W * 0.55 && rx <= W - 2) rightPts.push({ x: rx, y });
+    }
+
+    // Scan vertical spans from center toward top & bottom paper borders
+    for (let x = Math.floor(W * 0.14); x <= Math.floor(W * 0.86); x += Math.max(2, Math.floor(W / 90))) {
+        let ty = -1;
+        for (let y = 1; y < Math.floor(H * 0.48); y++) {
+            if (d[y * W + x]! >= cutoff && d[(y + 1) * W + x]! >= cutoff && d[(y + 2) * W + x]! >= cutoff) {
+                ty = y;
+                break;
+            }
+        }
+        let by = -1;
+        for (let y = H - 2; y > Math.ceil(H * 0.52); y--) {
+            if (d[y * W + x]! >= cutoff && d[(y - 1) * W + x]! >= cutoff && d[(y - 2) * W + x]! >= cutoff) {
+                by = y;
+                break;
+            }
+        }
+        if (ty >= 1 && ty < H * 0.45) topPts.push({ x, y: ty });
+        if (by > H * 0.55 && by <= H - 2) bottomPts.push({ x, y: by });
+    }
+
+    const topEdge = fitLineTheilSen(topPts, false);
+    const botEdge = fitLineTheilSen(bottomPts, false);
+    const leftEdge = fitLineTheilSen(leftPts, true);
+    const rightEdge = fitLineTheilSen(rightPts, true);
+    if (!topEdge || !botEdge || !leftEdge || !rightEdge) return null;
+
+    const pTL = intersectEdges(topEdge, leftEdge);
+    const pTR = intersectEdges(topEdge, rightEdge);
+    const pBR = intersectEdges(botEdge, rightEdge);
+    const pBL = intersectEdges(botEdge, leftEdge);
+    if (!pTL || !pTR || !pBR || !pBL) return null;
+
+    const invScale = 1 / small.scale;
+    const corners: SheetCorners = {
+        topLeft: { x: pTL.x * invScale, y: pTL.y * invScale },
+        topRight: { x: pTR.x * invScale, y: pTR.y * invScale },
+        bottomRight: { x: pBR.x * invScale, y: pBR.y * invScale },
+        bottomLeft: { x: pBL.x * invScale, y: pBL.y * invScale },
+    };
+
+    const marginX = width * 0.12;
+    const marginY = height * 0.12;
+    for (const p of [corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft]) {
+        if (p.x < -marginX || p.x > width + marginX || p.y < -marginY || p.y > height + marginY) {
+            return null;
+        }
+    }
+
+    const pScore = perspectiveCorrectionService.calculatePerspectiveScore(corners);
+    if (pScore < 0.62) return null;
+
+    const topW = Math.hypot(corners.topRight.x - corners.topLeft.x, corners.topRight.y - corners.topLeft.y);
+    const leftH = Math.hypot(corners.bottomLeft.x - corners.topLeft.x, corners.bottomLeft.y - corners.topLeft.y);
+    const quadCoverage = (topW * leftH) / Math.max(1, width * height);
+    if (quadCoverage < 0.2 || quadCoverage > 1.15) return null;
+
+    return {
+        corners,
+        confidence: Number(Math.min(0.95, (pScore * 0.7 + Math.min(1, contrastGap / 60) * 0.3)).toFixed(3)),
+    };
+}
+
+function projectFiducialsFromPaperQuad(paperCorners: SheetCorners): SheetCorners {
+    const unitPts: [Point2D, Point2D, Point2D, Point2D] = [
+        { x: 0, y: 0 },
+        { x: A4_WIDTH_MM, y: 0 },
+        { x: A4_WIDTH_MM, y: A4_HEIGHT_MM },
+        { x: 0, y: A4_HEIGHT_MM },
+    ];
+    const dstPts: [Point2D, Point2D, Point2D, Point2D] = [
+        paperCorners.topLeft,
+        paperCorners.topRight,
+        paperCorners.bottomRight,
+        paperCorners.bottomLeft,
+    ];
+    const H = solvePlanarHomography(unitPts, dstPts);
+    const mapPt = (pt: Point2D): Point2D => {
+        const w = H[6]! * pt.x + H[7]! * pt.y + H[8]!;
+        return {
+            x: (H[0]! * pt.x + H[1]! * pt.y + H[2]!) / w,
+            y: (H[3]! * pt.x + H[4]! * pt.y + H[5]!) / w,
+        };
+    };
+    return {
+        topLeft: mapPt(OMR_FIDUCIAL_CENTERS_MM.topLeft),
+        topRight: mapPt(OMR_FIDUCIAL_CENTERS_MM.topRight),
+        bottomRight: mapPt(OMR_FIDUCIAL_CENTERS_MM.bottomRight),
+        bottomLeft: mapPt(OMR_FIDUCIAL_CENTERS_MM.bottomLeft),
+    };
+}
+
+/**
+ * Verify that each blob in a candidate 4-corner quad is a solid printed square
+ * rather than a circular shaded bubble (whose oriented diagonal corners fall on white paper).
+ */
+function isBlobSolidOrientedSquare(
+    blob: CandidateBlob,
+    u: Point2D,
+    v: Point2D,
+    luma: Uint8Array,
+    width: number,
+    height: number,
+    invScale: number
+): boolean {
+    const cxFull = blob.cx * invScale;
+    const cyFull = blob.cy * invScale;
+    const sideFull = Math.max(8, Math.sqrt(blob.area) * invScale);
+
+    const sampleClamped = (px: number, py: number): number => {
+        const ix = Math.max(0, Math.min(width - 1, Math.round(px)));
+        const iy = Math.max(0, Math.min(height - 1, Math.round(py)));
+        return luma[iy * width + ix]!;
+    };
+
+    // Average 5 central points so a printed letter inside an empty mark cannot skew baseline
+    const cOff = sideFull * 0.12;
+    const centerLuma =
+        (sampleClamped(cxFull, cyFull) +
+            sampleClamped(cxFull + cOff, cyFull) +
+            sampleClamped(cxFull - cOff, cyFull) +
+            sampleClamped(cxFull, cyFull + cOff) +
+            sampleClamped(cxFull, cyFull - cOff)) /
+        5;
+
+    // Outer white margin halo along the 4 diagonal directions (~0.85 * side from center)
+    const haloOff = sideFull * 0.85;
+    const haloSamples = [
+        sampleClamped(cxFull + (-u.x - v.x) * haloOff, cyFull + (-u.y - v.y) * haloOff),
+        sampleClamped(cxFull + (u.x - v.x) * haloOff, cyFull + (u.y - v.y) * haloOff),
+        sampleClamped(cxFull + (u.x + v.x) * haloOff, cyFull + (u.y + v.y) * haloOff),
+        sampleClamped(cxFull + (-u.x + v.x) * haloOff, cyFull + (-u.y + v.y) * haloOff),
+    ].sort((a, b) => a - b);
+    const haloLuma = haloSamples[2]!;
+    const contrast = haloLuma - centerLuma;
+    if (contrast < 25) return false;
+
+    const cutoff = centerLuma + contrast * 0.5;
+    // Diagonal corners at ±0.42*side stay inside [-0.5s,+0.5s] of a square
+    // while sitting at 1.053*r (> r), outside any circular bubble fill
+    const diagOff = sideFull * 0.42;
+    const diagCorners = [
+        sampleClamped(cxFull + (-u.x - v.x) * diagOff, cyFull + (-u.y - v.y) * diagOff),
+        sampleClamped(cxFull + (u.x - v.x) * diagOff, cyFull + (u.y - v.y) * diagOff),
+        sampleClamped(cxFull + (u.x + v.x) * diagOff, cyFull + (u.y + v.y) * diagOff),
+        sampleClamped(cxFull + (-u.x + v.x) * diagOff, cyFull + (-u.y + v.y) * diagOff),
+    ];
+
+    let darkCorners = 0;
+    for (const val of diagCorners) {
+        if (val <= cutoff) darkCorners++;
+    }
+    return darkCorners >= 3;
+}
+
+function pickBestQuadFromBlobs(
+    blobs: CandidateBlob[],
+    W: number,
+    H: number,
+    luma: Uint8Array,
+    fullWidth: number,
+    fullHeight: number,
+    invScale: number
+): [CandidateBlob, CandidateBlob, CandidateBlob, CandidateBlob] | null {
+    if (blobs.length < 4) return null;
+    const pickNearestCornerCandidates = (
+        tx: number,
+        ty: number,
+        qxMin: number,
+        qxMax: number,
+        qyMin: number,
+        qyMax: number
+    ) =>
         blobs
             .filter((b) => b.cx >= qxMin && b.cx <= qxMax && b.cy >= qyMin && b.cy <= qyMax)
             .sort((a, b) => Math.hypot(a.cx - tx, a.cy - ty) - Math.hypot(b.cx - tx, b.cy - ty))
@@ -539,7 +805,7 @@ export function detectSheetFiducials(
     const brPool = pickNearestCornerCandidates(W, H, W * 0.45, W, H * 0.45, H);
 
     if (!tlPool.length || !trPool.length || !blPool.length || !brPool.length) {
-        return { corners: null, perspectiveScore: 0, confidence: 0 };
+        return null;
     }
 
     const A4_FIDUCIAL_RATIO = 190 / 277; // ~0.686
@@ -563,14 +829,21 @@ export function detectSheetFiducials(
                         continue;
                     }
 
-                    // Area consistency among all 4 fiducial blocks
                     const areas = [tl.area, tr.area, bl.area, br.area];
                     const minArea = Math.min(...areas);
                     const maxArea = Math.max(...areas);
                     const areaConsistency = minArea / Math.max(1, maxArea);
-                    if (areaConsistency < 0.35) continue;
+                    if (areaConsistency < 0.62) continue;
 
-                    // Shoelace quad area must cover substantial portion of sheet/frame
+                    // Printed fiducial squares share high, consistent rectangular fill ratios;
+                    // reject smaller circular answer bubbles mimicking an occluded corner square.
+                    const fills = [tl.fillRatio, tr.fillRatio, bl.fillRatio, br.fillRatio];
+                    const minFill = Math.min(...fills);
+                    const maxFill = Math.max(...fills);
+                    if (minFill < 0.68 || minFill < maxFill * 0.84) {
+                        continue;
+                    }
+
                     const quadArea =
                         0.5 *
                         Math.abs(
@@ -608,6 +881,18 @@ export function detectSheetFiducials(
                     const aspectFit = Math.max(portraitFit, landscapeFit);
                     if (aspectFit < 0.25) continue;
 
+                    // Reject quads where any selected corner is circular (such as a large shaded bubble)
+                    const uVec = { x: (tr.cx - tl.cx) / Math.max(1, topW), y: (tr.cy - tl.cy) / Math.max(1, topW) };
+                    const vVec = { x: (bl.cx - tl.cx) / Math.max(1, leftH), y: (bl.cy - tl.cy) / Math.max(1, leftH) };
+                    if (
+                        !isBlobSolidOrientedSquare(tl, uVec, vVec, luma, fullWidth, fullHeight, invScale) ||
+                        !isBlobSolidOrientedSquare(tr, uVec, vVec, luma, fullWidth, fullHeight, invScale) ||
+                        !isBlobSolidOrientedSquare(br, uVec, vVec, luma, fullWidth, fullHeight, invScale) ||
+                        !isBlobSolidOrientedSquare(bl, uVec, vVec, luma, fullWidth, fullHeight, invScale)
+                    ) {
+                        continue;
+                    }
+
                     const fillMean =
                         (tl.fillRatio + tr.fillRatio + bl.fillRatio + br.fillRatio) / 4;
 
@@ -628,57 +913,127 @@ export function detectSheetFiducials(
         }
     }
 
+    return bestQuad;
+}
+
+/**
+ * Detect the 4 corner A4 fiducial registration squares (10,10), (200,10), (10,287), (200,287 mm),
+ * falling back to softer adaptive threshold & paper boundary corner estimation if 1 corner is shaded/occluded.
+ */
+export function detectSheetFiducials(
+    luma: Uint8Array,
+    width: number,
+    height: number
+): FiducialDetectionResult {
+    const small = downscaleLuma(luma, width, height, 600);
+    const W = small.width;
+    const H = small.height;
+    const invScale = 1 / small.scale;
+
+    let blobs = extractFiducialCandidates(buildAdaptiveDarkMask(small.data, W, H, 0.76, 195), W, H);
+    let bestQuad = pickBestQuadFromBlobs(blobs, W, H, luma, width, height, invScale);
+
+    // Retry with softer adaptive contrast if strong shadows/washout softened 1 square
     if (!bestQuad) {
+        const softBlobs = extractFiducialCandidates(
+            buildAdaptiveDarkMask(small.data, W, H, 0.85, 212),
+            W,
+            H
+        );
+        if (softBlobs.length > blobs.length) blobs = softBlobs;
+        bestQuad = pickBestQuadFromBlobs(blobs, W, H, luma, width, height, invScale);
+    }
+
+    if (bestQuad) {
+        const estRadius =
+            Math.max(...bestQuad.map((b) => Math.max(b.maxX - b.minX, b.maxY - b.minY))) *
+            invScale *
+            0.65;
+
+        const refined: SheetCorners = {
+            topLeft: refineCentroidHighRes(luma, width, height, bestQuad[0].cx * invScale, bestQuad[0].cy * invScale, estRadius),
+            topRight: refineCentroidHighRes(luma, width, height, bestQuad[1].cx * invScale, bestQuad[1].cy * invScale, estRadius),
+            bottomRight: refineCentroidHighRes(luma, width, height, bestQuad[2].cx * invScale, bestQuad[2].cy * invScale, estRadius),
+            bottomLeft: refineCentroidHighRes(luma, width, height, bestQuad[3].cx * invScale, bestQuad[3].cy * invScale, estRadius),
+        };
+        const perspectiveScore = perspectiveCorrectionService.calculatePerspectiveScore(refined);
+        const fillMean = bestQuad.reduce((acc, b) => acc + b.fillRatio, 0) / 4;
+        const confidence = Math.max(0.55, Math.min(0.99, perspectiveScore * 0.72 + fillMean * 0.28));
+
+        return {
+            corners: refined,
+            perspectiveScore,
+            confidence: Number(confidence.toFixed(3)),
+            detectionMethod: "fiducials",
+        };
+    }
+
+    // Fallback: locate bright A4 sheet boundary against desk, project fiducials, and snap any matched corners
+    const boundary = detectDocumentBoundary(luma, width, height);
+    if (!boundary) {
         return { corners: null, perspectiveScore: 0, confidence: 0 };
     }
 
-    const invScale = 1 / small.scale;
-    const estRadius = Math.max(
-        ...bestQuad.map((b) => Math.max(b.maxX - b.minX, b.maxY - b.minY))
-    ) * invScale * 0.65;
+    const projected = projectFiducialsFromPaperQuad(boundary.corners);
+    const searchRadiusFull = Math.max(width, height) * 0.055;
+    const estFidRadius = Math.max(width, height) * 0.015;
 
-    const refined: SheetCorners = {
-        topLeft: refineCentroidHighRes(
-            luma,
-            width,
-            height,
-            bestQuad[0].cx * invScale,
-            bestQuad[0].cy * invScale,
-            estRadius
-        ),
-        topRight: refineCentroidHighRes(
-            luma,
-            width,
-            height,
-            bestQuad[1].cx * invScale,
-            bestQuad[1].cy * invScale,
-            estRadius
-        ),
-        bottomRight: refineCentroidHighRes(
-            luma,
-            width,
-            height,
-            bestQuad[2].cx * invScale,
-            bestQuad[2].cy * invScale,
-            estRadius
-        ),
-        bottomLeft: refineCentroidHighRes(
-            luma,
-            width,
-            height,
-            bestQuad[3].cx * invScale,
-            bestQuad[3].cy * invScale,
-            estRadius
-        ),
+    const snapOrKeep = (proj: Point2D): { pt: Point2D; matched: boolean } => {
+        let nearest: CandidateBlob | null = null;
+        let minD = searchRadiusFull;
+        for (const b of blobs) {
+            const dist = Math.hypot(b.cx * invScale - proj.x, b.cy * invScale - proj.y);
+            if (dist < minD) {
+                minD = dist;
+                nearest = b;
+            }
+        }
+        if (nearest) {
+            const r = Math.max(nearest.maxX - nearest.minX, nearest.maxY - nearest.minY) * invScale * 0.65;
+            return {
+                pt: refineCentroidHighRes(luma, width, height, nearest.cx * invScale, nearest.cy * invScale, r),
+                matched: true,
+            };
+        }
+        return { pt: proj, matched: false };
     };
 
-    const perspectiveScore = perspectiveCorrectionService.calculatePerspectiveScore(refined);
-    const confidence = Math.max(0, Math.min(1, bestScore / 7.2));
+    const sTL = snapOrKeep(projected.topLeft);
+    const sTR = snapOrKeep(projected.topRight);
+    const sBR = snapOrKeep(projected.bottomRight);
+    const sBL = snapOrKeep(projected.bottomLeft);
+    const matchedCount =
+        (sTL.matched ? 1 : 0) +
+        (sTR.matched ? 1 : 0) +
+        (sBR.matched ? 1 : 0) +
+        (sBL.matched ? 1 : 0);
+
+    // Require either >=2 real fiducial locks or high boundary confidence
+    if (matchedCount < 2 && boundary.confidence < 0.72) {
+        return { corners: null, perspectiveScore: 0, confidence: 0 };
+    }
+
+    const finalCorners: SheetCorners = {
+        topLeft: sTL.pt,
+        topRight: sTR.pt,
+        bottomRight: sBR.pt,
+        bottomLeft: sBL.pt,
+    };
+    const pScore = perspectiveCorrectionService.calculatePerspectiveScore(finalCorners);
+    const finalConf = Math.max(
+        0.5,
+        Math.min(0.95, boundary.confidence * 0.55 + (matchedCount / 4) * 0.45)
+    );
+
+    if (estFidRadius <= 0 || pScore < 0.62) {
+        return { corners: null, perspectiveScore: 0, confidence: 0 };
+    }
 
     return {
-        corners: refined,
-        perspectiveScore,
-        confidence: Number(confidence.toFixed(3)),
+        corners: finalCorners,
+        perspectiveScore: pScore,
+        confidence: Number(finalConf.toFixed(3)),
+        detectionMethod: "boundary_assisted",
     };
 }
 
@@ -851,6 +1206,21 @@ export function rotateRgba180InPlace(rgba: Uint8ClampedArray, width: number, hei
 }
 
 /**
+ * Rotate 1-channel luma buffer by 180 degrees in-place.
+ */
+export function rotateLuma180InPlace(luma: Uint8Array): void {
+    let left = 0;
+    let right = luma.length - 1;
+    while (left < right) {
+        const tmp = luma[left]!;
+        luma[left] = luma[right]!;
+        luma[right] = tmp;
+        left++;
+        right--;
+    }
+}
+
+/**
  * Crop a rectangular region in millimeter coordinates from the canonical 1260x1782 RGBA buffer.
  */
 export function cropCanonicalRegionMm(
@@ -908,8 +1278,156 @@ export function solveSheetMmToSourceHomography(detectedCorners: SheetCorners): F
 }
 
 /**
- * Normalize grayscale contrast of an RGBA crop using foreground/background luminance percentiles
- * so paper background sits near pure white (matching quiet-zone padding) under dim/uneven light.
+ * Remove shadows & uneven illumination across the canonical sheet using a multi-scale
+ * local background surface (88th-percentile paper grid -> smoothed -> divided out),
+ * returning both shadow-corrected luma and contrast-enhanced grayscale RGBA for QR/barcode/UI.
+ */
+export function removeShadowsAndCorrectIllumination(
+    warpedRgba: Uint8ClampedArray,
+    width: number,
+    height: number
+): {
+    correctedLuma: Uint8Array;
+    correctedRgba: Uint8ClampedArray;
+    shadowCorrected: boolean;
+} {
+    const rawLuma = rgbaToLuma(warpedRgba, width, height);
+    const blockSize = Math.max(16, Math.round(Math.min(width, height) / 72)); // ~18px (3mm at 6px/mm)
+    const gw = Math.max(2, Math.ceil(width / blockSize));
+    const gh = Math.max(2, Math.ceil(height / blockSize));
+    const grid = new Float32Array(gw * gh);
+
+    let minBg = 255;
+    let maxBg = 0;
+
+    // 1. Estimate white paper background per 3mm block via 90th-percentile luma
+    const cellSamples: number[] = [];
+    for (let gy = 0; gy < gh; gy++) {
+        const y0 = gy * blockSize;
+        const y1 = Math.min(height, y0 + blockSize);
+        for (let gx = 0; gx < gw; gx++) {
+            const x0 = gx * blockSize;
+            const x1 = Math.min(width, x0 + blockSize);
+            cellSamples.length = 0;
+            for (let y = y0; y < y1; y += 2) {
+                const rowOff = y * width;
+                for (let x = x0; x < x1; x += 2) {
+                    cellSamples.push(rawLuma[rowOff + x]!);
+                }
+            }
+            if (cellSamples.length === 0) {
+                grid[gy * gw + gx] = 245;
+                continue;
+            }
+            cellSamples.sort((a, b) => a - b);
+            const p90 = cellSamples[Math.floor(cellSamples.length * 0.9)]!;
+            grid[gy * gw + gx] = Math.max(40, p90);
+            if (p90 < minBg) minBg = p90;
+            if (p90 > maxBg) maxBg = p90;
+        }
+    }
+
+    // 2. Bridge ONLY narrow dark printed stripes/squares where BOTH opposing sides are bright paper
+    // (never bleed lit brightness across a one-sided shadow cliff!)
+    const bridged = new Float32Array(grid);
+    for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+            const c = grid[gy * gw + gx]!;
+            const l = gx > 1 ? grid[gy * gw + gx - 2]! : 0;
+            const r = gx + 2 < gw ? grid[gy * gw + gx + 2]! : 0;
+            const u = gy > 1 ? grid[(gy - 2) * gw + gx]! : 0;
+            const d = gy + 2 < gh ? grid[(gy + 2) * gw + gx]! : 0;
+            const horizOppMin = Math.min(l, r);
+            const vertOppMin = Math.min(u, d);
+            const oppBright = Math.max(horizOppMin, vertOppMin);
+            if (oppBright - c > 45) {
+                bridged[gy * gw + gx] = oppBright;
+            }
+        }
+    }
+
+    // Light local smoothing that stays crisp near steep shadow edges
+    const smooth = new Float32Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+            const center = bridged[gy * gw + gx]!;
+            let sum = center * 4;
+            let wt = 4;
+            for (const [dy, dx] of [
+                [-1, 0],
+                [1, 0],
+                [0, -1],
+                [0, 1],
+            ] as const) {
+                const ny = gy + dy;
+                const nx = gx + dx;
+                if (ny >= 0 && ny < gh && nx >= 0 && nx < gw) {
+                    const nb = bridged[ny * gw + nx]!;
+                    // Edge-preserving bilateral weight so bright regions don't darken shadowed boundary cells
+                    if (Math.abs(nb - center) <= 32) {
+                        sum += nb;
+                        wt += 1;
+                    }
+                }
+            }
+            smooth[gy * gw + gx] = sum / wt;
+        }
+    }
+
+    const total = width * height;
+    const correctedLuma = new Uint8Array(total);
+    const correctedRgba = new Uint8ClampedArray(total * 4);
+    const targetPaper = 248;
+
+    // 3. Divide out spatial shadow field + subtle crispness boost for dark pencil/ink
+    for (let y = 0; y < height; y++) {
+        const fyFull = (y + 0.5) / blockSize - 0.5;
+        const gy0 = Math.max(0, Math.min(gh - 1, Math.floor(fyFull)));
+        const gy1 = Math.max(0, Math.min(gh - 1, gy0 + 1));
+        const ty = Math.max(0, Math.min(1, fyFull - gy0));
+        const row0 = gy0 * gw;
+        const row1 = gy1 * gw;
+        const pixRow = y * width;
+
+        for (let x = 0; x < width; x++) {
+            const fxFull = (x + 0.5) / blockSize - 0.5;
+            const gx0 = Math.max(0, Math.min(gw - 1, Math.floor(fxFull)));
+            const gx1 = Math.max(0, Math.min(gw - 1, gx0 + 1));
+            const tx = Math.max(0, Math.min(1, fxFull - gx0));
+
+            const bgTop = smooth[row0 + gx0]! * (1 - tx) + smooth[row0 + gx1]! * tx;
+            const bgBot = smooth[row1 + gx0]! * (1 - tx) + smooth[row1 + gx1]! * tx;
+            const bg = Math.max(42, bgTop * (1 - ty) + bgBot * ty);
+
+            const idx = pixRow + x;
+            const normalized = Math.min(255, Math.round((rawLuma[idx]! * targetPaper) / bg));
+            // Flatten bright paper variation above 232 while preserving mid-gray hint letters (>178) cleanly
+            const enhanced =
+                normalized >= 232
+                    ? Math.min(255, 240 + Math.round(((normalized - 232) / 23) * 15))
+                    : normalized < 155
+                        ? Math.max(0, Math.round(normalized * 0.9))
+                        : normalized;
+
+            correctedLuma[idx] = enhanced;
+            const p = idx * 4;
+            correctedRgba[p] = enhanced;
+            correctedRgba[p + 1] = enhanced;
+            correctedRgba[p + 2] = enhanced;
+            correctedRgba[p + 3] = 255;
+        }
+    }
+
+    return {
+        correctedLuma,
+        correctedRgba,
+        shadowCorrected: maxBg - minBg > 24 || minBg < 210,
+    };
+}
+
+/**
+ * Local illumination flattening + percentile contrast stretch for QR & Code-128 crops
+ * so diagonally shadowed codes become crisp black-on-white before decoding.
  */
 function normalizeCropLuminanceInPlace(
     data: Uint8ClampedArray,
@@ -921,19 +1439,68 @@ function normalizeCropLuminanceInPlace(
     const xEnd = width - quietPad;
     const yStart = quietPad;
     const yEnd = height - quietPad;
-    if (xEnd <= xStart || yEnd <= yStart) return;
+    const innerW = xEnd - xStart;
+    const innerH = yEnd - yStart;
+    if (innerW <= 4 || innerH <= 4) return;
 
-    const hist = new Uint32Array(256);
-    let total = 0;
-    for (let y = yStart; y < yEnd; y++) {
-        for (let x = xStart; x < xEnd; x++) {
-            const p = (y * width + x) * 4;
-            const lum = (data[p]! * 77 + data[p + 1]! * 150 + data[p + 2]! * 29) >> 8;
-            hist[lum]!++;
-            total++;
+    const luma = new Uint8Array(innerW * innerH);
+    for (let y = 0; y < innerH; y++) {
+        for (let x = 0; x < innerW; x++) {
+            const p = ((y + yStart) * width + (x + xStart)) * 4;
+            luma[y * innerW + x] = (data[p]! * 77 + data[p + 1]! * 150 + data[p + 2]! * 29) >> 8;
         }
     }
-    if (total === 0) return;
+
+    // Coarse local paper illumination block normalization when crop is large enough
+    const block = Math.max(16, Math.round(Math.min(innerW, innerH) / 5));
+    const gw = Math.max(1, Math.ceil(innerW / block));
+    const gh = Math.max(1, Math.ceil(innerH / block));
+    const flat = new Uint8Array(innerW * innerH);
+
+    if (gw > 1 || gh > 1) {
+        const bgGrid = new Float32Array(gw * gh);
+        const samp: number[] = [];
+        for (let gy = 0; gy < gh; gy++) {
+            const by0 = gy * block;
+            const by1 = Math.min(innerH, by0 + block);
+            for (let gx = 0; gx < gw; gx++) {
+                const bx0 = gx * block;
+                const bx1 = Math.min(innerW, bx0 + block);
+                samp.length = 0;
+                for (let yy = by0; yy < by1; yy += 2) {
+                    for (let xx = bx0; xx < bx1; xx += 2) {
+                        samp.push(luma[yy * innerW + xx]!);
+                    }
+                }
+                samp.sort((a, b) => a - b);
+                bgGrid[gy * gw + gx] = Math.max(40, samp[Math.floor(samp.length * 0.88)] || 245);
+            }
+        }
+        for (let y = 0; y < innerH; y++) {
+            const fy = (y + 0.5) / block - 0.5;
+            const gy0 = Math.max(0, Math.min(gh - 1, Math.floor(fy)));
+            const gy1 = Math.max(0, Math.min(gh - 1, gy0 + 1));
+            const ty = Math.max(0, Math.min(1, fy - gy0));
+            for (let x = 0; x < innerW; x++) {
+                const fx = (x + 0.5) / block - 0.5;
+                const gx0 = Math.max(0, Math.min(gw - 1, Math.floor(fx)));
+                const gx1 = Math.max(0, Math.min(gw - 1, gx0 + 1));
+                const tx = Math.max(0, Math.min(1, fx - gx0));
+                const bgTop = bgGrid[gy0 * gw + gx0]! * (1 - tx) + bgGrid[gy0 * gw + gx1]! * tx;
+                const bgBot = bgGrid[gy1 * gw + gx0]! * (1 - tx) + bgGrid[gy1 * gw + gx1]! * tx;
+                const bg = Math.max(40, bgTop * (1 - ty) + bgBot * ty);
+                flat[y * innerW + x] = Math.min(255, Math.round((luma[y * innerW + x]! * 248) / bg));
+            }
+        }
+    } else {
+        flat.set(luma);
+    }
+
+    const hist = new Uint32Array(256);
+    const total = innerW * innerH;
+    for (let i = 0; i < total; i++) {
+        hist[flat[i]!]!++;
+    }
 
     const loTarget = Math.floor(total * 0.04);
     const hiTarget = Math.floor(total * 0.88);
@@ -947,13 +1514,15 @@ function normalizeCropLuminanceInPlace(
     }
 
     const span = hi - lo;
-    if (span < 28) return;
+    if (span < 24) return;
 
-    for (let y = yStart; y < yEnd; y++) {
-        for (let x = xStart; x < xEnd; x++) {
-            const p = (y * width + x) * 4;
-            const lum = (data[p]! * 77 + data[p + 1]! * 150 + data[p + 2]! * 29) >> 8;
-            const norm = Math.max(0, Math.min(255, Math.round(((lum - lo) / span) * 255)));
+    for (let y = 0; y < innerH; y++) {
+        for (let x = 0; x < innerW; x++) {
+            const p = ((y + yStart) * width + (x + xStart)) * 4;
+            const norm = Math.max(
+                0,
+                Math.min(255, Math.round(((flat[y * innerW + x]! - lo) / span) * 255))
+            );
             data[p] = norm;
             data[p + 1] = norm;
             data[p + 2] = norm;
@@ -1253,9 +1822,11 @@ export function extractSheetBubblesFromWarpedLuma(
             const cyPx = b.cyMm * pxMm;
             const rPx = b.radiusMm * pxMm;
 
-            // Inner circle (0.72 * radius) avoids printed 0.34mm border ring
-            const innerR = Math.max(2.5, rPx * 0.72);
+            // Inner circle (0.70 * radius) avoids printed 0.34mm border ring;
+            // Outer belt (0.40r..0.70r) separates real light HB pencil fills from faint center printed option letters
+            const innerR = Math.max(2.5, rPx * 0.7);
             const innerR2 = innerR * innerR;
+            const centerGlyphR2 = (rPx * 0.4) ** 2;
             const ringMinR2 = (rPx * 1.18) ** 2;
             const ringMaxR2 = (rPx * 1.88) ** 2;
 
@@ -1266,6 +1837,7 @@ export function extractSheetBubblesFromWarpedLuma(
             const y1 = Math.min(OMR_CANONICAL_HEIGHT_PX - 1, Math.ceil(cyPx + boxR));
 
             const innerSamples: number[] = [];
+            const beltSamples: number[] = [];
             const ringSamples: number[] = [];
 
             for (let y = y0; y <= y1; y++) {
@@ -1275,10 +1847,14 @@ export function extractSheetBubblesFromWarpedLuma(
                 for (let x = x0; x <= x1; x++) {
                     const dx = x - cxPx;
                     const dist2 = dx * dx + dy2;
+                    const pix = warpedLuma[rowOff + x]!;
                     if (dist2 <= innerR2) {
-                        innerSamples.push(warpedLuma[rowOff + x]!);
+                        innerSamples.push(pix);
+                        if (dist2 >= centerGlyphR2) {
+                            beltSamples.push(pix);
+                        }
                     } else if (dist2 >= ringMinR2 && dist2 <= ringMaxR2) {
-                        ringSamples.push(warpedLuma[rowOff + x]!);
+                        ringSamples.push(pix);
                     }
                 }
             }
@@ -1310,10 +1886,26 @@ export function extractSheetBubblesFromWarpedLuma(
                 0,
                 Math.min(1, (paperBaseline - meanInner) / Math.max(45, paperBaseline - 28))
             );
-            const fillScore = Math.max(
-                0,
-                Math.min(1, inkFraction * 0.62 + darknessNorm * 0.38)
+
+            // Outer-belt soft pencil signal: detects lighter HB pencil shading that fills the belt
+            // without being fooled by the faint printed A/B/C/D glyph in the center
+            let beltSoftPixels = 0;
+            let beltSum = 0;
+            const pencilThreshold = paperBaseline - 32;
+            for (const lum of beltSamples) {
+                beltSum += lum;
+                if (lum <= pencilThreshold) beltSoftPixels++;
+            }
+            const nBelt = Math.max(1, beltSamples.length);
+            const beltFraction = beltSoftPixels / nBelt;
+            const beltDrop = Math.max(0, paperBaseline - beltSum / nBelt);
+            const pencilSignal = Math.min(
+                1,
+                beltFraction * 0.65 + Math.max(0, (beltDrop - 24) / 135) * 0.35
             );
+
+            const baseFill = inkFraction * 0.62 + darknessNorm * 0.38;
+            const fillScore = Math.max(0, Math.min(1, Math.max(baseFill, pencilSignal * 0.78)));
 
             bubbleScores.push({
                 option: b.option,

@@ -144,7 +144,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
                                     <DialogDescription className="sr-only">
                                         Detailed analytical breakdown for {selectedSchool.name}
                                     </DialogDescription>
-                                    <p className="text-primary-foreground/70 font-mono text-sm mt-1">{selectedSchool.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</p>
+                                    <p className="text-primary-foreground/70 font-mono text-sm mt-1">{selectedSchool.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</p>
                                 </div>
                             </div>
 
@@ -168,7 +168,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
                                     </div>
                                     <div className="space-y-1">
                                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Domain Name</p>
-                                        <p className="text-sm font-bold text-primary">{selectedSchool.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</p>
+                                        <p className="text-sm font-bold text-primary">{selectedSchool.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</p>
                                     </div>
                                     <div className="space-y-1">
                                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Total Number of Users</p>
@@ -351,7 +351,7 @@ export function AnalyticsClient({ schools }: { schools: SchoolAnalytics[] }) {
                                         <CardTitle className="text-base font-black text-slate-900 group-hover:text-primary transition-colors line-clamp-1 uppercase">
                                             {school.name}
                                         </CardTitle>
-                                        <p className="text-[10px] font-mono text-slate-400 lowercase">{school.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</p>
+                                        <p className="text-[10px] font-mono text-slate-400 lowercase">{school.subdomain}.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</p>
                                     </div>
                                     <div 
                                         onClick={(e) => {

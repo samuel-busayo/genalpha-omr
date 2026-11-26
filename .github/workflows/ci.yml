@@ -45,7 +45,7 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/genalpha_omr
           NEXTAUTH_SECRET: ci-build-placeholder-secret-at-least-32-chars
           NEXTAUTH_URL: http://localhost:3000
-          NEXT_PUBLIC_ROOT_DOMAIN: genalphaedtech.com
+          NEXT_PUBLIC_ROOT_DOMAIN: omrtech.app
           OMR_APP_AUTH_SECRET: ci-build-placeholder-secret-at-least-32-chars
           OMR_PACKAGE_SIGNING_KEY: ci-build-placeholder-secret-at-least-32-chars
           PASSWORD_VAULT_SECRET: ci-build-placeholder-secret-at-least-32-chars

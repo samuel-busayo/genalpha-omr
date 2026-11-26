@@ -68,7 +68,7 @@ export default function SuperAdminDashboardPage() {
                         <TableBody>
                             <TableRow>
                                 <TableCell className="font-medium">Springfield High</TableCell>
-                                <TableCell className="text-blue-500">springfield.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</TableCell>
+                                <TableCell className="text-blue-500">springfield.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</TableCell>
                                 <TableCell>Phase 1 Free</TableCell>
                                 <TableCell>
                                     <div className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold bg-emerald-100 text-emerald-800">
@@ -82,7 +82,7 @@ export default function SuperAdminDashboardPage() {
                             </TableRow>
                             <TableRow>
                                 <TableCell className="font-medium">Acme Academy</TableCell>
-                                <TableCell className="text-blue-500">acme.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "genalphaedtech.com"}</TableCell>
+                                <TableCell className="text-blue-500">acme.{process.env.NEXT_PUBLIC_ROOT_DOMAIN || "omrtech.app"}</TableCell>
                                 <TableCell>Phase 1 Free</TableCell>
                                 <TableCell>
                                     <div className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold bg-rose-100 text-rose-800">
