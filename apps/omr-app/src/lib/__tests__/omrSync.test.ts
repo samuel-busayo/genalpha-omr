@@ -317,5 +317,41 @@ describe("syncOmrPackages", () => {
             "GA-OMR202-8D64E952"
         );
     });
+
+    it("merges delta unchanged exam responses with cached student rosters & answer keys", async () => {
+        mockLoadExamPackages.mockResolvedValueOnce([SAMPLE_PUBLISHED_EXAM]);
+        mockFetch.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                exams: [
+                    {
+                        id: "exam_001",
+                        examCode: "OMR-2026-1001",
+                        unchanged: true,
+                        status: "PUBLISHED",
+                        markingMode: "MANUAL",
+                        assignmentScope: "ASSIGNED_TO_YOU",
+                        isAssignedToMe: true,
+                        gradedSheetsCount: 4,
+                        gradedStudentIdentifiers: ["ADM001"],
+                        rejectedScriptsCount: 0,
+                        gradingClosed: false,
+                        packageVersion: 1,
+                        packageHash: "abc123hash",
+                        signature: "sig123",
+                    },
+                ],
+                count: 1,
+            }),
+        });
+
+        const exams = await syncOmrPackages("sch_1");
+        expect(exams).toHaveLength(1);
+        expect(exams[0]?.gradedSheetsCount).toBe(4);
+        expect(exams[0]?.isAssignedToMe).toBe(true);
+        expect(exams[0]?.answerKey).toEqual({ "1": ["A"] });
+        expect(exams[0]?.students).toHaveLength(1);
+    });
 });
 

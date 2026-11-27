@@ -40,6 +40,8 @@ export interface CloudHistoryPackageSummary {
 }
 
 const SYNC_CHUNK_SIZE = 25;
+const inFlightPackageSync = new Map<string, Promise<OmrExamPackage[]>>();
+const inFlightPendingPush = new Map<string, Promise<SyncPushOutcome>>();
 
 async function buildAuthHeaders(): Promise<{ headers: Record<string, string>; hasToken: boolean }> {
     const auth = await getStoredAuth();
@@ -97,20 +99,54 @@ export async function getCachedOmrExams(schoolId: string): Promise<OmrExamPackag
 }
 
 /**
- * Downloads published exams (.omrpkg packages + candidate sheets) using signed Bearer auth.
+ * Downloads published exams (.omrpkg packages + candidate sheets) using signed Bearer auth
+ * with delta package-hash negotiation so unchanged exams skip heavy roster/manifest transfer.
  */
 export async function syncOmrPackages(
     schoolId: string,
     onProgress?: (msg: string, progressPercent: number) => void
 ): Promise<OmrExamPackage[]> {
-    const { headers, hasToken } = await buildAuthHeaders();
+    const existingFlight = inFlightPackageSync.get(schoolId);
+    if (existingFlight) return existingFlight;
+
+    const promise = performSyncOmrPackages(schoolId, onProgress).finally(() => {
+        inFlightPackageSync.delete(schoolId);
+    });
+    inFlightPackageSync.set(schoolId, promise);
+    return promise;
+}
+
+async function performSyncOmrPackages(
+    schoolId: string,
+    onProgress?: (msg: string, progressPercent: number) => void
+): Promise<OmrExamPackage[]> {
+    const [{ headers, hasToken }, cachedExams] = await Promise.all([
+        buildAuthHeaders(),
+        loadExamPackages(schoolId).catch(() => [] as OmrExamPackage[]),
+    ]);
     if (!hasToken) {
         throw new Error("AUTH_REQUIRED: Please sign in again while connected to the internet.");
     }
 
+    const cachedById = new Map(cachedExams.map((e) => [e.id, e]));
+    const knownHeader = cachedExams
+        .filter((e) => Boolean(e.id && e.packageHash))
+        .map(
+            (e) =>
+                `${e.id}:${e.packageHash}:${e.packageVersion || 1}:${e.markingMode || "MANUAL"}`
+        )
+        .join(",");
+
+    const requestHeaders: Record<string, string> = {
+        ...headers,
+        ...(knownHeader ? { "X-OMR-Known-Packages": knownHeader } : {}),
+    };
+
+    const appendCompactFlag = (baseUrl: string) =>
+        `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}compact=1`;
     const urls = deduplicateEndpointUrls([
-        ENDPOINTS.exams(schoolId),
-        ENDPOINTS.examsFallback(schoolId),
+        appendCompactFlag(ENDPOINTS.exams(schoolId)),
+        appendCompactFlag(ENDPOINTS.examsFallback(schoolId)),
     ]);
     let lastError: string | null = null;
 
@@ -124,7 +160,7 @@ export async function syncOmrPackages(
             );
             const res = await fetch(urls[i]!, {
                 method: "GET",
-                headers,
+                headers: requestHeaders,
                 connectTimeout: i === 0 && urls.length > 1 ? 8000 : 18000,
             } as any);
 
@@ -151,6 +187,42 @@ export async function syncOmrPackages(
             const skippedReasons: string[] = [];
 
             for (const rawPkg of rawExams) {
+                if (rawPkg?.unchanged && cachedById.has(rawPkg.id)) {
+                    const prev = cachedById.get(rawPkg.id)!;
+                    verifiedPackages.push({
+                        ...prev,
+                        status: rawPkg.status ?? prev.status,
+                        markingMode: rawPkg.markingMode ?? prev.markingMode,
+                        assignmentScope: rawPkg.assignmentScope ?? prev.assignmentScope,
+                        isAssignedToMe:
+                            rawPkg.isAssignedToMe !== undefined
+                                ? Boolean(rawPkg.isAssignedToMe)
+                                : prev.isAssignedToMe,
+                        assignedExaminerId:
+                            rawPkg.assignedExaminerId !== undefined
+                                ? rawPkg.assignedExaminerId
+                                : prev.assignedExaminerId,
+                        assignedExaminerName:
+                            rawPkg.assignedExaminerName !== undefined
+                                ? rawPkg.assignedExaminerName
+                                : prev.assignedExaminerName,
+                        gradedSheetsCount:
+                            rawPkg.gradedSheetsCount ?? prev.gradedSheetsCount,
+                        gradedStudentIdentifiers:
+                            rawPkg.gradedStudentIdentifiers ?? prev.gradedStudentIdentifiers,
+                        rejectedScriptsCount:
+                            rawPkg.rejectedScriptsCount ?? prev.rejectedScriptsCount,
+                        gradingClosed:
+                            rawPkg.gradingClosed !== undefined
+                                ? Boolean(rawPkg.gradingClosed)
+                                : prev.gradingClosed,
+                        packageVersion: rawPkg.packageVersion ?? prev.packageVersion,
+                        packageHash: rawPkg.packageHash ?? prev.packageHash,
+                        signature: rawPkg.signature ?? prev.signature,
+                    });
+                    continue;
+                }
+
                 const check = await verifyExamPackageIntegrity(rawPkg);
                 if (!check.valid) {
                     const reason = `${rawPkg?.examCode || rawPkg?.id || "unknown"}: ${check.reason}`;
@@ -173,9 +245,9 @@ export async function syncOmrPackages(
             }
 
             await upsertExamPackages(schoolId, verifiedPackages);
-            await appendLocalAuditLog(schoolId, null, "SYNC_OMR_PACKAGES", {
+            appendLocalAuditLog(schoolId, null, "SYNC_OMR_PACKAGES", {
                 count: verifiedPackages.length,
-            });
+            }).catch(() => { });
             onProgress?.("All set!", 100);
             return verifiedPackages;
         } catch (err: any) {
@@ -188,8 +260,7 @@ export async function syncOmrPackages(
         }
     }
 
-    const cached = await getCachedOmrExams(schoolId);
-    if (cached.length > 0) return cached;
+    if (cachedExams.length > 0) return cachedExams;
     throw new Error(lastError || "Could not download exams right now. Please check your internet connection.");
 }
 
@@ -230,6 +301,21 @@ export async function deleteLocalGradedSheet(
  * Push unsynced OMR results to the server in chunked batches using Bearer authentication.
  */
 export async function pushPendingOmrResults(
+    schoolId: string,
+    examinerId: string
+): Promise<SyncPushOutcome> {
+    const flightKey = `${schoolId}:${examinerId}`;
+    const existing = inFlightPendingPush.get(flightKey);
+    if (existing) return existing;
+
+    const promise = performPushPendingOmrResults(schoolId, examinerId).finally(() => {
+        inFlightPendingPush.delete(flightKey);
+    });
+    inFlightPendingPush.set(flightKey, promise);
+    return promise;
+}
+
+async function performPushPendingOmrResults(
     schoolId: string,
     examinerId: string
 ): Promise<SyncPushOutcome> {

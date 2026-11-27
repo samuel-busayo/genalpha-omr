@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.1.1";
+const BUNDLED_OMR_VERSION = "0.1.2";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 58307692,
-  "windows-exe": 6802085,
-  "windows-msi": 8658944,
+  android: 58353648,
+  "windows-exe": 6817737,
+  "windows-msi": 8675328,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.1: Gradual logo reveal splash & centered step-by-step onboarding, web-matched school-themed push sidebar & top header, fixed login top-clipping & multi-campus email sign-in, repaired built-in browser + external link support, fixed welcome email delivery, updated brand hero & crisp device icons.";
+  "GenAlpha OMR v0.1.2: Web-matched portal UX/UI across Admin, Director & Examiner (with Web View shortcuts removed), in-app Printable A4 OMR Sheet Preview (desktop & Android), Answer Key sample downloads (.xlsx/.csv/.txt/.docx) & bulk uploads, bulk & editable Curriculum Subjects management, examiner result preview placed below scan card on desktop, and across-the-board bootstrap/delta/SQLite speed & sync optimizations.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

@@ -96,6 +96,87 @@ export async function POST(req: Request) {
         let ingestedCount = 0;
         let conflictsCount = 0;
 
+        // Batch-prefetch candidate sheets and existing result items for this exam in ONE parallel roundtrip
+        const incomingBarcodes = Array.from(
+            new Set(
+                items
+                    .map((it: any) => String(it?.sheetBarcode || "").trim().toUpperCase())
+                    .filter(Boolean)
+            )
+        );
+        const incomingIdentifiers = Array.from(
+            new Set(
+                items
+                    .map((it: any) => String(it?.studentIdentifier || "").trim())
+                    .filter(Boolean)
+            )
+        );
+
+        const [prefetchedSheets, prefetchedResultItems] = await Promise.all([
+            (prisma as any).omrStudentSheet.findMany({
+                where: {
+                    schoolId,
+                    OR: [
+                        { examId: String(examId) },
+                        ...(incomingBarcodes.length > 0
+                            ? [{ barcode: { in: incomingBarcodes } }]
+                            : []),
+                    ],
+                },
+                select: {
+                    id: true,
+                    examId: true,
+                    studentId: true,
+                    studentIdentifier: true,
+                    barcode: true,
+                },
+            }),
+            (prisma as any).resultItem.findMany({
+                where: {
+                    schoolId,
+                    examId: String(examId),
+                    ...(incomingIdentifiers.length > 0
+                        ? { studentIdentifier: { in: incomingIdentifiers } }
+                        : {}),
+                },
+                select: {
+                    id: true,
+                    studentIdentifier: true,
+                    status: true,
+                    answers: true,
+                    rawScore: true,
+                    percentage: true,
+                },
+            }),
+        ]);
+
+        const sheetByBarcode = new Map<string, any>();
+        const sheetByExamStudentId = new Map<string, any>();
+        const sheetByExamIdentLower = new Map<string, any>();
+        for (const sh of prefetchedSheets) {
+            if (sh.barcode) sheetByBarcode.set(String(sh.barcode).toUpperCase(), sh);
+            if (sh.examId === String(examId)) {
+                if (sh.studentId) sheetByExamStudentId.set(sh.studentId, sh);
+                if (sh.studentIdentifier) {
+                    sheetByExamIdentLower.set(String(sh.studentIdentifier).toLowerCase(), sh);
+                }
+            }
+        }
+        const existingByIdentifier = new Map<string, any>(
+            prefetchedResultItems.map((ri: any) => [String(ri.studentIdentifier), ri])
+        );
+        const isAutomaticMode = normalizeMarkingMode(exam.markingMode) === "AUTOMATIC";
+
+        const conflictsToCreate: any[] = [];
+        const matchedSheetIdsToMark = new Set<string>();
+        const upsertTargets: Array<{
+            ident: string;
+            studentId: string | null;
+            update: Record<string, any>;
+            create: Record<string, any>;
+        }> = [];
+        const processedIdentsInBatch = new Set<string>();
+
         for (const item of items) {
             const rawBarcode = String(item.sheetBarcode || "").trim().toUpperCase();
             let resolvedStudentIdentifier = String(item.studentIdentifier || "").trim();
@@ -114,11 +195,36 @@ export async function POST(req: Request) {
             // Guard 1: Reject wrong-exam sheet codes submitted in scanMetadata
             if (scannedExamCode && expectedExamCode && scannedExamCode !== expectedExamCode) {
                 conflictsCount++;
-                await (prisma as any).resultConflict.create({
-                    data: {
+                conflictsToCreate.push({
+                    examId: String(examId),
+                    studentId: resolvedStudentId,
+                    studentIdentifier: resolvedStudentIdentifier || "UNKNOWN-SHEET",
+                    conflictType: "WRONG_OMR_SHEET",
+                    conflictingPackageId: resultPkg.id,
+                    conflictingAnswers: item.answers || {},
+                    conflictingScore: Number(item.rawScore) || 0,
+                    conflictingExaminerId: resolvedUserId,
+                    conflictingDeviceId: cleanDeviceId,
+                    status: "OPEN",
+                    incomingPayload: {
+                        scannedExamCode,
+                        expectedExamCode,
+                        ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
+                        reason: `Scanned OMR sheet belongs to "${scannedExamCode}", not "${expectedExamCode}".`,
+                    },
+                    schoolId,
+                });
+                continue;
+            }
+
+            if (rawBarcode) {
+                const matchedSheet = sheetByBarcode.get(rawBarcode);
+                if (!matchedSheet) {
+                    conflictsCount++;
+                    conflictsToCreate.push({
                         examId: String(examId),
                         studentId: resolvedStudentId,
-                        studentIdentifier: resolvedStudentIdentifier || "UNKNOWN-SHEET",
+                        studentIdentifier: resolvedStudentIdentifier || rawBarcode,
                         conflictType: "WRONG_OMR_SHEET",
                         conflictingPackageId: resultPkg.id,
                         conflictingAnswers: item.answers || {},
@@ -127,71 +233,37 @@ export async function POST(req: Request) {
                         conflictingDeviceId: cleanDeviceId,
                         status: "OPEN",
                         incomingPayload: {
-                            scannedExamCode,
+                            sheetBarcode: rawBarcode,
+                            expectedExamId: String(examId),
                             expectedExamCode,
-                            ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
-                            reason: `Scanned OMR sheet belongs to "${scannedExamCode}", not "${expectedExamCode}".`,
+                            reason: `Dedicated sheet barcode "${rawBarcode}" does not belong to exam "${expectedExamCode}".`,
                         },
                         schoolId,
-                    },
-                });
-                continue;
-            }
-
-            if (rawBarcode) {
-                const matchedSheet = await (prisma as any).omrStudentSheet.findFirst({
-                    where: { schoolId, barcode: rawBarcode },
-                });
-                if (!matchedSheet) {
-                    // Guard 2: Dedicated barcode does not belong to any issued sheet in this school/exam (e.g. previous/deleted exam)
-                    conflictsCount++;
-                    await (prisma as any).resultConflict.create({
-                        data: {
-                            examId: String(examId),
-                            studentId: resolvedStudentId,
-                            studentIdentifier: resolvedStudentIdentifier || rawBarcode,
-                            conflictType: "WRONG_OMR_SHEET",
-                            conflictingPackageId: resultPkg.id,
-                            conflictingAnswers: item.answers || {},
-                            conflictingScore: Number(item.rawScore) || 0,
-                            conflictingExaminerId: resolvedUserId,
-                            conflictingDeviceId: cleanDeviceId,
-                            status: "OPEN",
-                            incomingPayload: {
-                                sheetBarcode: rawBarcode,
-                                expectedExamId: String(examId),
-                                expectedExamCode,
-                                reason: `Dedicated sheet barcode "${rawBarcode}" does not belong to exam "${expectedExamCode}".`,
-                            },
-                            schoolId,
-                        },
                     });
                     continue;
                 }
                 if (matchedSheet.examId !== String(examId)) {
                     conflictsCount++;
-                    await (prisma as any).resultConflict.create({
-                        data: {
-                            examId: String(examId),
-                            studentId: matchedSheet.studentId,
-                            studentIdentifier:
-                                resolvedStudentIdentifier || matchedSheet.studentIdentifier,
-                            conflictType: "BARCODE_EXAM_MISMATCH",
-                            conflictingPackageId: resultPkg.id,
-                            conflictingAnswers: item.answers || {},
-                            conflictingScore: Number(item.rawScore) || 0,
-                            conflictingExaminerId: resolvedUserId,
-                            conflictingDeviceId: cleanDeviceId,
-                            status: "OPEN",
-                            incomingPayload: {
-                                sheetBarcode: rawBarcode,
-                                expectedExamId: String(examId),
-                                sheetExamId: matchedSheet.examId,
-                                rawScore: Number(item.rawScore) || 0,
-                                answers: item.answers || {},
-                            },
-                            schoolId,
+                    conflictsToCreate.push({
+                        examId: String(examId),
+                        studentId: matchedSheet.studentId,
+                        studentIdentifier:
+                            resolvedStudentIdentifier || matchedSheet.studentIdentifier,
+                        conflictType: "BARCODE_EXAM_MISMATCH",
+                        conflictingPackageId: resultPkg.id,
+                        conflictingAnswers: item.answers || {},
+                        conflictingScore: Number(item.rawScore) || 0,
+                        conflictingExaminerId: resolvedUserId,
+                        conflictingDeviceId: cleanDeviceId,
+                        status: "OPEN",
+                        incomingPayload: {
+                            sheetBarcode: rawBarcode,
+                            expectedExamId: String(examId),
+                            sheetExamId: matchedSheet.examId,
+                            rawScore: Number(item.rawScore) || 0,
+                            answers: item.answers || {},
                         },
+                        schoolId,
                     });
                     continue;
                 }
@@ -199,48 +271,31 @@ export async function POST(req: Request) {
                 resolvedStudentId = matchedSheet.studentId;
                 resolvedStudentIdentifier =
                     matchedSheet.studentIdentifier || resolvedStudentIdentifier;
-            } else if (normalizeMarkingMode(exam.markingMode) === "AUTOMATIC") {
-                // Guard 3: Automatic-mode exams require a valid issued candidate sheet for this exam
-                const issuedForStudent = await (prisma as any).omrStudentSheet.findFirst({
-                    where: {
-                        examId: String(examId),
-                        schoolId,
-                        OR: [
-                            ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
-                            ...(resolvedStudentIdentifier
-                                ? [
-                                      {
-                                          studentIdentifier: {
-                                              equals: resolvedStudentIdentifier,
-                                              mode: "insensitive",
-                                          },
-                                      },
-                                  ]
-                                : []),
-                        ],
-                    },
-                });
+            } else if (isAutomaticMode) {
+                const issuedForStudent =
+                    (resolvedStudentId ? sheetByExamStudentId.get(resolvedStudentId) : null) ||
+                    (resolvedStudentIdentifier
+                        ? sheetByExamIdentLower.get(resolvedStudentIdentifier.toLowerCase())
+                        : null);
                 if (!issuedForStudent) {
                     conflictsCount++;
-                    await (prisma as any).resultConflict.create({
-                        data: {
-                            examId: String(examId),
-                            studentId: resolvedStudentId,
-                            studentIdentifier: resolvedStudentIdentifier || "UNVERIFIED-SHEET",
-                            conflictType: "WRONG_OMR_SHEET",
-                            conflictingPackageId: resultPkg.id,
-                            conflictingAnswers: item.answers || {},
-                            conflictingScore: Number(item.rawScore) || 0,
-                            conflictingExaminerId: resolvedUserId,
-                            conflictingDeviceId: cleanDeviceId,
-                            status: "OPEN",
-                            incomingPayload: {
-                                expectedExamId: String(examId),
-                                expectedExamCode,
-                                reason: `Candidate has no issued OMR sheet in exam "${expectedExamCode}".`,
-                            },
-                            schoolId,
+                    conflictsToCreate.push({
+                        examId: String(examId),
+                        studentId: resolvedStudentId,
+                        studentIdentifier: resolvedStudentIdentifier || "UNVERIFIED-SHEET",
+                        conflictType: "WRONG_OMR_SHEET",
+                        conflictingPackageId: resultPkg.id,
+                        conflictingAnswers: item.answers || {},
+                        conflictingScore: Number(item.rawScore) || 0,
+                        conflictingExaminerId: resolvedUserId,
+                        conflictingDeviceId: cleanDeviceId,
+                        status: "OPEN",
+                        incomingPayload: {
+                            expectedExamId: String(examId),
+                            expectedExamCode,
+                            reason: `Candidate has no issued OMR sheet in exam "${expectedExamCode}".`,
                         },
+                        schoolId,
                     });
                     continue;
                 }
@@ -250,39 +305,44 @@ export async function POST(req: Request) {
 
             if (!resolvedStudentIdentifier) continue;
 
-            const existingItem = await (prisma as any).resultItem.findUnique({
-                where: {
-                    examId_studentIdentifier: {
-                        examId: String(examId),
-                        studentIdentifier: resolvedStudentIdentifier,
+            // If sheetBarcode resolved an identifier not in incomingIdentifiers, fetch or check map
+            let existingItem = existingByIdentifier.get(resolvedStudentIdentifier);
+            if (!existingItem && !incomingIdentifiers.includes(resolvedStudentIdentifier)) {
+                existingItem = await (prisma as any).resultItem.findUnique({
+                    where: {
+                        examId_studentIdentifier: {
+                            examId: String(examId),
+                            studentIdentifier: resolvedStudentIdentifier,
+                        },
                     },
-                },
-            });
+                });
+                if (existingItem) {
+                    existingByIdentifier.set(resolvedStudentIdentifier, existingItem);
+                }
+            }
 
             if (exam.status === "COMPLETED" && existingItem?.status !== "REJECTED") {
                 conflictsCount++;
-                await (prisma as any).resultConflict.create({
-                    data: {
-                        examId: String(examId),
-                        studentId: resolvedStudentId,
-                        studentIdentifier: resolvedStudentIdentifier,
-                        conflictType: "EXAM_GRADING_CLOSED",
-                        existingResultItemId: existingItem?.id || null,
-                        conflictingPackageId: resultPkg.id,
-                        conflictingAnswers: item.answers || {},
-                        conflictingScore: Number(item.rawScore) || 0,
-                        conflictingExaminerId: resolvedUserId,
-                        conflictingDeviceId: cleanDeviceId,
-                        status: "OPEN",
-                        incomingPayload: {
-                            rawScore: Number(item.rawScore) || 0,
-                            percentage: Number(item.percentage) || 0,
-                            answers: item.answers || {},
-                            reason:
-                                "This exam has completed grading and submission. Only scripts rejected by an admin can be re-graded.",
-                        },
-                        schoolId,
+                conflictsToCreate.push({
+                    examId: String(examId),
+                    studentId: resolvedStudentId,
+                    studentIdentifier: resolvedStudentIdentifier,
+                    conflictType: "EXAM_GRADING_CLOSED",
+                    existingResultItemId: existingItem?.id || null,
+                    conflictingPackageId: resultPkg.id,
+                    conflictingAnswers: item.answers || {},
+                    conflictingScore: Number(item.rawScore) || 0,
+                    conflictingExaminerId: resolvedUserId,
+                    conflictingDeviceId: cleanDeviceId,
+                    status: "OPEN",
+                    incomingPayload: {
+                        rawScore: Number(item.rawScore) || 0,
+                        percentage: Number(item.percentage) || 0,
+                        answers: item.answers || {},
+                        reason:
+                            "This exam has completed grading and submission. Only scripts rejected by an admin can be re-graded.",
                     },
+                    schoolId,
                 });
                 continue;
             }
@@ -292,32 +352,30 @@ export async function POST(req: Request) {
                 const incomingAnswersStr = JSON.stringify(item.answers || {});
 
                 if (existingAnswersStr !== incomingAnswersStr) {
-                    await (prisma as any).resultConflict.create({
-                        data: {
-                            examId: String(examId),
-                            studentId: resolvedStudentId,
-                            studentIdentifier: resolvedStudentIdentifier,
-                            conflictType: "DUPLICATE_SCAN_MISMATCH",
-                            existingResultItemId: existingItem.id,
-                            conflictingPackageId: resultPkg.id,
-                            conflictingAnswers: item.answers || {},
-                            conflictingScore: Number(item.rawScore) || 0,
-                            conflictingExaminerId: resolvedUserId,
-                            conflictingDeviceId: cleanDeviceId,
-                            status: "OPEN",
-                            existingPayload: {
-                                rawScore: existingItem.rawScore,
-                                percentage: existingItem.percentage,
-                                answers: existingItem.answers,
-                            },
-                            incomingPayload: {
-                                rawScore: Number(item.rawScore) || 0,
-                                percentage: Number(item.percentage) || 0,
-                                answers: item.answers || {},
-                                ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
-                            },
-                            schoolId,
+                    conflictsToCreate.push({
+                        examId: String(examId),
+                        studentId: resolvedStudentId,
+                        studentIdentifier: resolvedStudentIdentifier,
+                        conflictType: "DUPLICATE_SCAN_MISMATCH",
+                        existingResultItemId: existingItem.id,
+                        conflictingPackageId: resultPkg.id,
+                        conflictingAnswers: item.answers || {},
+                        conflictingScore: Number(item.rawScore) || 0,
+                        conflictingExaminerId: resolvedUserId,
+                        conflictingDeviceId: cleanDeviceId,
+                        status: "OPEN",
+                        existingPayload: {
+                            rawScore: existingItem.rawScore,
+                            percentage: existingItem.percentage,
+                            answers: existingItem.answers,
                         },
+                        incomingPayload: {
+                            rawScore: Number(item.rawScore) || 0,
+                            percentage: Number(item.percentage) || 0,
+                            answers: item.answers || {},
+                            ...(rawBarcode ? { sheetBarcode: rawBarcode } : {}),
+                        },
+                        schoolId,
                     });
                     conflictsCount++;
                     continue;
@@ -344,99 +402,121 @@ export async function POST(req: Request) {
                     : {}),
             };
 
-            await (prisma as any).resultItem.upsert({
-                where: {
-                    examId_studentIdentifier: {
-                        examId: String(examId),
-                        studentIdentifier: resolvedStudentIdentifier,
-                    },
-                },
-                update: {
-                    studentId: resolvedStudentId || undefined,
-                    registrationNumber: resolvedStudentIdentifier,
-                    rawScore,
-                    maxScore: totalMarks,
-                    totalMarks,
-                    percentage,
-                    grade,
-                    correctCount: Number(item.correctCount) || 0,
-                    wrongCount: Number(item.wrongCount) || 0,
-                    blankCount: Number(item.blankCount) || 0,
-                    invalidCount: Number(item.invalidCount) || 0,
-                    confidence,
-                    confidenceScore: confidence,
-                    isFlagged: flagged,
-                    flaggedForReview: flagged,
-                    flagReasons,
-                    answers: item.answers || {},
-                    extractedAnswers: item.extractedAnswers || item.answers || {},
-                    scanMetadata,
-                    status: "REVIEWED",
-                    rejectionReason: null,
-                    rejectedAt: null,
-                    rejectedById: null,
-                    rejectedByName: null,
-                    resultPackageId: resultPkg.id,
-                },
-                create: {
-                    studentIdentifier: resolvedStudentIdentifier,
-                    registrationNumber: resolvedStudentIdentifier,
-                    studentId: resolvedStudentId,
-                    rawScore,
-                    maxScore: totalMarks,
-                    totalMarks,
-                    percentage,
-                    grade,
-                    correctCount: Number(item.correctCount) || 0,
-                    wrongCount: Number(item.wrongCount) || 0,
-                    blankCount: Number(item.blankCount) || 0,
-                    invalidCount: Number(item.invalidCount) || 0,
-                    confidence,
-                    confidenceScore: confidence,
-                    isFlagged: flagged,
-                    flaggedForReview: flagged,
-                    flagReasons,
-                    answers: item.answers || {},
-                    extractedAnswers: item.extractedAnswers || item.answers || {},
-                    scanMetadata,
-                    status: "REVIEWED",
-                    rejectionReason: null,
-                    rejectedAt: null,
-                    rejectedById: null,
-                    rejectedByName: null,
-                    resultPackageId: resultPkg.id,
-                    examId: String(examId),
-                    schoolId,
-                },
-            });
+            const sharedFields = {
+                registrationNumber: resolvedStudentIdentifier,
+                rawScore,
+                maxScore: totalMarks,
+                totalMarks,
+                percentage,
+                grade,
+                correctCount: Number(item.correctCount) || 0,
+                wrongCount: Number(item.wrongCount) || 0,
+                blankCount: Number(item.blankCount) || 0,
+                invalidCount: Number(item.invalidCount) || 0,
+                confidence,
+                confidenceScore: confidence,
+                isFlagged: flagged,
+                flaggedForReview: flagged,
+                flagReasons,
+                answers: item.answers || {},
+                extractedAnswers: item.extractedAnswers || item.answers || {},
+                scanMetadata,
+                status: "REVIEWED",
+                rejectionReason: null,
+                rejectedAt: null,
+                rejectedById: null,
+                rejectedByName: null,
+                resultPackageId: resultPkg.id,
+            };
 
-            await (prisma as any).omrStudentSheet.updateMany({
-                where: matchedSheetId
-                    ? { id: matchedSheetId, schoolId }
-                    : {
+            // Track sheet ID to mark GRADED in bulk
+            const resolvedSheetObj =
+                (matchedSheetId ? { id: matchedSheetId } : null) ||
+                (resolvedStudentId ? sheetByExamStudentId.get(resolvedStudentId) : null) ||
+                sheetByExamIdentLower.get(resolvedStudentIdentifier.toLowerCase());
+            if (resolvedSheetObj?.id) {
+                matchedSheetIdsToMark.add(resolvedSheetObj.id);
+            }
+
+            if (!processedIdentsInBatch.has(resolvedStudentIdentifier)) {
+                processedIdentsInBatch.add(resolvedStudentIdentifier);
+                upsertTargets.push({
+                    ident: resolvedStudentIdentifier,
+                    studentId: resolvedStudentId,
+                    update: {
+                        studentId: resolvedStudentId || undefined,
+                        ...sharedFields,
+                    },
+                    create: {
+                        studentIdentifier: resolvedStudentIdentifier,
+                        studentId: resolvedStudentId,
+                        ...sharedFields,
                         examId: String(examId),
                         schoolId,
-                        OR: [
-                            ...(resolvedStudentId ? [{ studentId: resolvedStudentId }] : []),
-                            { studentIdentifier: resolvedStudentIdentifier },
-                        ],
                     },
-                data: {
-                    status: "GRADED",
-                    gradedAt: new Date(),
-                },
-            });
-
+                });
+            }
             ingestedCount++;
         }
 
-        await (prisma as any).resultPackage.update({
-            where: { id: resultPkg.id },
-            data: {
-                processedSheets: ingestedCount,
-                status: conflictsCount > 0 ? "completed_with_conflicts" : "completed",
-            },
-        });
+        const gradedNow = new Date();
+        const writes: Promise<any>[] = [];
+        if (conflictsToCreate.length > 0) {
+            writes.push(
+                (prisma as any).resultConflict.createMany({ data: conflictsToCreate })
+            );
+        }
+        if (upsertTargets.length > 0) {
+            const newRows = upsertTargets.filter((t) => !existingByIdentifier.has(t.ident));
+            const existingRows = upsertTargets.filter((t) => existingByIdentifier.has(t.ident));
+            if (newRows.length > 0) {
+                writes.push(
+                    (prisma as any).resultItem.createMany({
+                        data: newRows.map((r) => r.create),
+                        skipDuplicates: true,
+                    })
+                );
+            }
+            if (existingRows.length > 0) {
+                writes.push(
+                    prisma.$transaction(
+                        existingRows.map((r) =>
+                            (prisma as any).resultItem.upsert({
+                                where: {
+                                    examId_studentIdentifier: {
+                                        examId: String(examId),
+                                        studentIdentifier: r.ident,
+                                    },
+                                },
+                                update: r.update,
+                                create: r.create,
+                            })
+                        )
+                    )
+                );
+            }
+        }
+        if (matchedSheetIdsToMark.size > 0) {
+            writes.push(
+                (prisma as any).omrStudentSheet.updateMany({
+                    where: {
+                        id: { in: Array.from(matchedSheetIdsToMark) },
+                        schoolId,
+                    },
+                    data: { status: "GRADED", gradedAt: gradedNow },
+                })
+            );
+        }
+        writes.push(
+            (prisma as any).resultPackage.update({
+                where: { id: resultPkg.id },
+                data: {
+                    processedSheets: ingestedCount,
+                    status: conflictsCount > 0 ? "completed_with_conflicts" : "completed",
+                },
+            })
+        );
+        await Promise.all(writes);
 
         const lifecycle = await syncExamCompletionStatus(
             prisma,

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
     ChevronDown,
     ChevronLeft,
-    Globe,
     LogOut,
     Menu,
     Monitor,
@@ -48,7 +47,6 @@ interface UnifiedShellLayoutProps {
     isOnline: boolean;
     isSyncing?: boolean;
     onRefresh?: () => void;
-    onOpenInAppBrowser?: () => void;
     onSignOut: () => void;
     banner?: { text: string; tone: "info" | "success" | "warn" | "error" } | null;
     onDismissBanner?: () => void;
@@ -65,7 +63,6 @@ export function UnifiedShellLayout({
     isOnline,
     isSyncing = false,
     onRefresh,
-    onOpenInAppBrowser,
     onSignOut,
     banner,
     onDismissBanner,
@@ -158,9 +155,8 @@ export function UnifiedShellLayout({
                                     backgroundColor: isChildActive ? sidebarSurfaceHover : "transparent",
                                     color: isChildActive ? sidebarInk : sidebarMutedInk,
                                 }}
-                                className={`w-full flex items-center ${
-                                    isCompact ? "justify-center px-2" : "justify-between px-3"
-                                } py-2 rounded-xl text-[13px] font-semibold transition-colors`}
+                                className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "justify-between px-3"
+                                    } py-2 rounded-xl text-[13px] font-semibold transition-colors`}
                             >
                                 <span className={`flex items-center ${isCompact ? "" : "gap-3"} min-w-0`}>
                                     <span
@@ -179,9 +175,8 @@ export function UnifiedShellLayout({
                                             </span>
                                         )}
                                         <ChevronDown
-                                            className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                                                isOpen ? "rotate-180" : ""
-                                            }`}
+                                            className={`h-3.5 w-3.5 transition-transform duration-200 ${isOpen ? "rotate-180" : ""
+                                                }`}
                                         />
                                     </span>
                                 )}
@@ -205,23 +200,21 @@ export function UnifiedShellLayout({
                                                 style={
                                                     isActive
                                                         ? {
-                                                              backgroundColor: secondaryHex,
-                                                              color: secondaryInk,
-                                                          }
+                                                            backgroundColor: secondaryHex,
+                                                            color: secondaryInk,
+                                                        }
                                                         : { color: sidebarMutedInk }
                                                 }
-                                                className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
-                                                    isActive ? "font-bold shadow-xs" : "font-medium hover:bg-white/10"
-                                                }`}
+                                                className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${isActive ? "font-bold shadow-xs" : "font-medium hover:bg-white/10"
+                                                    }`}
                                             >
                                                 <span className="truncate">{child.label}</span>
                                                 {child.badge !== undefined && Number(child.badge) > 0 && (
                                                     <span
-                                                        className={`px-1.5 py-0.5 rounded-full text-[9px] font-black ${
-                                                            isActive
+                                                        className={`px-1.5 py-0.5 rounded-full text-[9px] font-black ${isActive
                                                                 ? "bg-slate-950/15"
                                                                 : "bg-rose-500 text-white"
-                                                        }`}
+                                                            }`}
                                                     >
                                                         {child.badge}
                                                     </span>
@@ -250,11 +243,9 @@ export function UnifiedShellLayout({
                                 ? { backgroundColor: secondaryHex, color: secondaryInk }
                                 : { color: sidebarMutedInk }
                         }
-                        className={`w-full flex items-center ${
-                            isCompact ? "justify-center px-2" : "justify-between px-3"
-                        } py-2 rounded-xl text-[13px] transition-colors ${
-                            active ? "font-bold shadow-xs" : "font-semibold hover:bg-white/10"
-                        }`}
+                        className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "justify-between px-3"
+                            } py-2 rounded-xl text-[13px] transition-colors ${active ? "font-bold shadow-xs" : "font-semibold hover:bg-white/10"
+                            }`}
                     >
                         <span className={`flex items-center ${isCompact ? "" : "gap-3"} min-w-0`}>
                             <Icon className="h-[18px] w-[18px] shrink-0" />
@@ -262,9 +253,8 @@ export function UnifiedShellLayout({
                         </span>
                         {!isCompact && item.badge !== undefined && Number(item.badge) > 0 && (
                             <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                    active ? "bg-slate-950/15" : "bg-rose-500 text-white"
-                                }`}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${active ? "bg-slate-950/15" : "bg-rose-500 text-white"
+                                    }`}
                             >
                                 {item.badge}
                             </span>
@@ -280,9 +270,8 @@ export function UnifiedShellLayout({
             {/* Desktop Push-In / Push-Out Collapsible Sidebar (matches Web Sidebar UX/UI) */}
             <aside
                 style={{ backgroundColor: primaryHex, color: sidebarInk }}
-                className={`hidden md:flex h-full flex-col transition-all duration-300 ease-in-out relative shadow-lg z-20 select-none shrink-0 ${
-                    sidebarCollapsed ? "w-[70px]" : "w-[260px]"
-                }`}
+                className={`hidden md:flex h-full flex-col transition-all duration-300 ease-in-out relative shadow-lg z-20 select-none shrink-0 ${sidebarCollapsed ? "w-[70px]" : "w-[260px]"
+                    }`}
             >
                 {/* Floating Push-In / Push-Out Toggle Button */}
                 <button
@@ -298,18 +287,16 @@ export function UnifiedShellLayout({
                     aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
                 >
                     <ChevronLeft
-                        className={`h-3.5 w-3.5 transition-transform duration-300 ${
-                            sidebarCollapsed ? "rotate-180" : ""
-                        }`}
+                        className={`h-3.5 w-3.5 transition-transform duration-300 ${sidebarCollapsed ? "rotate-180" : ""
+                            }`}
                     />
                 </button>
 
                 {/* Sidebar Brand Header (identical h-14 structure to web Sidebar) */}
                 <div
                     style={{ borderColor: sidebarBorder }}
-                    className={`flex h-14 items-center border-b px-4 shrink-0 ${
-                        sidebarCollapsed ? "justify-center px-2" : ""
-                    }`}
+                    className={`flex h-14 items-center border-b px-4 shrink-0 ${sidebarCollapsed ? "justify-center px-2" : ""
+                        }`}
                 >
                     <div className="flex items-center gap-2.5 overflow-hidden">
                         {logoSrc ? (
@@ -345,31 +332,13 @@ export function UnifiedShellLayout({
 
                 {/* Sidebar Bottom Footer */}
                 <div style={{ borderColor: sidebarBorder }} className="p-3 border-t space-y-1">
-                    {onOpenInAppBrowser && (
-                        <button
-                            type="button"
-                            onClick={onOpenInAppBrowser}
-                            title={sidebarCollapsed ? "Open Web Portal" : undefined}
-                            style={{ color: sidebarMutedInk }}
-                            className={`w-full flex items-center ${
-                                sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"
-                            } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
-                        >
-                            <span style={{ color: secondaryHex }} className="shrink-0 flex items-center">
-                                <Globe className="h-[18px] w-[18px]" />
-                            </span>
-                            {!sidebarCollapsed && <span className="truncate">Open Web Portal</span>}
-                        </button>
-                    )}
-
                     <button
                         type="button"
                         onClick={cycleTheme}
                         title={sidebarCollapsed ? `Theme: ${themeMode}` : undefined}
                         style={{ color: sidebarMutedInk }}
-                        className={`w-full flex items-center ${
-                            sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"
-                        } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
+                        className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"
+                            } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
                     >
                         {themeMode === "light" ? (
                             <Sun className="h-[18px] w-[18px] shrink-0" />
@@ -388,9 +357,8 @@ export function UnifiedShellLayout({
                         onClick={onSignOut}
                         title={sidebarCollapsed ? "Log out" : undefined}
                         style={{ color: sidebarMutedInk }}
-                        className={`w-full flex items-center ${
-                            sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"
-                        } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
+                        className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"
+                            } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
                     >
                         <LogOut className="h-[18px] w-[18px] shrink-0" />
                         {!sidebarCollapsed && <span className="truncate">Log out</span>}
@@ -430,11 +398,10 @@ export function UnifiedShellLayout({
                         {headerExtra}
 
                         <span
-                            className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold border ${
-                                isOnline
+                            className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold border ${isOnline
                                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                                     : "bg-amber-50 text-amber-800 border-amber-200"
-                            }`}
+                                }`}
                         >
                             {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
                             {isOnline ? "Online" : "Offline"}
@@ -461,7 +428,7 @@ export function UnifiedShellLayout({
                             title="App Version & Updates"
                             className="hidden sm:inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition"
                         >
-                            v0.1.1
+                            v0.1.2
                         </button>
 
                         <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-4">
@@ -486,15 +453,14 @@ export function UnifiedShellLayout({
                 {/* Status / Sync Notification Banner */}
                 {banner && (
                     <div
-                        className={`px-4 py-2 text-xs font-semibold flex items-center justify-between gap-2 border-b shrink-0 ${
-                            banner.tone === "success"
+                        className={`px-4 py-2 text-xs font-semibold flex items-center justify-between gap-2 border-b shrink-0 ${banner.tone === "success"
                                 ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                                 : banner.tone === "warn"
-                                  ? "bg-amber-50 text-amber-900 border-amber-200"
-                                  : banner.tone === "error"
-                                    ? "bg-rose-50 text-rose-800 border-rose-200"
-                                    : "bg-indigo-50 text-indigo-800 border-indigo-200"
-                        }`}
+                                    ? "bg-amber-50 text-amber-900 border-amber-200"
+                                    : banner.tone === "error"
+                                        ? "bg-rose-50 text-rose-800 border-rose-200"
+                                        : "bg-indigo-50 text-indigo-800 border-indigo-200"
+                            }`}
                     >
                         <span className="truncate">{banner.text}</span>
                         {onDismissBanner && (
@@ -530,9 +496,8 @@ export function UnifiedShellLayout({
                                 key={item.id}
                                 type="button"
                                 onClick={() => onSelectTab(item.id)}
-                                className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition relative ${
-                                    active ? "text-primary bg-primary/10" : "text-slate-500"
-                                }`}
+                                className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition relative ${active ? "text-primary bg-primary/10" : "text-slate-500"
+                                    }`}
                             >
                                 <Icon className="h-4 w-4" />
                                 <span className="truncate max-w-[68px]">{item.label}</span>
@@ -559,11 +524,10 @@ export function UnifiedShellLayout({
 
             {/* Mobile Animated Push-In / Push-Out Drawer (school themed 1:1 with Web MobileSidebar) */}
             <div
-                className={`fixed inset-0 z-50 md:hidden flex transition-opacity duration-300 ${
-                    mobileDrawerOpen
+                className={`fixed inset-0 z-50 md:hidden flex transition-opacity duration-300 ${mobileDrawerOpen
                         ? "opacity-100 pointer-events-auto"
                         : "opacity-0 pointer-events-none"
-                }`}
+                    }`}
             >
                 <div
                     className="fixed inset-0 bg-slate-950/60"
@@ -571,9 +535,8 @@ export function UnifiedShellLayout({
                 />
                 <div
                     style={{ backgroundColor: primaryHex, color: sidebarInk }}
-                    className={`relative z-10 w-64 max-w-[82vw] h-full flex flex-col shadow-2xl transition-transform duration-300 ease-out safe-area-pt safe-area-pb ${
-                        mobileDrawerOpen ? "translate-x-0" : "-translate-x-full"
-                    }`}
+                    className={`relative z-10 w-64 max-w-[82vw] h-full flex flex-col shadow-2xl transition-transform duration-300 ease-out safe-area-pt safe-area-pb ${mobileDrawerOpen ? "translate-x-0" : "-translate-x-full"
+                        }`}
                 >
                     <div
                         style={{ borderColor: sidebarBorder }}
@@ -611,22 +574,6 @@ export function UnifiedShellLayout({
                     </div>
 
                     <div style={{ borderColor: sidebarBorder }} className="p-3 border-t space-y-1">
-                        {onOpenInAppBrowser && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setMobileDrawerOpen(false);
-                                    onOpenInAppBrowser();
-                                }}
-                                style={{ color: sidebarMutedInk }}
-                                className="w-full flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-semibold hover:bg-white/10"
-                            >
-                                <span style={{ color: secondaryHex }}>
-                                    <Globe className="h-[18px] w-[18px]" />
-                                </span>
-                                Open Web Portal
-                            </button>
-                        )}
                         <button
                             type="button"
                             onClick={cycleTheme}

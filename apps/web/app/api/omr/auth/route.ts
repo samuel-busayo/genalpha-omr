@@ -76,7 +76,6 @@ export async function POST(req: Request) {
                             subdomain: true,
                             name: true,
                             campusName: true,
-                            logoUrl: true,
                             themePrimary: true,
                             themeSecondary: true,
                         },
@@ -109,20 +108,20 @@ export async function POST(req: Request) {
             }),
             isEmail
                 ? (prisma as any).user.findFirst({
-                      where: { email: { equals: cleanIdentifier, mode: "insensitive" } },
-                      select: OMR_AUTH_USER_SELECT,
-                  })
+                    where: { email: { equals: cleanIdentifier, mode: "insensitive" } },
+                    select: OMR_AUTH_USER_SELECT,
+                })
                 : Promise.resolve(null),
             !isEmail
                 ? (prisma as any).examinerProfile.findMany({
-                      where: { examinerCode: { equals: cleanIdentifier, mode: "insensitive" } },
-                      select: {
-                          id: true,
-                          schoolId: true,
-                          examinerCode: true,
-                          user: { select: OMR_AUTH_USER_SELECT },
-                      },
-                  })
+                    where: { examinerCode: { equals: cleanIdentifier, mode: "insensitive" } },
+                    select: {
+                        id: true,
+                        schoolId: true,
+                        examinerCode: true,
+                        user: { select: OMR_AUTH_USER_SELECT },
+                    },
+                })
                 : Promise.resolve([]),
         ]);
 
@@ -139,8 +138,8 @@ export async function POST(req: Request) {
 
             const directorCandidate =
                 isEmail &&
-                emailUser?.role === "DIRECTOR" &&
-                emailUser.directorProfile?.groupId === group.id
+                    emailUser?.role === "DIRECTOR" &&
+                    emailUser.directorProfile?.groupId === group.id
                     ? emailUser
                     : null;
 
@@ -175,13 +174,13 @@ export async function POST(req: Request) {
                                 directorCandidate
                                     ? 'This is a School Director account. Switch to "School Director" mode above to sign in.'
                                     : isEmail
-                                      ? "No matching account found for that email on this school network."
-                                      : "Please select your campus before signing in.",
+                                        ? "No matching account found for that email on this school network."
+                                        : "Please select your campus before signing in.",
                             code: directorCandidate
                                 ? "DIRECTOR_MODE_REQUIRED"
                                 : isEmail
-                                  ? "ACCOUNT_NOT_FOUND"
-                                  : "CAMPUS_REQUIRED",
+                                    ? "ACCOUNT_NOT_FOUND"
+                                    : "CAMPUS_REQUIRED",
                         },
                         { status: isEmail && !directorCandidate ? 401 : 400 }
                     );

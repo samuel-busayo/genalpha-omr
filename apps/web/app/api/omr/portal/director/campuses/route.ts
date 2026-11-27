@@ -31,35 +31,65 @@ export async function GET(req: Request) {
         ]);
         if (!group) return omrJson({ error: "School Group not found." }, { status: 404 });
 
-        const detailedCampuses = await Promise.all(
-            campuses.map(async (campus) => {
-                const [studentCount, teacherCount, examCount, classesCount] = await Promise.all([
-                    db.studentProfile.count({ where: { schoolId: campus.id } }),
-                    db.user.count({ where: { schoolId: campus.id, role: "EXAMINER" } }),
-                    (db as any).omrExam.count({ where: { schoolId: campus.id } }),
-                    db.class.count({ where: { schoolId: campus.id } }),
-                ]);
-                return {
-                    id: campus.id,
-                    name: campus.name,
-                    campusName: campus.campusName || "Main Campus",
-                    subdomain: campus.subdomain,
-                    status: campus.status,
-                    createdAt: campus.createdAt.toISOString(),
-                    studentCount,
-                    teacherCount,
-                    examCount,
-                    classesCount,
-                    admins: campus.users.map((u) => ({
-                        id: u.id,
-                        name: u.name,
-                        email: u.email,
-                        roleTitle: u.adminProfile?.roleTitle || "Administrator",
-                        isApproved: u.adminProfile?.isApproved ?? true,
-                    })),
-                };
-            })
+        const campusIds = campuses.map((c) => c.id);
+        const [studentGroups, examinerGroups, examGroups, classGroups] =
+            campusIds.length > 0
+                ? await Promise.all([
+                      db.studentProfile.groupBy({
+                          by: ["schoolId"],
+                          where: { schoolId: { in: campusIds } },
+                          _count: { _all: true },
+                      }),
+                      db.user.groupBy({
+                          by: ["schoolId"],
+                          where: { schoolId: { in: campusIds }, role: "EXAMINER" },
+                          _count: { _all: true },
+                      }),
+                      (db as any).omrExam.groupBy({
+                          by: ["schoolId"],
+                          where: { schoolId: { in: campusIds } },
+                          _count: { _all: true },
+                      }),
+                      db.class.groupBy({
+                          by: ["schoolId"],
+                          where: { schoolId: { in: campusIds } },
+                          _count: { _all: true },
+                      }),
+                  ])
+                : [[], [], [], []];
+
+        const studentCountMap = new Map(
+            studentGroups.map((g: any) => [g.schoolId, g._count?._all || 0])
         );
+        const examinerCountMap = new Map(
+            examinerGroups.map((g: any) => [g.schoolId, g._count?._all || 0])
+        );
+        const examCountMap = new Map(
+            examGroups.map((g: any) => [g.schoolId, g._count?._all || 0])
+        );
+        const classCountMap = new Map(
+            classGroups.map((g: any) => [g.schoolId, g._count?._all || 0])
+        );
+
+        const detailedCampuses = campuses.map((campus) => ({
+            id: campus.id,
+            name: campus.name,
+            campusName: campus.campusName || "Main Campus",
+            subdomain: campus.subdomain,
+            status: campus.status,
+            createdAt: campus.createdAt.toISOString(),
+            studentCount: studentCountMap.get(campus.id) || 0,
+            teacherCount: examinerCountMap.get(campus.id) || 0,
+            examCount: examCountMap.get(campus.id) || 0,
+            classesCount: classCountMap.get(campus.id) || 0,
+            admins: campus.users.map((u) => ({
+                id: u.id,
+                name: u.name,
+                email: u.email,
+                roleTitle: u.adminProfile?.roleTitle || "Administrator",
+                isApproved: u.adminProfile?.isApproved ?? true,
+            })),
+        }));
 
         return omrJson({
             success: true,

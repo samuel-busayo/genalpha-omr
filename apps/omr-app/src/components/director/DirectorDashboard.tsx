@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ArrowLeft,
     Building2,
     CheckCircle2,
-    Globe,
+    FileCheck2,
     LayoutDashboard,
     Loader2,
     Plus,
     ScanLine,
+    Search,
     Settings,
     ShieldCheck,
     Users,
@@ -15,8 +16,12 @@ import {
 } from "lucide-react";
 import type { AppUserSession } from "../../lib/auth";
 import { resolvePortalAssetUrl } from "../../lib/config";
-import { openPortalInAppBrowser } from "../../lib/inAppBrowser";
 import { portalFetch } from "../../lib/portalApi";
+import {
+    buildPortalCacheKey,
+    getCachedPortalData,
+    setCachedPortalData,
+} from "../../lib/portalCache";
 import { AdminDashboard } from "../admin/AdminDashboard";
 import { UnifiedShellLayout, type ShellNavItem } from "../portal/UnifiedShellLayout";
 
@@ -29,12 +34,36 @@ interface DirectorDashboardProps {
 
 type DirectorTab = "overview" | "campuses" | "staff" | "exams" | "settings";
 
+interface DirectorBootstrapPayload {
+    overview?: any;
+    campuses?: any;
+    staff?: any;
+    exams?: any;
+}
+
+const PRIMARY_PALETTE = [
+    "#141f52",
+    "#0f172a",
+    "#0369a1",
+    "#3730a3",
+    "#5b21b6",
+    "#881337",
+    "#064e3b",
+    "#1d4ed8",
+];
+const ACCENT_PALETTE = ["#FF6D1F", "#f59e0b", "#eab308", "#10b981", "#3b82f6", "#ec4899"];
+
 export function DirectorDashboard({
     user,
     token,
     onUserUpdated,
     onSignOut,
 }: DirectorDashboardProps) {
+    const bootstrapCacheKey = buildPortalCacheKey("director", user.groupId || user.userId, "bootstrap");
+    const [cachedSeed] = useState<DirectorBootstrapPayload | null>(() =>
+        getCachedPortalData<DirectorBootstrapPayload>(bootstrapCacheKey)
+    );
+
     const [activeTab, setActiveTab] = useState<DirectorTab>("overview");
     const [inspectCampus, setInspectCampus] = useState<{ id: string; name: string } | null>(null);
     const [isOnline, setIsOnline] = useState(
@@ -46,13 +75,13 @@ export function DirectorDashboard({
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
 
-    const [overview, setOverview] = useState<any>(null);
-    const [campusesData, setCampusesData] = useState<any>(null);
-    const [staffData, setStaffData] = useState<any>(null);
-    const [examsData, setExamsData] = useState<any>(null);
+    const [overview, setOverview] = useState<any>(() => cachedSeed?.overview || null);
+    const [campusesData, setCampusesData] = useState<any>(() => cachedSeed?.campuses || null);
+    const [staffData, setStaffData] = useState<any>(() => cachedSeed?.staff || null);
+    const [examsData, setExamsData] = useState<any>(() => cachedSeed?.exams || null);
     const [campusFilter, setCampusFilter] = useState("");
+    const [examSearch, setExamSearch] = useState("");
 
-    // Modals & Forms
     const [showCreateCampus, setShowCreateCampus] = useState(false);
     const [campusForm, setCampusForm] = useState({
         campusName: "",
@@ -71,14 +100,18 @@ export function DirectorDashboard({
         password: "",
     });
 
-    const [settingsForm, setSettingsForm] = useState({
-        name: user.schoolName || "",
-        email: "",
-        themePrimary: user.themePrimary || "#141f52",
-        themeSecondary: user.themeSecondary || "#FFD700",
-        logoUrl: user.schoolLogoUrl || "",
-    });
+    const [settingsForm, setSettingsForm] = useState(() => ({
+        name: cachedSeed?.overview?.group?.name || user.schoolName || "",
+        email: cachedSeed?.overview?.group?.email || "",
+        themePrimary: cachedSeed?.overview?.group?.themePrimary || user.themePrimary || "#141f52",
+        themeSecondary:
+            cachedSeed?.overview?.group?.themeSecondary || user.themeSecondary || "#FFD700",
+        logoUrl: cachedSeed?.overview?.group?.logoUrl || user.schoolLogoUrl || "",
+    }));
     const [savingAction, setSavingAction] = useState(false);
+
+    const onUserUpdatedRef = useRef(onUserUpdated);
+    onUserUpdatedRef.current = onUserUpdated;
 
     useEffect(() => {
         const up = () => setIsOnline(true);
@@ -91,22 +124,10 @@ export function DirectorDashboard({
         };
     }, []);
 
-    const loadAllData = useCallback(async () => {
-        setIsSyncing(true);
-        try {
-            const [ov, cp, st, ex] = await Promise.all([
-                portalFetch("/director/overview", { token }),
-                portalFetch("/director/campuses", { token }),
-                portalFetch("/director/staff", { token }),
-                portalFetch(
-                    `/director/exams${campusFilter ? `?campusId=${encodeURIComponent(campusFilter)}` : ""}`,
-                    { token }
-                ),
-            ]);
+    const applyOverviewSnapshot = useCallback(
+        (ov: any) => {
+            if (!ov) return;
             setOverview(ov);
-            setCampusesData(cp);
-            setStaffData(st);
-            setExamsData(ex);
             if (ov?.group) {
                 setSettingsForm({
                     name: ov.group.name || user.schoolName,
@@ -115,26 +136,156 @@ export function DirectorDashboard({
                     themeSecondary: ov.group.themeSecondary || "#FFD700",
                     logoUrl: ov.group.logoUrl || "",
                 });
-                onUserUpdated?.({
+                onUserUpdatedRef.current?.({
                     schoolName: ov.group.name,
                     schoolLogoUrl: ov.group.logoUrl,
                     themePrimary: ov.group.themePrimary,
                     themeSecondary: ov.group.themeSecondary,
                 });
             }
-        } catch (err: any) {
-            setBanner({
-                text: err?.message || "Unable to sync latest School Group data.",
-                tone: "error",
-            });
-        } finally {
-            setIsSyncing(false);
-        }
-    }, [token, campusFilter]);
+        },
+        [user.schoolName]
+    );
+
+    const persistBootstrapSection = useCallback(
+        (patch: Partial<DirectorBootstrapPayload>) => {
+            const cur = getCachedPortalData<DirectorBootstrapPayload>(bootstrapCacheKey) || {};
+            setCachedPortalData(bootstrapCacheKey, { ...cur, ...patch });
+        },
+        [bootstrapCacheKey]
+    );
+
+    /**
+     * Single-roundtrip bootstrap fetch (replaces 4 separate serverless + N+1 DB calls).
+     */
+    const loadBootstrap = useCallback(
+        async (showSpinner = false) => {
+            if (showSpinner || !getCachedPortalData(bootstrapCacheKey)) {
+                setIsSyncing(true);
+            }
+            try {
+                const res = await portalFetch<DirectorBootstrapPayload & { success: boolean }>(
+                    "/director/bootstrap",
+                    { token }
+                );
+                if (res.overview) applyOverviewSnapshot(res.overview);
+                if (res.campuses) setCampusesData(res.campuses);
+                if (res.staff) setStaffData(res.staff);
+                if (res.exams) setExamsData(res.exams);
+                setCachedPortalData(bootstrapCacheKey, {
+                    overview: res.overview,
+                    campuses: res.campuses,
+                    staff: res.staff,
+                    exams: res.exams,
+                });
+            } catch (err: any) {
+                setBanner({
+                    text: err?.message || "Unable to sync latest School Group data.",
+                    tone: "error",
+                });
+            } finally {
+                setIsSyncing(false);
+            }
+        },
+        [token, bootstrapCacheKey, applyOverviewSnapshot]
+    );
 
     useEffect(() => {
-        loadAllData();
-    }, [loadAllData]);
+        loadBootstrap(false);
+    }, [loadBootstrap]);
+
+    const refreshCampusesAndOverview = useCallback(async () => {
+        const [ov, cp, st] = await Promise.all([
+            portalFetch("/director/overview", { token }),
+            portalFetch("/director/campuses", { token }),
+            portalFetch("/director/staff", { token }),
+        ]);
+        applyOverviewSnapshot(ov);
+        setCampusesData(cp);
+        setStaffData(st);
+        persistBootstrapSection({ overview: ov, campuses: cp, staff: st });
+    }, [token, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const refreshStaffAndOverview = useCallback(async () => {
+        const [ov, st] = await Promise.all([
+            portalFetch("/director/overview", { token }),
+            portalFetch("/director/staff", { token }),
+        ]);
+        applyOverviewSnapshot(ov);
+        setStaffData(st);
+        persistBootstrapSection({ overview: ov, staff: st });
+    }, [token, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const refreshOverviewOnly = useCallback(async () => {
+        const ov = await portalFetch("/director/overview", { token });
+        applyOverviewSnapshot(ov);
+        persistBootstrapSection({ overview: ov });
+    }, [token, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const filteredExams = useMemo(() => {
+        const list: any[] = examsData?.exams || [];
+        const q = examSearch.trim().toLowerCase();
+        return list.filter((e) => {
+            if (campusFilter && e.schoolId !== campusFilter) return false;
+            if (q) {
+                return `${e.title} ${e.examCode} ${e.campusName} ${e.className} ${e.subjectName}`
+                    .toLowerCase()
+                    .includes(q);
+            }
+            return true;
+        });
+    }, [examsData?.exams, campusFilter, examSearch]);
+
+    const kpis = overview?.kpis || {
+        totalCampuses: 0,
+        maxCampuses: 3,
+        totalStudents: 0,
+        totalExaminers: 0,
+        totalExams: 0,
+        totalResults: 0,
+        pendingApprovals: 0,
+    };
+
+    const quotaPercentage = Math.min(
+        100,
+        Math.round((kpis.totalCampuses / Math.max(1, kpis.maxCampuses || 1)) * 100)
+    );
+
+    const navItems: ShellNavItem[] = useMemo(
+        () => [
+            { id: "overview", label: "Executive Overview", shortLabel: "Overview", icon: LayoutDashboard },
+            { id: "campuses", label: "Campuses", shortLabel: "Campuses", icon: Building2 },
+            {
+                id: "group-personnel",
+                label: "Campus Personnel",
+                shortLabel: "Staff",
+                icon: Users,
+                badge: overview?.kpis?.pendingApprovals || 0,
+                children: [
+                    {
+                        id: "staff",
+                        label: "Admins & Examiners",
+                        badge: overview?.kpis?.pendingApprovals || 0,
+                    },
+                ],
+            },
+            {
+                id: "group-omr",
+                label: "OMR Examination Hub",
+                shortLabel: "Exams",
+                icon: ScanLine,
+                children: [{ id: "exams", label: "OMR Examinations & Results" }],
+            },
+            {
+                id: "group-institution",
+                label: "Institution",
+                shortLabel: "Settings",
+                icon: Settings,
+                children: [{ id: "settings", label: "Platform Settings" }],
+            },
+        ],
+        [overview?.kpis?.pendingApprovals]
+    );
 
     if (inspectCampus) {
         return (
@@ -147,7 +298,7 @@ export function DirectorDashboard({
                         type="button"
                         onClick={() => {
                             setInspectCampus(null);
-                            loadAllData();
+                            loadBootstrap(false);
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-slate-950 text-white px-3 py-1 text-[11px] font-black"
                     >
@@ -188,7 +339,7 @@ export function DirectorDashboard({
                 roleTitle: "Campus Administrator",
             });
             setBanner({ text: "New campus and initial Campus Admin created.", tone: "success" });
-            await loadAllData();
+            await refreshCampusesAndOverview();
         } catch (err: any) {
             setBanner({ text: err?.message || "Could not create campus.", tone: "error" });
         } finally {
@@ -205,7 +356,7 @@ export function DirectorDashboard({
                 body: { campusId, action: "toggle_status" },
             });
             setBanner({ text: "Campus status updated.", tone: "success" });
-            await loadAllData();
+            await refreshCampusesAndOverview();
         } catch (err: any) {
             setBanner({ text: err?.message || "Failed to toggle campus.", tone: "error" });
         } finally {
@@ -226,7 +377,7 @@ export function DirectorDashboard({
                 tone: "success",
             });
             setShowCreateAdmin(false);
-            await loadAllData();
+            await refreshStaffAndOverview();
         } catch (err: any) {
             setBanner({ text: err?.message || "Staff action failed.", tone: "error" });
         } finally {
@@ -244,7 +395,7 @@ export function DirectorDashboard({
                 body: settingsForm,
             });
             setBanner({ text: "School Group branding saved across all campuses.", tone: "success" });
-            await loadAllData();
+            await refreshOverviewOnly();
         } catch (err: any) {
             setBanner({ text: err?.message || "Failed to save settings.", tone: "error" });
         } finally {
@@ -268,57 +419,6 @@ export function DirectorDashboard({
         reader.readAsDataURL(file);
     };
 
-    const navItems: ShellNavItem[] = [
-        { id: "overview", label: "Executive Overview", shortLabel: "Overview", icon: LayoutDashboard },
-        { id: "campuses", label: "Campuses", shortLabel: "Campuses", icon: Building2 },
-        {
-            id: "group-personnel",
-            label: "Campus Personnel",
-            shortLabel: "Staff",
-            icon: Users,
-            badge: overview?.kpis?.pendingApprovals || 0,
-            children: [
-                {
-                    id: "staff",
-                    label: "Admins & Examiners",
-                    badge: overview?.kpis?.pendingApprovals || 0,
-                },
-            ],
-        },
-        {
-            id: "group-omr",
-            label: "OMR Examination Hub",
-            shortLabel: "Exams",
-            icon: ScanLine,
-            children: [{ id: "exams", label: "OMR Examinations & Results" }],
-        },
-        {
-            id: "group-institution",
-            label: "Institution",
-            shortLabel: "Settings",
-            icon: Settings,
-            children: [{ id: "settings", label: "Platform Settings" }],
-        },
-    ];
-
-    const openDirectorWeb = (nextPath = "/director") =>
-        openPortalInAppBrowser({
-            token,
-            nextPath,
-            subdomain: user.subdomain,
-            title: `${user.schoolName} — Director Portal`,
-        });
-
-    const kpis = overview?.kpis || {
-        totalCampuses: 0,
-        maxCampuses: 3,
-        totalStudents: 0,
-        totalExaminers: 0,
-        totalExams: 0,
-        totalResults: 0,
-        pendingApprovals: 0,
-    };
-
     return (
         <UnifiedShellLayout
             user={user}
@@ -328,16 +428,15 @@ export function DirectorDashboard({
             onSelectTab={(t) => setActiveTab(t as DirectorTab)}
             isOnline={isOnline}
             isSyncing={isSyncing}
-            onRefresh={loadAllData}
-            onOpenInAppBrowser={() => openDirectorWeb("/director")}
+            onRefresh={() => loadBootstrap(true)}
             onSignOut={onSignOut}
             banner={banner}
             onDismissBanner={() => setBanner(null)}
         >
+            {/* OVERVIEW */}
             {activeTab === "overview" && (
                 <div className="space-y-6">
-                    {/* Web-Aligned Top Executive Header */}
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+                    <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="flex items-center gap-3.5 min-w-0">
                             {(overview?.group?.logoUrl || user.schoolLogoUrl) && (
                                 <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
@@ -354,19 +453,19 @@ export function DirectorDashboard({
                             )}
                             <div className="min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
                                         Executive Governance
                                     </span>
                                     <span className="text-xs text-slate-500 font-mono">
                                         {user.subdomain || "school"}.omrtech.app
                                     </span>
                                 </div>
-                                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-1 text-slate-900 truncate">
+                                <h2 className="text-xl sm:text-2xl font-black tracking-tight mt-1 text-slate-900 truncate">
                                     {overview?.group?.name || user.schoolName}
-                                </h1>
+                                </h2>
                                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                                    Cross-campus institutional dashboard overseeing {kpis.totalCampuses}{" "}
-                                    operational {kpis.totalCampuses === 1 ? "campus" : "campuses"}.
+                                    Cross-campus dashboard overseeing {kpis.totalCampuses} operational{" "}
+                                    {kpis.totalCampuses === 1 ? "campus" : "campuses"}.
                                 </p>
                             </div>
                         </div>
@@ -375,30 +474,73 @@ export function DirectorDashboard({
                             <button
                                 type="button"
                                 onClick={() => setActiveTab("settings")}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 h-10 text-xs font-bold text-slate-700 hover:bg-slate-50"
                             >
                                 <Settings className="h-3.5 w-3.5 text-primary" /> Platform Branding
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setShowCreateCampus(true)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white shadow-sm"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shadow-xs"
                             >
-                                <Plus className="h-3.5 w-3.5" /> Manage Campuses
+                                <Plus className="h-3.5 w-3.5" /> Add Campus
                             </button>
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    {kpis.pendingApprovals > 0 && (
+                        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <div className="h-9 w-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                                    <ShieldCheck className="h-5 w-5" />
+                                </div>
+                                <div>
+                                    <p className="text-xs sm:text-sm font-black text-amber-950">
+                                        {kpis.pendingApprovals} Co-Admin Registration
+                                        {kpis.pendingApprovals === 1 ? "" : "s"} Awaiting Approval
+                                    </p>
+                                    <p className="text-xs text-amber-800">
+                                        Authorize pending Campus Administrators before they can sign in.
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab("staff")}
+                                className="rounded-xl bg-amber-600 text-white px-3.5 py-2 text-xs font-black shrink-0 self-start sm:self-center"
+                            >
+                                Review Staff
+                            </button>
+                        </div>
+                    )}
+
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                        <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                Campus Quota
+                            </p>
+                            <p className="text-2xl font-black text-slate-900 mt-1">
+                                {kpis.totalCampuses}{" "}
+                                <span className="text-sm font-bold text-slate-400">
+                                    / {kpis.maxCampuses}
+                                </span>
+                            </p>
+                            <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2.5 overflow-hidden">
+                                <div
+                                    className="bg-primary h-1.5 rounded-full transition-all"
+                                    style={{ width: `${quotaPercentage}%` }}
+                                />
+                            </div>
+                        </div>
+
                         {[
-                            {
-                                label: "Active Campuses",
-                                value: `${kpis.totalCampuses} / ${kpis.maxCampuses}`,
-                                sub: "Institutional Quota",
-                            },
                             { label: "Total Candidates", value: kpis.totalStudents, sub: "All Campuses" },
                             { label: "OMR Examiners", value: kpis.totalExaminers, sub: "Authorized Staff" },
-                            { label: "OMR Exams", value: kpis.totalExams, sub: `${kpis.totalResults} graded` },
+                            {
+                                label: "OMR Exams",
+                                value: kpis.totalExams,
+                                sub: `${kpis.totalResults} scripts graded`,
+                            },
                             {
                                 label: "Pending Approvals",
                                 value: kpis.pendingApprovals,
@@ -407,7 +549,7 @@ export function DirectorDashboard({
                         ].map((card) => (
                             <div
                                 key={card.label}
-                                className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm"
+                                className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs"
                             >
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                     {card.label}
@@ -419,39 +561,30 @@ export function DirectorDashboard({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                        <h2 className="text-base font-black text-slate-900">
-                            Campuses & Live Health
-                        </h2>
-                        <div className="flex items-center gap-2">
-                            <button
-                                type="button"
-                                onClick={() => setShowCreateCampus(true)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white shadow-sm"
-                            >
-                                <Plus className="h-3.5 w-3.5" /> Add Campus
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => openDirectorWeb("/director/broadsheet")}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                            >
-                                <Globe className="h-3.5 w-3.5 text-primary" /> Broadsheet Web View
-                            </button>
-                        </div>
+                        <h3 className="text-base font-black text-slate-900">
+                            Campuses &amp; Live Health
+                        </h3>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab("campuses")}
+                            className="text-xs font-bold text-primary hover:underline"
+                        >
+                            Manage All Campuses
+                        </button>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                         {(overview?.campuses || []).map((c: any) => (
                             <div
                                 key={c.id}
-                                className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm flex flex-col justify-between space-y-4"
+                                className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs flex flex-col justify-between space-y-4"
                             >
                                 <div className="space-y-2">
                                     <div className="flex items-start justify-between gap-2">
                                         <div>
-                                            <h3 className="text-sm font-black text-slate-900">
+                                            <h4 className="text-sm font-black text-slate-900">
                                                 {c.campusName}
-                                            </h3>
+                                            </h4>
                                             <p className="text-[11px] text-slate-500">
                                                 Admin: {c.adminName} ({c.adminEmail})
                                             </p>
@@ -483,20 +616,23 @@ export function DirectorDashboard({
                                             <p className="text-xs font-black text-slate-900">
                                                 {c.examCount}
                                             </p>
-                                            <p className="text-[10px] text-slate-500">Exams</p>
+                                            <p className="text-[10px] text-slate-500">OMR Exams</p>
                                         </div>
                                     </div>
+                                    <p className="text-[11px] text-slate-500">
+                                        Session: <strong>{c.activeSessionName}</strong> •{" "}
+                                        {c.activeTermName}
+                                    </p>
                                 </div>
-
                                 <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                                     <button
                                         type="button"
                                         onClick={() =>
                                             setInspectCampus({ id: c.id, name: c.campusName })
                                         }
-                                        className="flex-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-white py-2 text-xs font-black transition"
+                                        className="flex-1 rounded-xl bg-slate-900 text-white py-2 text-xs font-black hover:bg-slate-800 transition"
                                     >
-                                        Manage Campus Workspace
+                                        Manage Campus &rarr;
                                     </button>
                                 </div>
                             </div>
@@ -505,19 +641,28 @@ export function DirectorDashboard({
                 </div>
             )}
 
+            {/* CAMPUSES */}
             {activeTab === "campuses" && (
-                <div className="space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-slate-600">
-                            Showing {campusesData?.campuses?.length || 0} of{" "}
-                            {campusesData?.maxCampuses || 3} licensed campuses.
-                        </p>
+                <div className="space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <Building2 className="h-3 w-3" /> Institutional Branches
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                Campuses ({campusesData?.campuses?.length || 0} /{" "}
+                                {campusesData?.maxCampuses || 3})
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                Provision new campuses, manage administrators, and enter any campus workspace directly.
+                            </p>
+                        </div>
                         <button
                             type="button"
                             onClick={() => setShowCreateCampus(true)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-black text-white"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shrink-0 self-start sm:self-center"
                         >
-                            <Plus className="h-3.5 w-3.5" /> Provision Campus
+                            <Plus className="h-4 w-4" /> Provision Campus
                         </button>
                     </div>
 
@@ -525,11 +670,11 @@ export function DirectorDashboard({
                         {(campusesData?.campuses || []).map((c: any) => (
                             <div
                                 key={c.id}
-                                className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+                                className="rounded-3xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
                             >
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                     <div className="flex items-center gap-2">
-                                        <h3 className="text-sm font-black text-slate-900">
+                                        <h3 className="text-base font-black text-slate-900">
                                             {c.campusName}
                                         </h3>
                                         <span
@@ -546,11 +691,11 @@ export function DirectorDashboard({
                                         {c.studentCount} candidates • {c.teacherCount} examiners •{" "}
                                         {c.classesCount} classes • {c.examCount} OMR exams
                                     </p>
-                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                    <div className="flex flex-wrap gap-1.5 pt-0.5">
                                         {(c.admins || []).map((a: any) => (
                                             <span
                                                 key={a.id}
-                                                className="text-[11px] bg-slate-100 px-2 py-0.5 rounded-md font-semibold text-slate-700"
+                                                className="text-[11px] bg-slate-100 px-2.5 py-0.5 rounded-lg font-semibold text-slate-700"
                                             >
                                                 {a.name} ({a.roleTitle})
                                             </span>
@@ -563,7 +708,7 @@ export function DirectorDashboard({
                                         onClick={() =>
                                             setInspectCampus({ id: c.id, name: c.campusName })
                                         }
-                                        className="rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white"
+                                        className="rounded-xl bg-primary px-4 py-2 text-xs font-black text-white"
                                     >
                                         Open Campus
                                     </button>
@@ -571,7 +716,7 @@ export function DirectorDashboard({
                                         type="button"
                                         disabled={savingAction}
                                         onClick={() => handleToggleCampus(c.id)}
-                                        className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                                        className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                                     >
                                         {c.status === "ACTIVE" ? "Suspend" : "Activate"}
                                     </button>
@@ -582,24 +727,56 @@ export function DirectorDashboard({
                 </div>
             )}
 
+            {/* STAFF */}
             {activeTab === "staff" && (
                 <div className="space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <Users className="h-3 w-3" /> Cross-Campus Personnel
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                Admins &amp; Examiners ({staffData?.admins?.length || 0} Admins •{" "}
+                                {staffData?.examiners?.length || 0} Examiners)
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                Approve co-admins, issue temporary credentials, and review campus examiners.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setAdminForm({
+                                    campusId: staffData?.campuses?.[0]?.id || "",
+                                    name: "",
+                                    email: "",
+                                    roleTitle: "Campus Administrator",
+                                    password: "",
+                                });
+                                setShowCreateAdmin(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shrink-0 self-start sm:self-center"
+                        >
+                            <Plus className="h-4 w-4" /> Add Campus Admin
+                        </button>
+                    </div>
+
                     {(staffData?.pendingApprovals || []).length > 0 && (
-                        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-3">
+                        <div className="rounded-3xl bg-amber-50 border border-amber-200 p-5 space-y-3">
                             <h3 className="text-sm font-black text-amber-900 flex items-center gap-2">
                                 <ShieldCheck className="h-4 w-4" /> Pending Campus Co-Admin Approvals
                             </h3>
                             {(staffData.pendingApprovals || []).map((p: any) => (
                                 <div
                                     key={p.id}
-                                    className="rounded-xl bg-white border border-amber-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                    className="rounded-2xl bg-white border border-amber-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                                 >
                                     <div>
                                         <p className="text-xs font-black text-slate-900">
                                             {p.name} ({p.roleTitle})
                                         </p>
                                         <p className="text-[11px] text-slate-500">
-                                            {p.email} • Campus: {p.campusName}
+                                            {p.email} • {p.campusName}
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-2">
@@ -609,10 +786,10 @@ export function DirectorDashboard({
                                             onClick={() =>
                                                 handleStaffAction(
                                                     { action: "approve_admin", adminProfileId: p.id },
-                                                    `${p.name} approved!`
+                                                    `Approved ${p.name}!`
                                                 )
                                             }
-                                            className="rounded-xl bg-emerald-600 text-white px-3 py-1.5 text-xs font-black"
+                                            className="rounded-xl bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-black"
                                         >
                                             Approve
                                         </button>
@@ -621,8 +798,12 @@ export function DirectorDashboard({
                                             disabled={savingAction}
                                             onClick={() =>
                                                 handleStaffAction(
-                                                    { action: "reject_admin", adminProfileId: p.id },
-                                                    `${p.name} request removed.`
+                                                    {
+                                                        action: "reject_admin",
+                                                        adminProfileId: p.id,
+                                                        userId: p.userId,
+                                                    },
+                                                    `Rejected ${p.name}.`
                                                 )
                                             }
                                             className="rounded-xl bg-rose-100 text-rose-800 px-3 py-1.5 text-xs font-bold"
@@ -635,252 +816,357 @@ export function DirectorDashboard({
                         </div>
                     )}
 
-                    <div className="flex items-center justify-between">
+                    <div className="space-y-3">
                         <h3 className="text-sm font-black text-slate-900">
                             Campus Administrators ({staffData?.admins?.length || 0})
                         </h3>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setAdminForm((prev) => ({
-                                    ...prev,
-                                    campusId: staffData?.campuses?.[0]?.id || "",
-                                }));
-                                setShowCreateAdmin(true);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white"
-                        >
-                            <Plus className="h-3.5 w-3.5" /> Add Campus Admin
-                        </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {(staffData?.admins || []).map((a: any) => (
-                            <div
-                                key={a.id}
-                                className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3"
-                            >
-                                <div className="min-w-0">
-                                    <p className="text-xs font-black text-slate-900 truncate">
-                                        {a.name}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500 truncate">{a.email}</p>
-                                    <p className="text-[10px] font-bold text-indigo-700 mt-1">
-                                        {a.campusName} • {a.roleTitle}
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    disabled={savingAction}
-                                    onClick={() =>
-                                        handleStaffAction(
-                                            { action: "reset_staff_password", userId: a.id },
-                                            `Password reset for ${a.name}.`
-                                        )
-                                    }
-                                    className="rounded-xl border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 shrink-0"
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {(staffData?.admins || []).map((a: any) => (
+                                <div
+                                    key={a.id}
+                                    className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3 shadow-xs"
                                 >
-                                    Reset Password
-                                </button>
-                            </div>
-                        ))}
-                    </div>
-
-                    <h3 className="text-sm font-black text-slate-900 pt-2">
-                        Examiners Across Campuses ({staffData?.examiners?.length || 0})
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                        {(staffData?.examiners || []).map((ex: any) => (
-                            <div
-                                key={ex.id}
-                                className="rounded-2xl bg-white border border-slate-200 p-4 space-y-1"
-                            >
-                                <div className="flex items-center justify-between gap-2">
-                                    <p className="text-xs font-black text-slate-900 truncate">
-                                        {ex.name}
-                                    </p>
-                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono font-bold">
-                                        {ex.examinerCode}
-                                    </span>
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-black text-slate-900 truncate">
+                                            {a.name}{" "}
+                                            <span className="text-slate-400 font-semibold">
+                                                ({a.roleTitle})
+                                            </span>
+                                        </p>
+                                        <p className="text-[11px] text-slate-500 truncate">
+                                            {a.email} •{" "}
+                                            <span className="font-semibold text-primary">
+                                                {a.campusName}
+                                            </span>
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={savingAction}
+                                        onClick={() =>
+                                            handleStaffAction(
+                                                { action: "reset_password", userId: a.id },
+                                                `Reset password for ${a.name}.`
+                                            )
+                                        }
+                                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 shrink-0"
+                                    >
+                                        Reset Password
+                                    </button>
                                 </div>
-                                <p className="text-[11px] text-slate-500 truncate">{ex.email}</p>
-                                <p className="text-[10px] font-bold text-emerald-700">
-                                    {ex.campusName}
-                                </p>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {activeTab === "exams" && (
-                <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <select
-                            value={campusFilter}
-                            onChange={(e) => setCampusFilter(e.target.value)}
-                            className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold"
-                        >
-                            <option value="">All Campuses</option>
-                            {(examsData?.campuses || []).map((c: any) => (
-                                <option key={c.id} value={c.id}>
-                                    {c.campusName || c.name}
-                                </option>
                             ))}
-                        </select>
-                        <button
-                            type="button"
-                            onClick={() => openDirectorWeb("/director/exams")}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 text-white px-3.5 py-2 text-xs font-black"
-                        >
-                            <Globe className="h-3.5 w-3.5 text-amber-400" /> Full Analytics in Built-In
-                            Browser
-                        </button>
+                        </div>
                     </div>
 
-                    <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
-                                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                                    <tr>
-                                        <th className="px-4 py-3">Exam</th>
-                                        <th className="px-4 py-3">Campus</th>
-                                        <th className="px-4 py-3">Class / Subject</th>
-                                        <th className="px-4 py-3">Status</th>
-                                        <th className="px-4 py-3">Graded</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {(examsData?.exams || []).map((e: any) => (
-                                        <tr key={e.id} className="hover:bg-slate-50">
-                                            <td className="px-4 py-3">
-                                                <p className="font-extrabold text-slate-900">
-                                                    {e.title}
-                                                </p>
-                                                <p className="text-[10px] font-mono text-slate-500">
-                                                    {e.examCode} • {e.totalQuestions}Q
-                                                </p>
-                                            </td>
-                                            <td className="px-4 py-3 font-semibold">{e.campusName}</td>
-                                            <td className="px-4 py-3 text-slate-600">
-                                                {e.className} {e.classArmName || ""} • {e.subjectName}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 text-[10px] font-black">
-                                                    {e.status}
-                                                </span>
-                                            </td>
-                                            <td className="px-4 py-3 font-bold">{e.resultsCount}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                    <div className="space-y-3">
+                        <h3 className="text-sm font-black text-slate-900">
+                            Examiners Across Campuses ({staffData?.examiners?.length || 0})
+                        </h3>
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                            {(staffData?.examiners || []).map((ex: any) => (
+                                <div
+                                    key={ex.id}
+                                    className="rounded-2xl bg-white border border-slate-200 p-4 space-y-1 shadow-xs"
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <p className="text-xs font-black text-slate-900 truncate">
+                                            {ex.name}
+                                        </p>
+                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono font-bold">
+                                            {ex.examinerCode}
+                                        </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 truncate">{ex.email}</p>
+                                    <p className="text-[10px] font-bold text-emerald-700">
+                                        {ex.campusName}
+                                    </p>
+                                </div>
+                            ))}
                         </div>
                     </div>
                 </div>
             )}
 
+            {/* CROSS-CAMPUS EXAMS & RESULTS */}
+            {activeTab === "exams" && (
+                <div className="space-y-5">
+                    <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-1">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <FileCheck2 className="h-3 w-3" /> Network Exam Oversight
+                        </div>
+                        <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                            OMR Examinations Across All Campuses
+                        </h2>
+                        <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                            Monitor published examinations, question counts, and graded sheet submissions network-wide.
+                        </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-7 relative">
+                            <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                                type="text"
+                                placeholder="Search by exam title, code, campus, or subject..."
+                                value={examSearch}
+                                onChange={(e) => setExamSearch(e.target.value)}
+                                className="w-full h-10 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                            />
+                        </div>
+                        <div className="sm:col-span-5">
+                            <select
+                                value={campusFilter}
+                                onChange={(e) => setCampusFilter(e.target.value)}
+                                className="w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold"
+                            >
+                                <option value="">All Campuses</option>
+                                {(examsData?.campuses || []).map((c: any) => (
+                                    <option key={c.id} value={c.id}>
+                                        {c.campusName || c.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+
+                    {filteredExams.length === 0 ? (
+                        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-2.5 shadow-xs">
+                            <div className="h-12 w-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+                                <ScanLine className="h-6 w-6" />
+                            </div>
+                            <h3 className="text-sm font-black text-slate-900">
+                                No Matching Examinations
+                            </h3>
+                            <p className="text-xs text-slate-500 max-w-md mx-auto">
+                                Exams created by Campus Admins across your branches will appear here automatically.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="rounded-3xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                                        <tr>
+                                            <th className="px-5 py-3">Exam</th>
+                                            <th className="px-4 py-3">Campus</th>
+                                            <th className="px-4 py-3">Class / Subject</th>
+                                            <th className="px-4 py-3">Status</th>
+                                            <th className="px-5 py-3 text-right">Graded</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {filteredExams.map((e: any) => (
+                                            <tr key={e.id} className="hover:bg-slate-50/70">
+                                                <td className="px-5 py-3">
+                                                    <p className="font-extrabold text-slate-900">
+                                                        {e.title}
+                                                    </p>
+                                                    <p className="text-[10px] font-mono text-slate-500">
+                                                        {e.examCode} • {e.totalQuestions}Q
+                                                    </p>
+                                                </td>
+                                                <td className="px-4 py-3 font-semibold">
+                                                    {e.campusName}
+                                                </td>
+                                                <td className="px-4 py-3 text-slate-600">
+                                                    {e.className} {e.classArmName || ""} •{" "}
+                                                    {e.subjectName}
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 text-[10px] font-black">
+                                                        {e.status}
+                                                    </span>
+                                                </td>
+                                                <td className="px-5 py-3 font-bold text-right">
+                                                    {e.resultsCount}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* GROUP BRANDING & SETTINGS */}
             {activeTab === "settings" && (
-                <form
-                    onSubmit={handleSaveSettings}
-                    className="max-w-xl rounded-2xl bg-white border border-slate-200 p-6 shadow-sm space-y-4"
-                >
-                    <h3 className="text-base font-black text-slate-900">
-                        School Group Identity & Theme
-                    </h3>
-                    <div>
-                        <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                            Institution / Group Name
-                        </label>
-                        <input
-                            type="text"
-                            required
-                            value={settingsForm.name}
-                            onChange={(e) =>
-                                setSettingsForm((p) => ({ ...p, name: e.target.value }))
-                            }
-                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                            Official Contact Email
-                        </label>
-                        <input
-                            type="email"
-                            value={settingsForm.email}
-                            onChange={(e) =>
-                                setSettingsForm((p) => ({ ...p, email: e.target.value }))
-                            }
-                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold"
-                        />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                                Primary Color
-                            </label>
-                            <input
-                                type="color"
-                                value={settingsForm.themePrimary || "#141f52"}
-                                onChange={(e) =>
-                                    setSettingsForm((p) => ({
-                                        ...p,
-                                        themePrimary: e.target.value,
-                                    }))
-                                }
-                                className="w-full h-10 rounded-xl border border-slate-200 cursor-pointer"
-                            />
+                <div className="space-y-5">
+                    <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-1">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <Settings className="h-3 w-3" /> Brand Identity
                         </div>
-                        <div>
-                            <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                                Accent Color
-                            </label>
-                            <input
-                                type="color"
-                                value={settingsForm.themeSecondary || "#FFD700"}
-                                onChange={(e) =>
-                                    setSettingsForm((p) => ({
-                                        ...p,
-                                        themeSecondary: e.target.value,
-                                    }))
-                                }
-                                className="w-full h-10 rounded-xl border border-slate-200 cursor-pointer"
-                            />
-                        </div>
+                        <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                            Platform Settings &amp; School Theme
+                        </h2>
+                        <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                            Customize institutional logo, primary theme, and accent colors — automatically synced to all campuses and OMR sheets.
+                        </p>
                     </div>
-                    <div>
-                        <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                            Institution Logo Upload (Optional)
-                        </label>
-                        <input
-                            type="file"
-                            accept="image/*"
-                            onChange={handleLogoFileChange}
-                            className="block w-full text-xs text-slate-600"
-                        />
-                    </div>
-                    <button
-                        type="submit"
-                        disabled={savingAction}
-                        className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-black text-white shadow-sm disabled:opacity-60"
+
+                    <form
+                        onSubmit={handleSaveSettings}
+                        className="max-w-2xl rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-4"
                     >
-                        {savingAction ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                            <CheckCircle2 className="h-4 w-4" />
-                        )}
-                        Save & Cascade to Campuses
-                    </button>
-                </form>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div>
+                                <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
+                                    Institution / Group Name
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={settingsForm.name}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, name: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
+                                    Official Contact Email
+                                </label>
+                                <input
+                                    type="email"
+                                    value={settingsForm.email}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, email: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <label className="block text-[11px] font-extrabold uppercase text-slate-500">
+                                    Primary Brand Color ({settingsForm.themePrimary})
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {PRIMARY_PALETTE.map((hex) => (
+                                        <button
+                                            key={hex}
+                                            type="button"
+                                            onClick={() =>
+                                                setSettingsForm((p) => ({
+                                                    ...p,
+                                                    themePrimary: hex,
+                                                }))
+                                            }
+                                            style={{ backgroundColor: hex }}
+                                            className={`h-7 w-7 rounded-lg border-2 transition ${
+                                                settingsForm.themePrimary.toLowerCase() ===
+                                                hex.toLowerCase()
+                                                    ? "border-slate-900 scale-110"
+                                                    : "border-white"
+                                            }`}
+                                            aria-label={`Select primary color ${hex}`}
+                                        />
+                                    ))}
+                                    <input
+                                        type="color"
+                                        value={settingsForm.themePrimary || "#141f52"}
+                                        onChange={(e) =>
+                                            setSettingsForm((p) => ({
+                                                ...p,
+                                                themePrimary: e.target.value,
+                                            }))
+                                        }
+                                        className="h-7 w-9 rounded-lg border border-slate-200 cursor-pointer"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="space-y-2">
+                                <label className="block text-[11px] font-extrabold uppercase text-slate-500">
+                                    Accent Color ({settingsForm.themeSecondary})
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {ACCENT_PALETTE.map((hex) => (
+                                        <button
+                                            key={hex}
+                                            type="button"
+                                            onClick={() =>
+                                                setSettingsForm((p) => ({
+                                                    ...p,
+                                                    themeSecondary: hex,
+                                                }))
+                                            }
+                                            style={{ backgroundColor: hex }}
+                                            className={`h-7 w-7 rounded-lg border-2 transition ${
+                                                settingsForm.themeSecondary.toLowerCase() ===
+                                                hex.toLowerCase()
+                                                    ? "border-slate-900 scale-110"
+                                                    : "border-white"
+                                            }`}
+                                            aria-label={`Select accent color ${hex}`}
+                                        />
+                                    ))}
+                                    <input
+                                        type="color"
+                                        value={settingsForm.themeSecondary || "#FFD700"}
+                                        onChange={(e) =>
+                                            setSettingsForm((p) => ({
+                                                ...p,
+                                                themeSecondary: e.target.value,
+                                            }))
+                                        }
+                                        className="h-7 w-9 rounded-lg border border-slate-200 cursor-pointer"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-4 pt-1">
+                            {settingsForm.logoUrl && (
+                                <div className="h-14 w-14 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+                                    <img
+                                        src={
+                                            resolvePortalAssetUrl(settingsForm.logoUrl) ||
+                                            settingsForm.logoUrl
+                                        }
+                                        alt="Institution Logo"
+                                        className="h-full w-full object-contain"
+                                    />
+                                </div>
+                            )}
+                            <div className="flex-1 min-w-0">
+                                <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
+                                    Institution Logo Upload
+                                </label>
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleLogoFileChange}
+                                    className="block w-full text-xs text-slate-600"
+                                />
+                            </div>
+                        </div>
+
+                        <button
+                            type="submit"
+                            disabled={savingAction}
+                            className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-black text-white shadow-xs disabled:opacity-60"
+                        >
+                            {savingAction ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                                <CheckCircle2 className="h-4 w-4" />
+                            )}
+                            Save &amp; Cascade to Campuses
+                        </button>
+                    </form>
+                </div>
             )}
 
             {/* Create Campus Modal */}
             {showCreateCampus && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
                     <form
                         onSubmit={handleCreateCampus}
-                        className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl"
+                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
                     >
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-black text-slate-900">
@@ -943,7 +1229,7 @@ export function DirectorDashboard({
 
             {/* Create Campus Admin Modal */}
             {showCreateAdmin && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
@@ -952,7 +1238,7 @@ export function DirectorDashboard({
                                 "Campus Admin created!"
                             );
                         }}
-                        className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl"
+                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
                     >
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-black text-slate-900">

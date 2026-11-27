@@ -17,6 +17,7 @@ import {
     dbVerifyOfflinePin,
 } from "./db";
 import { isTauriEnvironment } from "./inAppBrowser";
+import { ensurePortalCacheScope } from "./portalCache";
 
 export type AppUserRole = "EXAMINER" | "ADMIN" | "DIRECTOR" | "SUPERADMIN";
 
@@ -285,36 +286,37 @@ export async function loginAppUser(options: {
 
             const rawProfile = data.user || data.examiner;
             const user = normalizeAuthenticatedUser(rawProfile, cleanSubdomain);
+            ensurePortalCacheScope(user.userId);
 
-            await dbSaveSession(user, data.token, saveLoginDetails);
-
-            if (saveLoginDetails && data.token) {
-                await dbUpsertSavedAccount({
-                    userId: user.userId,
-                    email: user.email,
-                    name: user.name,
-                    role: user.role,
-                    examinerCode: user.examinerCode,
-                    schoolId: user.schoolId,
-                    groupId: user.groupId || null,
-                    schoolName: user.schoolName,
-                    subdomain: user.subdomain || cleanSubdomain,
-                    campusName: user.campusName || null,
-                    schoolLogoUrl: user.schoolLogoUrl || null,
-                    themePrimary: user.themePrimary || null,
-                    themeSecondary: user.themeSecondary || null,
-                    campuses: user.campuses,
-                    token: data.token,
-                    savedAt: new Date().toISOString(),
-                }).catch(() => {});
-            }
-
-            await dbSaveOnboardingState({
-                completed: true,
-                persona: user.role === "EXAMINER" ? "EXAMINER" : "OWNER",
-                ownerType: "EXISTING",
-                lastSubdomain: user.subdomain || cleanSubdomain,
-            }).catch(() => {});
+            await Promise.all([
+                dbSaveSession(user, data.token, saveLoginDetails),
+                saveLoginDetails && data.token
+                    ? dbUpsertSavedAccount({
+                          userId: user.userId,
+                          email: user.email,
+                          name: user.name,
+                          role: user.role,
+                          examinerCode: user.examinerCode,
+                          schoolId: user.schoolId,
+                          groupId: user.groupId || null,
+                          schoolName: user.schoolName,
+                          subdomain: user.subdomain || cleanSubdomain,
+                          campusName: user.campusName || null,
+                          schoolLogoUrl: user.schoolLogoUrl || null,
+                          themePrimary: user.themePrimary || null,
+                          themeSecondary: user.themeSecondary || null,
+                          campuses: user.campuses,
+                          token: data.token,
+                          savedAt: new Date().toISOString(),
+                      }).catch(() => {})
+                    : Promise.resolve(),
+                dbSaveOnboardingState({
+                    completed: true,
+                    persona: user.role === "EXAMINER" ? "EXAMINER" : "OWNER",
+                    ownerType: "EXISTING",
+                    lastSubdomain: user.subdomain || cleanSubdomain,
+                }).catch(() => {}),
+            ]);
 
             appendLocalAuditLog(user.schoolId || null, user.userId || null, "PORTAL_SIGN_IN", {
                 role: user.role,
@@ -380,8 +382,22 @@ export async function resumeSavedAccount(
         activeCampusId: account.campuses?.[0]?.id || account.schoolId || null,
     };
 
-    // If online, verify saved token against server before restoring
+    ensurePortalCacheScope(user.userId);
+
+    // If online, verify saved token and refresh metadata concurrently without blocking UI on metadata
     if (typeof navigator === "undefined" || navigator.onLine) {
+        const metaPromise = fetchSchoolMetadata(account.subdomain)
+            .then(async (meta) => {
+                if (meta?.success && meta.config) {
+                    const merged = mergeSchoolConfig(null, {
+                        ...meta.config,
+                        campusId: undefined,
+                    });
+                    await dbSaveSchoolConfig(merged).catch(() => {});
+                }
+            })
+            .catch(() => {});
+
         try {
             const httpFetch = getHttpClient();
             const probeUrl =
@@ -393,7 +409,7 @@ export async function resumeSavedAccount(
             const res = await httpFetch(probeUrl, {
                 method: "GET",
                 headers: { Authorization: `Bearer ${account.token}` },
-                connectTimeout: 8000,
+                connectTimeout: 6000,
             } as any);
             if (res.status === 401 || res.status === 403) {
                 const payload = await res.json().catch(() => ({}));
@@ -405,15 +421,10 @@ export async function resumeSavedAccount(
         } catch {
             // Allow offline resume for Examiner or cached view
         }
-    }
-
-    const meta = await fetchSchoolMetadata(account.subdomain).catch(() => null);
-    if (meta?.success && meta.config) {
-        const merged = mergeSchoolConfig(null, {
-            ...meta.config,
-            campusId: account.role !== "DIRECTOR" && account.campuses ? undefined : undefined,
-        });
-        await dbSaveSchoolConfig(merged).catch(() => {});
+        // Only await metadata if saved account lacked branding details; otherwise finish in background
+        if (!account.schoolLogoUrl && !account.themePrimary) {
+            await metaPromise;
+        }
     }
 
     await dbSaveSession(user, account.token, true);

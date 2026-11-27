@@ -20,7 +20,8 @@ import {
     type RegisterSchoolResult,
 } from "./lib/auth";
 import { dbSaveSession } from "./lib/db";
-import { syncOmrPackages, pushPendingOmrResults } from "./lib/omrSync";
+import { getCachedOmrExams, syncOmrPackages, pushPendingOmrResults } from "./lib/omrSync";
+import { ensurePortalCacheScope } from "./lib/portalCache";
 import { UpdateChecker } from "./components/UpdateChecker";
 import { initThemeListener } from "./lib/theme";
 
@@ -69,6 +70,7 @@ function App() {
 
             if (auth?.examiner) {
                 const restored = auth.examiner;
+                ensurePortalCacheScope(restored.userId);
                 setCurrentUser(restored);
                 setAuthToken(auth.token);
                 const roleUpper = String(restored.role || "EXAMINER").toUpperCase();
@@ -131,6 +133,7 @@ function App() {
     }, [schoolConfig, currentUser]);
 
     const handleLoginSuccess = async (loggedInUser: AppUserSession) => {
+        ensurePortalCacheScope(loggedInUser.userId);
         setCurrentUser(loggedInUser);
         const stored = await getStoredAuth().catch(() => null);
         if (stored?.token) setAuthToken(stored.token);
@@ -155,31 +158,42 @@ function App() {
             return;
         }
 
-        // EXAMINER workflow: sync pending uploads & download signed exam packages cleanly
-        if (typeof navigator === "undefined" || navigator.onLine) {
-            setAppState("syncing");
-            setSyncProgressPercent(15);
-            setSyncMessage("Connecting to your school...");
+        // EXAMINER workflow: if cached exams already exist on this device (e.g. logout -> re-login),
+        // enter Dashboard immediately (<50ms) and refresh delta packages & results cleanly in background.
+        const cachedExams = await getCachedOmrExams(loggedInUser.schoolId).catch(() => []);
+        if (cachedExams.length > 0 || (typeof navigator !== "undefined" && !navigator.onLine)) {
+            setAppState("examiner");
+            return;
+        }
 
-            const timeout = setTimeout(() => {
-                setAppState("examiner");
-            }, 10000);
+        // First-ever login for this school on device: stream initial download with fail-safe timeout
+        setAppState("syncing");
+        setSyncProgressPercent(20);
+        setSyncMessage("Preparing your exams...");
 
-            try {
-                await pushPendingOmrResults(loggedInUser.schoolId, loggedInUser.userId);
-                await syncOmrPackages(loggedInUser.schoolId, (msg: string, pct: number) => {
-                    setSyncMessage(msg);
-                    setSyncProgressPercent(pct);
-                });
-                setSyncedOnLogin(true);
-            } catch (e) {
-                console.warn("[OMR-App] Auto-sync on login failed:", e);
-            } finally {
-                clearTimeout(timeout);
+        let didTransition = false;
+        const transitionNow = () => {
+            if (!didTransition) {
+                didTransition = true;
                 setAppState("examiner");
             }
-        } else {
-            setAppState("examiner");
+        };
+
+        const timeout = setTimeout(transitionNow, 6500);
+        try {
+            await Promise.all([
+                pushPendingOmrResults(loggedInUser.schoolId, loggedInUser.userId).catch(() => null),
+                syncOmrPackages(loggedInUser.schoolId, (msg: string, pct: number) => {
+                    setSyncMessage(msg);
+                    setSyncProgressPercent(pct);
+                }),
+            ]);
+            setSyncedOnLogin(true);
+        } catch (e) {
+            console.warn("[OMR-App] Initial login sync warning:", e);
+        } finally {
+            clearTimeout(timeout);
+            transitionNow();
         }
     };
 

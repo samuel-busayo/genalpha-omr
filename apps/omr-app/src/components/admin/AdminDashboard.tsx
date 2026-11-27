@@ -1,26 +1,36 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    AlertTriangle,
     BookOpen,
+    Building2,
     CheckCircle2,
+    Clock,
     Download,
-    Globe,
     LayoutDashboard,
     Loader2,
-    PackageCheck,
     Plus,
+    QrCode,
     ScanLine,
+    Search,
     Settings,
     Trash2,
+    Upload,
+    UserCheck,
     Users,
     X,
 } from "lucide-react";
 import type { AppUserSession } from "../../lib/auth";
-import { openPortalInAppBrowser, saveDocumentInSuite } from "../../lib/inAppBrowser";
-import { generateOmrSheetPdfBlob } from "../../lib/omrPdfExport";
+import { saveDocumentInSuite } from "../../lib/inAppBrowser";
 import { portalFetch } from "../../lib/portalApi";
+import {
+    buildPortalCacheKey,
+    getCachedPortalData,
+    setCachedPortalData,
+} from "../../lib/portalCache";
 import { InAppDocumentViewer, type InAppPdfPreviewPayload } from "../InAppDocumentViewer";
 import { UnifiedShellLayout, type ShellNavItem } from "../portal/UnifiedShellLayout";
+import { CurriculumSubjectsPanel } from "./CurriculumSubjectsPanel";
+import { ExamStudioPanel } from "./ExamStudioPanel";
+import { ResultsReviewPanel } from "./ResultsReviewPanel";
 
 interface AdminDashboardProps {
     user: AppUserSession;
@@ -32,6 +42,15 @@ interface AdminDashboardProps {
 
 type AdminTab = "overview" | "exams" | "results" | "students" | "academics" | "staff" | "settings";
 
+interface AdminBootstrapPayload {
+    overview?: any;
+    exams?: any;
+    results?: any;
+    students?: any;
+    academics?: any;
+    staff?: any;
+}
+
 export function AdminDashboard({
     user,
     token,
@@ -40,6 +59,12 @@ export function AdminDashboard({
     onSignOut,
 }: AdminDashboardProps) {
     const campusId = campusOverrideId || user.activeCampusId || user.schoolId;
+    const bootstrapCacheKey = buildPortalCacheKey("admin", campusId, "bootstrap");
+
+    const [cachedSeed] = useState<AdminBootstrapPayload | null>(() =>
+        getCachedPortalData<AdminBootstrapPayload>(bootstrapCacheKey)
+    );
+
     const [activeTab, setActiveTab] = useState<AdminTab>("overview");
     const [isOnline, setIsOnline] = useState(
         typeof navigator !== "undefined" ? navigator.onLine : true
@@ -51,25 +76,25 @@ export function AdminDashboard({
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
 
-    const [overview, setOverview] = useState<any>(null);
-    const [examsData, setExamsData] = useState<any>(null);
+    const [overview, setOverview] = useState<any>(() => cachedSeed?.overview || null);
+    const [examsData, setExamsData] = useState<any>(() => cachedSeed?.exams || null);
+    const [resultsData, setResultsData] = useState<any>(() => cachedSeed?.results || null);
+    const [studentsData, setStudentsData] = useState<any>(() => cachedSeed?.students || null);
+    const [academicsData, setAcademicsData] = useState<any>(() => cachedSeed?.academics || null);
+    const [staffData, setStaffData] = useState<any>(() => cachedSeed?.staff || null);
+
     const [selectedExamDetail, setSelectedExamDetail] = useState<any>(null);
-    const [answerKeyDraft, setAnswerKeyDraft] = useState<Record<string, string[]>>({});
     const [pdfPreview, setPdfPreview] = useState<InAppPdfPreviewPayload | null>(null);
 
-    const [resultsData, setResultsData] = useState<any>(null);
+    const [examSearch, setExamSearch] = useState("");
     const [resultsExamFilter, setResultsExamFilter] = useState("");
     const [rejectTarget, setRejectTarget] = useState<{ id: string; studentName: string } | null>(null);
     const [rejectReason, setRejectReason] = useState("");
 
-    const [studentsData, setStudentsData] = useState<any>(null);
     const [studentSearch, setStudentSearch] = useState("");
     const [studentClassFilter, setStudentClassFilter] = useState("");
+    const csvImportRef = useRef<HTMLInputElement | null>(null);
 
-    const [academicsData, setAcademicsData] = useState<any>(null);
-    const [staffData, setStaffData] = useState<any>(null);
-
-    // Modals & Forms
     const [showCreateExam, setShowCreateExam] = useState(false);
     const [examForm, setExamForm] = useState({
         title: "",
@@ -105,27 +130,31 @@ export function AdminDashboard({
         gender: "Male",
     });
 
-    const [academicSubTab, setAcademicSubTab] = useState<"sessions" | "classes" | "subjects">("classes");
+    const [academicSubTab, setAcademicSubTab] = useState<"classes" | "subjects" | "sessions">(
+        "classes"
+    );
     const [sessionName, setSessionName] = useState("");
     const [termName, setTermName] = useState("");
     const [termSessionId, setTermSessionId] = useState("");
     const [classNameInput, setClassNameInput] = useState("");
     const [classArmsInput, setClassArmsInput] = useState("A, B");
-    const [subjectNameInput, setSubjectNameInput] = useState("");
-    const [subjectCodeInput, setSubjectCodeInput] = useState("");
-    const [subjectClassId, setSubjectClassId] = useState("");
 
-    const [settingsForm, setSettingsForm] = useState({
-        name: user.schoolName || "",
-        campusName: user.campusName || "",
-        email: "",
-        phone: "",
-        address: "",
-        slogan: "",
-        themePrimary: user.themePrimary || "#141f52",
-        themeSecondary: user.themeSecondary || "#FFD700",
-        logoUrl: user.schoolLogoUrl || "",
-    });
+    const [settingsForm, setSettingsForm] = useState(() => ({
+        name: cachedSeed?.overview?.school?.name || user.schoolName || "",
+        campusName: cachedSeed?.overview?.school?.campusName || user.campusName || "",
+        email: cachedSeed?.overview?.school?.email || "",
+        phone: cachedSeed?.overview?.school?.phone || "",
+        address: cachedSeed?.overview?.school?.address || "",
+        slogan: cachedSeed?.overview?.school?.slogan || "",
+        themePrimary:
+            cachedSeed?.overview?.school?.themePrimary || user.themePrimary || "#141f52",
+        themeSecondary:
+            cachedSeed?.overview?.school?.themeSecondary || user.themeSecondary || "#FFD700",
+        logoUrl: cachedSeed?.overview?.school?.logoUrl || user.schoolLogoUrl || "",
+    }));
+
+    const onUserUpdatedRef = useRef(onUserUpdated);
+    onUserUpdatedRef.current = onUserUpdated;
 
     useEffect(() => {
         const up = () => setIsOnline(true);
@@ -138,34 +167,10 @@ export function AdminDashboard({
         };
     }, []);
 
-    const loadAllData = useCallback(async () => {
-        setIsSyncing(true);
-        try {
-            const studentParams = new URLSearchParams();
-            if (studentSearch) studentParams.set("q", studentSearch);
-            if (studentClassFilter) studentParams.set("classId", studentClassFilter);
-
-            const [ov, ex, res, stu, aca, stf] = await Promise.all([
-                portalFetch("/admin/overview", { token, campusId }),
-                portalFetch("/admin/exams", { token, campusId }),
-                portalFetch(
-                    `/admin/results${resultsExamFilter ? `?examId=${encodeURIComponent(resultsExamFilter)}` : ""}`,
-                    { token, campusId }
-                ),
-                portalFetch(
-                    `/admin/students${studentParams.toString() ? `?${studentParams.toString()}` : ""}`,
-                    { token, campusId }
-                ),
-                portalFetch("/admin/academics", { token, campusId }),
-                portalFetch("/admin/staff", { token, campusId }),
-            ]);
+    const applyOverviewSnapshot = useCallback(
+        (ov: any) => {
+            if (!ov) return;
             setOverview(ov);
-            setExamsData(ex);
-            setResultsData(res);
-            setStudentsData(stu);
-            setAcademicsData(aca);
-            setStaffData(stf);
-
             if (ov?.school) {
                 setSettingsForm({
                     name: ov.school.name || user.schoolName,
@@ -178,131 +183,182 @@ export function AdminDashboard({
                     themeSecondary: ov.school.themeSecondary || "#FFD700",
                     logoUrl: ov.school.logoUrl || "",
                 });
-                onUserUpdated?.({
+                onUserUpdatedRef.current?.({
                     schoolName: ov.school.name,
                     schoolLogoUrl: ov.school.logoUrl,
                     themePrimary: ov.school.themePrimary,
                     themeSecondary: ov.school.themeSecondary,
                 });
             }
-        } catch (err: any) {
-            setBanner({
-                text: err?.message || "Could not refresh campus portal data.",
-                tone: "error",
-            });
-        } finally {
-            setIsSyncing(false);
-        }
-    }, [token, campusId, resultsExamFilter, studentSearch, studentClassFilter]);
+        },
+        [user.schoolName]
+    );
+
+    const persistBootstrapSection = useCallback(
+        (patch: Partial<AdminBootstrapPayload>) => {
+            const current = getCachedPortalData<AdminBootstrapPayload>(bootstrapCacheKey) || {};
+            setCachedPortalData(bootstrapCacheKey, { ...current, ...patch });
+        },
+        [bootstrapCacheKey]
+    );
+
+    /**
+     * Single-roundtrip bootstrap fetch (replaces 6 separate serverless + auth DB calls).
+     */
+    const loadBootstrap = useCallback(
+        async (showSpinner = false) => {
+            if (showSpinner || !getCachedPortalData(bootstrapCacheKey)) {
+                setIsSyncing(true);
+            }
+            try {
+                const res = await portalFetch<AdminBootstrapPayload & { success: boolean }>(
+                    "/admin/bootstrap",
+                    { token, campusId }
+                );
+                if (res.overview) applyOverviewSnapshot(res.overview);
+                if (res.exams) setExamsData(res.exams);
+                if (res.results) setResultsData(res.results);
+                if (res.students) setStudentsData(res.students);
+                if (res.academics) setAcademicsData(res.academics);
+                if (res.staff) setStaffData(res.staff);
+                setCachedPortalData(bootstrapCacheKey, {
+                    overview: res.overview,
+                    exams: res.exams,
+                    results: res.results,
+                    students: res.students,
+                    academics: res.academics,
+                    staff: res.staff,
+                });
+            } catch (err: any) {
+                setBanner({
+                    text: err?.message || "Could not refresh campus portal data.",
+                    tone: "error",
+                });
+            } finally {
+                setIsSyncing(false);
+            }
+        },
+        [token, campusId, bootstrapCacheKey, applyOverviewSnapshot]
+    );
 
     useEffect(() => {
-        loadAllData();
-    }, [loadAllData]);
-
-    const openExamDetail = async (examId: string) => {
-        setSavingAction(true);
-        try {
-            const detail = await portalFetch(`/admin/exams/${encodeURIComponent(examId)}`, {
-                token,
-                campusId,
-            });
-            setSelectedExamDetail(detail);
-            setAnswerKeyDraft(detail?.exam?.answerKey || {});
-        } catch (err: any) {
-            setBanner({ text: err?.message || "Failed to load exam details.", tone: "error" });
-        } finally {
-            setSavingAction(false);
+        const cached = getCachedPortalData<AdminBootstrapPayload>(bootstrapCacheKey);
+        if (cached) {
+            if (cached.overview) applyOverviewSnapshot(cached.overview);
+            if (cached.exams) setExamsData(cached.exams);
+            if (cached.results) setResultsData(cached.results);
+            if (cached.students) setStudentsData(cached.students);
+            if (cached.academics) setAcademicsData(cached.academics);
+            if (cached.staff) setStaffData(cached.staff);
         }
-    };
+        loadBootstrap(false);
+    }, [bootstrapCacheKey, applyOverviewSnapshot, loadBootstrap]);
 
-    const handleSaveAnswerKeyAndSettings = async () => {
-        if (!selectedExamDetail?.exam?.id) return;
-        setSavingAction(true);
-        try {
-            await portalFetch(`/admin/exams/${encodeURIComponent(selectedExamDetail.exam.id)}`, {
-                method: "PATCH",
-                token,
+    const refreshOverviewOnly = useCallback(async () => {
+        const ov = await portalFetch("/admin/overview", { token, campusId });
+        applyOverviewSnapshot(ov);
+        persistBootstrapSection({ overview: ov });
+    }, [token, campusId, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const refreshExamsAndOverview = useCallback(async () => {
+        const [ex, ov] = await Promise.all([
+            portalFetch("/admin/exams", { token, campusId }),
+            portalFetch("/admin/overview", { token, campusId }),
+        ]);
+        setExamsData(ex);
+        applyOverviewSnapshot(ov);
+        persistBootstrapSection({ exams: ex, overview: ov });
+    }, [token, campusId, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const refreshResultsAndOverview = useCallback(
+        async (examIdFilter = resultsExamFilter) => {
+            const path = `/admin/results${
+                examIdFilter ? `?examId=${encodeURIComponent(examIdFilter)}` : ""
+            }`;
+            const [res, ov] = await Promise.all([
+                portalFetch(path, { token, campusId }),
+                portalFetch("/admin/overview", { token, campusId }),
+            ]);
+            setResultsData(res);
+            applyOverviewSnapshot(ov);
+            if (!examIdFilter) persistBootstrapSection({ results: res, overview: ov });
+            else persistBootstrapSection({ overview: ov });
+        },
+        [token, campusId, resultsExamFilter, applyOverviewSnapshot, persistBootstrapSection]
+    );
+
+    const refreshStudentsAndOverview = useCallback(
+        async (qStr = studentSearch, classFilter = studentClassFilter) => {
+            const params = new URLSearchParams();
+            if (qStr) params.set("q", qStr);
+            if (classFilter) params.set("classId", classFilter);
+            const path = `/admin/students${params.toString() ? `?${params.toString()}` : ""}`;
+            const [stu, ov] = await Promise.all([
+                portalFetch(path, { token, campusId }),
+                portalFetch("/admin/overview", { token, campusId }),
+            ]);
+            setStudentsData(stu);
+            applyOverviewSnapshot(ov);
+            if (!qStr && !classFilter) persistBootstrapSection({ students: stu, overview: ov });
+        },
+        [token, campusId, studentSearch, studentClassFilter, applyOverviewSnapshot, persistBootstrapSection]
+    );
+
+    const refreshAcademicsAndOverview = useCallback(async () => {
+        const [aca, ex, ov] = await Promise.all([
+            portalFetch("/admin/academics", { token, campusId }),
+            portalFetch("/admin/exams", { token, campusId }),
+            portalFetch("/admin/overview", { token, campusId }),
+        ]);
+        setAcademicsData(aca);
+        setExamsData(ex);
+        applyOverviewSnapshot(ov);
+        persistBootstrapSection({ academics: aca, exams: ex, overview: ov });
+    }, [token, campusId, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const refreshStaffAndOverview = useCallback(async () => {
+        const [stf, ov] = await Promise.all([
+            portalFetch("/admin/staff", { token, campusId }),
+            portalFetch("/admin/overview", { token, campusId }),
+        ]);
+        setStaffData(stf);
+        applyOverviewSnapshot(ov);
+        persistBootstrapSection({ staff: stf, overview: ov });
+    }, [token, campusId, applyOverviewSnapshot, persistBootstrapSection]);
+
+    const openExamDetail = useCallback(
+        async (examId: string) => {
+            const detailCacheKey = buildPortalCacheKey(
+                "admin",
                 campusId,
-                body: {
-                    answerKey: answerKeyDraft,
-                    markingMode: selectedExamDetail.exam.markingMode,
-                    examinerId: selectedExamDetail.exam.examinerId,
-                },
-            });
-            setBanner({ text: "Answer key and exam settings saved.", tone: "success" });
-            await openExamDetail(selectedExamDetail.exam.id);
-            await loadAllData();
-        } catch (err: any) {
-            setBanner({ text: err?.message || "Failed to update answer key.", tone: "error" });
-        } finally {
-            setSavingAction(false);
-        }
-    };
-
-    const handlePublishToggle = async (publish: boolean) => {
-        if (!selectedExamDetail?.exam?.id) return;
-        setSavingAction(true);
-        try {
-            const res = await portalFetch<any>(
-                `/admin/exams/${encodeURIComponent(selectedExamDetail.exam.id)}`,
-                {
-                    method: "PATCH",
+                `exam-detail:${examId}`
+            );
+            const cachedDetail = getCachedPortalData(detailCacheKey);
+            if (cachedDetail) {
+                setSelectedExamDetail(cachedDetail);
+            } else {
+                setSavingAction(true);
+            }
+            try {
+                const detail = await portalFetch(`/admin/exams/${encodeURIComponent(examId)}`, {
                     token,
                     campusId,
-                    body: { action: publish ? "publish" : "unpublish" },
+                });
+                setSelectedExamDetail(detail);
+                setCachedPortalData(detailCacheKey, detail);
+            } catch (err: any) {
+                if (!cachedDetail) {
+                    setBanner({
+                        text: err?.message || "Failed to load exam details.",
+                        tone: "error",
+                    });
                 }
-            );
-            setBanner({
-                text: publish
-                    ? `Exam published & package v${res?.version || 1} signed cleanly!`
-                    : "Exam unpublished.",
-                tone: "success",
-            });
-            await openExamDetail(selectedExamDetail.exam.id);
-            await loadAllData();
-        } catch (err: any) {
-            setBanner({ text: err?.message || "Could not update publish status.", tone: "error" });
-        } finally {
-            setSavingAction(false);
-        }
-    };
-
-    const handlePreviewSheetPdf = async (batchStudents: boolean) => {
-        if (!selectedExamDetail?.exam) return;
-        setSavingAction(true);
-        try {
-            const { exam, candidates, schoolInfo } = selectedExamDetail;
-            const { blob, fileName } = await generateOmrSheetPdfBlob(
-                {
-                    exam,
-                    schoolName: schoolInfo?.name || user.schoolName,
-                    schoolInfo: schoolInfo || {},
-                },
-                batchStudents ? candidates : null
-            );
-            setPdfPreview({
-                title: batchStudents
-                    ? `${exam.examCode} — Automatic Candidate Sheets (${candidates?.length || 0})`
-                    : `${exam.examCode} — Blank Master OMR Sheet`,
-                subtitle: `${exam.title} • ${exam.subject?.name || ""} (${exam.class?.name || ""})`,
-                filename: fileName,
-                pdfBlob: blob,
-                summaryRows: [
-                    { label: "Exam Code", value: exam.examCode },
-                    { label: "Questions", value: `${exam.totalQuestions} (${exam.optionsCount} opts)` },
-                    { label: "Mode", value: batchStudents ? "AUTOMATIC QR" : "MANUAL" },
-                    {
-                        label: "Candidates",
-                        value: batchStudents ? String(candidates?.length || 0) : "Master Blank",
-                    },
-                ],
-            });
-        } catch (err: any) {
-            setBanner({ text: err?.message || "Could not generate OMR PDF sheet.", tone: "error" });
-        } finally {
-            setSavingAction(false);
-        }
-    };
+            } finally {
+                setSavingAction(false);
+            }
+        },
+        [token, campusId]
+    );
 
     const handleCreateExam = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -315,11 +371,29 @@ export function AdminDashboard({
                 body: examForm,
             });
             setShowCreateExam(false);
+            setExamForm((p) => ({ ...p, title: "", examCode: "" }));
             setBanner({ text: "New OMR exam created in draft mode.", tone: "success" });
-            await loadAllData();
+            await refreshExamsAndOverview();
             if (res?.exam?.id) await openExamDetail(res.exam.id);
         } catch (err: any) {
             setBanner({ text: err?.message || "Failed to create OMR exam.", tone: "error" });
+        } finally {
+            setSavingAction(false);
+        }
+    };
+
+    const handleDeleteExam = async (examId: string, title: string) => {
+        setSavingAction(true);
+        try {
+            await portalFetch(`/admin/exams/${encodeURIComponent(examId)}`, {
+                method: "DELETE",
+                token,
+                campusId,
+            });
+            setBanner({ text: `Deleted exam "${title}".`, tone: "success" });
+            await refreshExamsAndOverview();
+        } catch (err: any) {
+            setBanner({ text: err?.message || "Failed to delete exam.", tone: "error" });
         } finally {
             setSavingAction(false);
         }
@@ -332,7 +406,7 @@ export function AdminDashboard({
             setBanner({ text: successMsg, tone: "success" });
             setRejectTarget(null);
             setRejectReason("");
-            await loadAllData();
+            await refreshResultsAndOverview();
         } catch (err: any) {
             setBanner({ text: err?.message || "Failed to update result.", tone: "error" });
         } finally {
@@ -340,11 +414,10 @@ export function AdminDashboard({
         }
     };
 
-    const handleExportResultsCsv = async () => {
-        const items = resultsData?.resultItems || [];
+    const handleExportResultsCsv = async (itemsToExport: any[]) => {
         const lines = [
             "AdmissionNumber,StudentName,ExamCode,ExamTitle,Score,MaxScore,Percentage,Grade,Status",
-            ...items.map((r: any) =>
+            ...itemsToExport.map((r: any) =>
                 [
                     r.admissionNumber,
                     `"${String(r.studentName || "").replace(/"/g, '""')}"`,
@@ -363,7 +436,7 @@ export function AdminDashboard({
             mimeType: "text/csv",
             text: lines.join("\n"),
         });
-        setBanner({ text: `Exported results CSV to ${saved.path}`, tone: "success" });
+        setBanner({ text: `Exported CSV to ${saved.path}`, tone: "success" });
     };
 
     const handleSaveStudent = async (e: React.FormEvent) => {
@@ -380,9 +453,16 @@ export function AdminDashboard({
                 },
             });
             setShowStudentModal(false);
-            setStudentForm({ id: "", fullName: "", sex: "Male", classId: "", classArmId: "", admissionNumber: "" });
-            setBanner({ text: "Candidate saved.", tone: "success" });
-            await loadAllData();
+            setStudentForm({
+                id: "",
+                fullName: "",
+                sex: "Male",
+                classId: "",
+                classArmId: "",
+                admissionNumber: "",
+            });
+            setBanner({ text: "Candidate saved cleanly.", tone: "success" });
+            await refreshStudentsAndOverview("", "");
         } catch (err: any) {
             setBanner({ text: err?.message || "Failed to save candidate.", tone: "error" });
         } finally {
@@ -390,8 +470,62 @@ export function AdminDashboard({
         }
     };
 
-    const handleExportStudentsCsv = async () => {
-        const list = studentsData?.students || [];
+    const handleImportStudentsCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setSavingAction(true);
+        try {
+            const text = await file.text();
+            const rawLines = text
+                .replace(/\r\n/g, "\n")
+                .replace(/\r/g, "\n")
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean);
+            const fallbackClassId =
+                studentClassFilter || studentsData?.classes?.[0]?.id || "";
+            const rows: any[] = [];
+            rawLines.forEach((line, idx) => {
+                const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+                if (idx === 0 && /full.?name|student/i.test(cols.join(" "))) return;
+                if (!cols[0]) return;
+                // Format supported: FullName, AdmissionNumber?, Sex?, ClassName?, ArmName?
+                rows.push({
+                    fullName: cols[0],
+                    admissionNumber: cols[1] || undefined,
+                    sex: cols[2] || "Male",
+                    className: cols[3] || undefined,
+                    armName: cols[4] || undefined,
+                    ...(cols[3] ? {} : { classId: fallbackClassId }),
+                });
+            });
+            if (rows.length === 0) {
+                throw new Error(
+                    "No valid student rows found. Expected CSV columns: FullName, AdmissionNumber, Sex, Class, Arm."
+                );
+            }
+            const res = await portalFetch<any>("/admin/students", {
+                method: "POST",
+                token,
+                campusId,
+                body: { action: "bulk_create", rows },
+            });
+            setBanner({
+                text: `Imported ${res.countSucceeded || 0} candidate(s)${
+                    res.countFailed ? ` (${res.countFailed} skipped)` : ""
+                }.`,
+                tone: res.countFailed ? "warn" : "success",
+            });
+            await refreshStudentsAndOverview("", "");
+        } catch (err: any) {
+            setBanner({ text: err?.message || "Failed to import students CSV.", tone: "error" });
+        } finally {
+            setSavingAction(false);
+            if (csvImportRef.current) csvImportRef.current.value = "";
+        }
+    };
+
+    const handleExportStudentsCsv = async (list: any[]) => {
         const lines = [
             "AdmissionNumber,FullName,Sex,Class,Arm,Status",
             ...list.map((s: any) =>
@@ -421,9 +555,7 @@ export function AdminDashboard({
             setSessionName("");
             setTermName("");
             setClassNameInput("");
-            setSubjectNameInput("");
-            setSubjectCodeInput("");
-            await loadAllData();
+            await refreshAcademicsAndOverview();
         } catch (err: any) {
             setBanner({ text: err?.message || "Academic update failed.", tone: "error" });
         } finally {
@@ -447,7 +579,7 @@ export function AdminDashboard({
                 text: `Examiner ${res.examiner?.examinerCode} created! Temp Password: ${res.examiner?.generatedPassword}`,
                 tone: "success",
             });
-            await loadAllData();
+            await refreshStaffAndOverview();
         } catch (err: any) {
             setBanner({ text: err?.message || "Failed to create examiner.", tone: "error" });
         } finally {
@@ -455,59 +587,81 @@ export function AdminDashboard({
         }
     };
 
-    const openAdminWeb = (nextPath = "/admin") =>
-        openPortalInAppBrowser({
-            token,
-            nextPath,
-            campusId,
-            subdomain: user.subdomain,
-            title: `${user.schoolName} — Admin Web Portal`,
+    const filteredStudents = useMemo(() => {
+        const list: any[] = studentsData?.students || [];
+        const q = studentSearch.trim().toLowerCase();
+        return list.filter((s) => {
+            if (studentClassFilter && s.classId !== studentClassFilter) return false;
+            if (q) {
+                return (
+                    String(s.fullName || "").toLowerCase().includes(q) ||
+                    String(s.admissionNumber || "").toLowerCase().includes(q)
+                );
+            }
+            return true;
         });
+    }, [studentsData?.students, studentSearch, studentClassFilter]);
 
-    const navItems: ShellNavItem[] = [
-        { id: "overview", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
-        {
-            id: "group-personnel",
-            label: "School Personnel",
-            shortLabel: "Students",
-            icon: Users,
-            children: [
-                { id: "students", label: "Students Registry" },
-                { id: "staff", label: "Examiners & Admins" },
-            ],
-        },
-        {
-            id: "group-omr",
-            label: "OMR Examination Hub",
-            shortLabel: "Exams",
-            icon: ScanLine,
-            badge: (overview?.kpis?.flaggedResultsCount || 0) + (overview?.kpis?.openConflictsCount || 0),
-            children: [
-                { id: "exams", label: "OMR Exams & Sheets" },
-                {
-                    id: "results",
-                    label: "Exam Results & Review",
-                    badge:
-                        (overview?.kpis?.flaggedResultsCount || 0) +
-                        (overview?.kpis?.openConflictsCount || 0),
-                },
-            ],
-        },
-        {
-            id: "group-academics",
-            label: "Academic Structure",
-            shortLabel: "Academics",
-            icon: BookOpen,
-            children: [{ id: "academics", label: "Sessions, Classes & Subjects" }],
-        },
-        {
-            id: "group-management",
-            label: "Management",
-            shortLabel: "Settings",
-            icon: Settings,
-            children: [{ id: "settings", label: "School Info & Portal Settings" }],
-        },
-    ];
+    const filteredExams = useMemo(() => {
+        const list: any[] = examsData?.exams || [];
+        const q = examSearch.trim().toLowerCase();
+        if (!q) return list;
+        return list.filter((e) =>
+            `${e.title} ${e.examCode} ${e.subjectName} ${e.className}`
+                .toLowerCase()
+                .includes(q)
+        );
+    }, [examsData?.exams, examSearch]);
+
+    const navItems: ShellNavItem[] = useMemo(
+        () => [
+            { id: "overview", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
+            {
+                id: "group-personnel",
+                label: "School Personnel",
+                shortLabel: "Students",
+                icon: Users,
+                children: [
+                    { id: "students", label: "Students Registry" },
+                    { id: "staff", label: "Examiners & Admins" },
+                ],
+            },
+            {
+                id: "group-omr",
+                label: "OMR Examination Hub",
+                shortLabel: "Exams",
+                icon: ScanLine,
+                badge:
+                    (overview?.kpis?.flaggedResultsCount || 0) +
+                    (overview?.kpis?.openConflictsCount || 0),
+                children: [
+                    { id: "exams", label: "OMR Exams & Sheets" },
+                    {
+                        id: "results",
+                        label: "Exam Results & Review",
+                        badge:
+                            (overview?.kpis?.flaggedResultsCount || 0) +
+                            (overview?.kpis?.openConflictsCount || 0),
+                    },
+                ],
+            },
+            {
+                id: "group-academics",
+                label: "Academic Structure",
+                shortLabel: "Academics",
+                icon: BookOpen,
+                children: [{ id: "academics", label: "Classes, Subjects & Terms" }],
+            },
+            {
+                id: "group-config",
+                label: "School Config",
+                shortLabel: "Settings",
+                icon: Settings,
+                children: [{ id: "settings", label: "School Info & Branding" }],
+            },
+        ],
+        [overview?.kpis?.flaggedResultsCount, overview?.kpis?.openConflictsCount]
+    );
 
     const kpis = overview?.kpis || {
         studentsCount: 0,
@@ -527,66 +681,110 @@ export function AdminDashboard({
             roleLabel="Campus Admin"
             navItems={navItems}
             activeTab={activeTab}
-            onSelectTab={(t) => setActiveTab(t as AdminTab)}
+            onSelectTab={(t) => {
+                setActiveTab(t as AdminTab);
+                if (t !== "exams") setSelectedExamDetail(null);
+            }}
             isOnline={isOnline}
             isSyncing={isSyncing}
-            onRefresh={loadAllData}
-            onOpenInAppBrowser={() => openAdminWeb("/admin")}
+            onRefresh={() => loadBootstrap(true)}
             onSignOut={onSignOut}
             banner={banner}
             onDismissBanner={() => setBanner(null)}
         >
+            {/* OVERVIEW */}
             {activeTab === "overview" && (
-                <div className="space-y-5">
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="space-y-6">
+                    <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <LayoutDashboard className="h-3 w-3" /> Campus Operations
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                Welcome back, {user.name}
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                Manage examinations, answer keys, OMR answer sheets, and campus records in one place.
+                            </p>
+                        </div>
+                        {overview?.activeSession && (
+                            <span className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold shrink-0 self-start sm:self-center">
+                                {overview.activeSession.name} •{" "}
+                                {overview.activeSession.activeTerm?.name || "No Active Term"}
+                            </span>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                         {[
-                            { label: "Total Students", value: kpis.studentsCount, sub: `${kpis.classesCount} active classes` },
-                            { label: "Examiners", value: kpis.examinersCount, sub: "Authorized Scanners" },
-                            { label: "OMR Exams", value: kpis.examsCount, sub: `${kpis.publishedExamsCount} published` },
+                            {
+                                label: "Total Candidates",
+                                value: kpis.studentsCount,
+                                sub: `${kpis.classesCount} active classes`,
+                            },
+                            {
+                                label: "OMR Examiners",
+                                value: kpis.examinersCount,
+                                sub: "Authorized Scanners",
+                            },
+                            {
+                                label: "OMR Exams",
+                                value: kpis.examsCount,
+                                sub: `${kpis.publishedExamsCount} published`,
+                            },
                             {
                                 label: "Needs Review",
                                 value: kpis.flaggedResultsCount + kpis.openConflictsCount,
-                                sub: `${kpis.rejectedResultsCount} rejected`,
+                                sub: `${kpis.rejectedResultsCount} sent for re-scan`,
                             },
                         ].map((card) => (
                             <div
                                 key={card.label}
-                                className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm"
+                                className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs"
                             >
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                     {card.label}
                                 </p>
-                                <p className="text-2xl font-black text-slate-900 mt-1">{card.value}</p>
+                                <p className="text-2xl font-black text-slate-900 mt-1">
+                                    {card.value}
+                                </p>
                                 <p className="text-[11px] text-slate-500 mt-0.5">{card.sub}</p>
                             </div>
                         ))}
                     </div>
 
-                    {/* Onboarding Setup Checklist */}
-                    <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-3">
-                        <div className="flex items-center justify-between">
-                            <h2 className="text-sm font-black text-slate-900">
-                                Campus Readiness Checklist
-                            </h2>
-                            {overview?.activeSession && (
-                                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 text-[11px] font-bold">
-                                    {overview.activeSession.name} •{" "}
-                                    {overview.activeSession.activeTerm?.name || "No Term"}
-                                </span>
-                            )}
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+                    <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-3">
+                        <h3 className="text-sm font-black text-slate-900">
+                            Campus Readiness Checklist
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                             {[
-                                { label: "1. Configure Academics", ok: overview?.checklist?.hasAcademicSetup, tab: "academics" as AdminTab },
-                                { label: "2. Enroll Candidates", ok: overview?.checklist?.hasStudents, tab: "students" as AdminTab },
-                                { label: "3. Add Examiners", ok: overview?.checklist?.hasExaminers, tab: "staff" as AdminTab },
-                                { label: "4. Publish OMR Exam", ok: overview?.checklist?.hasPublishedExam, tab: "exams" as AdminTab },
+                                {
+                                    label: "1. Configure Academics",
+                                    ok: overview?.checklist?.hasAcademicSetup,
+                                    tab: "academics" as AdminTab,
+                                },
+                                {
+                                    label: "2. Enroll Candidates",
+                                    ok: overview?.checklist?.hasStudents,
+                                    tab: "students" as AdminTab,
+                                },
+                                {
+                                    label: "3. Add Examiners",
+                                    ok: overview?.checklist?.hasExaminers,
+                                    tab: "staff" as AdminTab,
+                                },
+                                {
+                                    label: "4. Publish OMR Exam",
+                                    ok: overview?.checklist?.hasPublishedExam,
+                                    tab: "exams" as AdminTab,
+                                },
                             ].map((step) => (
                                 <button
                                     key={step.label}
                                     type="button"
                                     onClick={() => setActiveTab(step.tab)}
-                                    className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-bold transition ${
+                                    className={`flex items-center justify-between gap-2 rounded-2xl border p-3.5 text-left text-xs font-bold transition ${
                                         step.ok
                                             ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                                             : "bg-slate-50 border-slate-200 text-slate-700 hover:border-primary"
@@ -603,539 +801,261 @@ export function AdminDashboard({
                         </div>
                     </div>
 
-                    {/* Recent OMR Exams */}
-                    <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-3">
+                    <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-3">
                         <div className="flex items-center justify-between">
-                            <h2 className="text-sm font-black text-slate-900">Recent OMR Exams</h2>
+                            <h3 className="text-sm font-black text-slate-900">Recent OMR Exams</h3>
                             <button
                                 type="button"
                                 onClick={() => setActiveTab("exams")}
                                 className="text-xs font-bold text-primary hover:underline"
                             >
-                                Manage All Exams
+                                View All Exams
                             </button>
                         </div>
-                        <div className="divide-y divide-slate-100">
-                            {(overview?.recentExams || []).slice(0, 5).map((ex: any) => (
-                                <div
-                                    key={ex.id}
-                                    className="py-2.5 flex items-center justify-between gap-3"
-                                >
-                                    <div className="min-w-0">
-                                        <p className="text-xs font-extrabold text-slate-900 truncate">
-                                            {ex.title}
-                                        </p>
-                                        <p className="text-[11px] text-slate-500">
-                                            {ex.examCode} • {ex.className} {ex.subjectName} •{" "}
-                                            {ex.totalQuestions}Q
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setActiveTab("exams");
-                                            openExamDetail(ex.id);
-                                        }}
-                                        className="rounded-lg bg-slate-100 hover:bg-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-800 shrink-0"
-                                    >
-                                        Open Studio
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {activeTab === "exams" && (
-                <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs text-slate-600 font-semibold">
-                            Create exams, configure answer keys, generate signed Examiner packages,
-                            and download A4 OMR PDF sheets in-suite.
-                        </p>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const firstClass = examsData?.lookups?.classes?.[0];
-                                const classSubs = (examsData?.lookups?.subjects || []).filter(
-                                    (s: any) => s.classId === firstClass?.id
-                                );
-                                setExamForm((prev) => ({
-                                    ...prev,
-                                    classId: prev.classId || firstClass?.id || "",
-                                    subjectId: prev.subjectId || classSubs[0]?.id || "",
-                                }));
-                                setShowCreateExam(true);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-black text-white shadow-sm"
-                        >
-                            <Plus className="h-3.5 w-3.5" /> Create OMR Exam
-                        </button>
-                    </div>
-
-                    {selectedExamDetail?.exam ? (
-                        /* Exam Answer Key & PDF Sheet Studio */
-                        <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-5">
-                            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                                <div>
-                                    <button
-                                        type="button"
-                                        onClick={() => setSelectedExamDetail(null)}
-                                        className="text-xs font-bold text-primary hover:underline mb-1"
-                                    >
-                                        &larr; Back to Exams List
-                                    </button>
-                                    <h2 className="text-lg font-black text-slate-900">
-                                        {selectedExamDetail.exam.title}
-                                    </h2>
-                                    <p className="text-xs text-slate-500 font-mono">
-                                        {selectedExamDetail.exam.examCode} •{" "}
-                                        {selectedExamDetail.exam.subject?.name} •{" "}
-                                        {selectedExamDetail.exam.class?.name} •{" "}
-                                        {selectedExamDetail.exam.totalQuestions} Questions (
-                                        {selectedExamDetail.exam.optionsCount} options) •{" "}
-                                        {selectedExamDetail.exam.markingMode}
-                                    </p>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={savingAction}
-                                        onClick={() => handlePreviewSheetPdf(false)}
-                                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-2 text-xs font-bold text-slate-800"
-                                    >
-                                        <Download className="h-3.5 w-3.5 text-primary" /> Master OMR PDF
-                                    </button>
-                                    {selectedExamDetail.candidates?.length > 0 && (
-                                        <button
-                                            type="button"
-                                            disabled={savingAction}
-                                            onClick={() => handlePreviewSheetPdf(true)}
-                                            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3 py-2 text-xs font-bold text-indigo-800"
-                                        >
-                                            <Download className="h-3.5 w-3.5" /> Student Batch PDF (
-                                            {selectedExamDetail.candidates.length})
-                                        </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        disabled={savingAction}
-                                        onClick={() =>
-                                            handlePublishToggle(
-                                                selectedExamDetail.exam.status !== "PUBLISHED" &&
-                                                    selectedExamDetail.exam.status !== "COMPLETED"
-                                            )
-                                        }
-                                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black text-white ${
-                                            selectedExamDetail.exam.status === "PUBLISHED" ||
-                                            selectedExamDetail.exam.status === "COMPLETED"
-                                                ? "bg-amber-600"
-                                                : "bg-emerald-600"
-                                        }`}
-                                    >
-                                        <PackageCheck className="h-3.5 w-3.5" />
-                                        {selectedExamDetail.exam.status === "PUBLISHED" ||
-                                        selectedExamDetail.exam.status === "COMPLETED"
-                                            ? "Unpublish Exam"
-                                            : "Publish & Sign Package"}
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Assigned Examiner & Mode */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                                        Marking Mode
-                                    </label>
-                                    <select
-                                        value={selectedExamDetail.exam.markingMode}
-                                        onChange={(e) =>
-                                            setSelectedExamDetail((prev: any) => ({
-                                                ...prev,
-                                                exam: { ...prev.exam, markingMode: e.target.value },
-                                            }))
-                                        }
-                                        className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                                    >
-                                        <option value="AUTOMATIC">
-                                            AUTOMATIC (Pre-printed Student QR Barcodes)
-                                        </option>
-                                        <option value="MANUAL">
-                                            MANUAL (Examiner Selects Student During Scan)
-                                        </option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="block text-[11px] font-extrabold uppercase text-slate-500 mb-1">
-                                        Assigned Examiner
-                                    </label>
-                                    <select
-                                        value={selectedExamDetail.exam.examinerId || ""}
-                                        onChange={(e) =>
-                                            setSelectedExamDetail((prev: any) => ({
-                                                ...prev,
-                                                exam: {
-                                                    ...prev.exam,
-                                                    examinerId: e.target.value || null,
-                                                },
-                                            }))
-                                        }
-                                        className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                                    >
-                                        <option value="">Open to Any Campus Examiner</option>
-                                        {(selectedExamDetail.examiners || []).map((ex: any) => (
-                                            <option key={ex.id} value={ex.id}>
-                                                {ex.name} ({ex.examinerCode})
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            {/* Interactive Answer Key Editor Grid */}
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-700">
-                                        Answer Key Grid ({Object.keys(answerKeyDraft).length} /{" "}
-                                        {selectedExamDetail.exam.totalQuestions} Set)
-                                    </h3>
-                                    <button
-                                        type="button"
-                                        disabled={savingAction}
-                                        onClick={handleSaveAnswerKeyAndSettings}
-                                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-black text-white shadow-sm"
-                                    >
-                                        {savingAction ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                            <CheckCircle2 className="h-3.5 w-3.5" />
-                                        )}
-                                        Save Answer Key & Settings
-                                    </button>
-                                </div>
-
-                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 max-h-[340px] overflow-y-auto p-1">
-                                    {Array.from(
-                                        { length: selectedExamDetail.exam.totalQuestions },
-                                        (_, i) => i + 1
-                                    ).map((qNum) => {
-                                        const opts =
-                                            selectedExamDetail.exam.optionsCount === 5
-                                                ? ["A", "B", "C", "D", "E"]
-                                                : ["A", "B", "C", "D"];
-                                        const selected = answerKeyDraft[String(qNum)] || [];
-                                        return (
-                                            <div
-                                                key={qNum}
-                                                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 flex items-center justify-between gap-1.5"
-                                            >
-                                                <span className="text-[11px] font-mono font-black text-slate-700 w-7">
-                                                    Q{qNum}
-                                                </span>
-                                                <div className="flex items-center gap-1">
-                                                    {opts.map((opt) => {
-                                                        const active = selected.includes(opt);
-                                                        return (
-                                                            <button
-                                                                key={opt}
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    setAnswerKeyDraft((prev) => ({
-                                                                        ...prev,
-                                                                        [String(qNum)]: [opt],
-                                                                    }))
-                                                                }
-                                                                className={`h-6 w-6 rounded-full text-[10px] font-black transition ${
-                                                                    active
-                                                                        ? "bg-primary text-white shadow-sm"
-                                                                        : "bg-white border border-slate-300 text-slate-700 hover:border-primary"
-                                                                }`}
-                                                            >
-                                                                {opt}
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {(examsData?.exams || []).map((e: any) => (
-                                <div
-                                    key={e.id}
-                                    className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm flex flex-col justify-between space-y-3"
-                                >
-                                    <div className="space-y-1">
-                                        <div className="flex items-start justify-between gap-2">
-                                            <h3 className="text-sm font-black text-slate-900">
-                                                {e.title}
-                                            </h3>
-                                            <span
-                                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                                    e.status === "PUBLISHED" ||
-                                                    e.status === "COMPLETED"
-                                                        ? "bg-emerald-100 text-emerald-800"
-                                                        : "bg-slate-100 text-slate-700"
-                                                }`}
-                                            >
-                                                {e.status}
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] font-mono text-slate-500">
-                                            {e.examCode} • {e.className} {e.classArmName || ""} •{" "}
-                                            {e.subjectName}
-                                        </p>
-                                        <p className="text-[11px] text-slate-600">
-                                            Keys: {e.answerKeyConfiguredCount}/{e.totalQuestions} •
-                                            Graded: {e.resultsCount} • Mode: {e.markingMode}
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                                        <button
-                                            type="button"
-                                            onClick={() => openExamDetail(e.id)}
-                                            className="flex-1 rounded-xl bg-slate-900 text-white py-2 text-xs font-black hover:bg-slate-800"
-                                        >
-                                            Open Answer Key &amp; PDF Sheets
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {activeTab === "results" && (
-                <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <select
-                            value={resultsExamFilter}
-                            onChange={(e) => setResultsExamFilter(e.target.value)}
-                            className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold"
-                        >
-                            <option value="">All Exams</option>
-                            {(resultsData?.exams || []).map((ex: any) => (
-                                <option key={ex.id} value={ex.id}>
-                                    {ex.title} ({ex.examCode})
-                                </option>
-                            ))}
-                        </select>
-                        <div className="flex items-center gap-2">
-                            <button
-                                type="button"
-                                onClick={handleExportResultsCsv}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white"
-                            >
-                                <Download className="h-3.5 w-3.5" /> Export CSV in Suite
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => openAdminWeb("/admin/results")}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700"
-                            >
-                                <Globe className="h-3.5 w-3.5 text-primary" /> Web View
-                            </button>
-                        </div>
-                    </div>
-
-                    {(resultsData?.conflicts || []).filter((c: any) => c.status === "OPEN").length >
-                        0 && (
-                        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2.5">
-                            <h3 className="text-xs font-black text-amber-900 flex items-center gap-1.5">
-                                <AlertTriangle className="h-4 w-4" /> Open Scan Conflicts
-                            </h3>
-                            {(resultsData.conflicts || [])
-                                .filter((c: any) => c.status === "OPEN")
-                                .map((c: any) => (
+                        {(overview?.recentExams || []).length === 0 ? (
+                            <p className="text-xs text-slate-500 py-4 text-center">
+                                No examinations created yet.
+                            </p>
+                        ) : (
+                            <div className="divide-y divide-slate-100">
+                                {(overview?.recentExams || []).slice(0, 5).map((ex: any) => (
                                     <div
-                                        key={c.id}
-                                        className="rounded-xl bg-white border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2"
+                                        key={ex.id}
+                                        className="py-3 flex items-center justify-between gap-3"
                                     >
-                                        <div>
-                                            <p className="text-xs font-extrabold text-slate-900">
-                                                {c.studentName} ({c.studentIdentifier}) — {c.examCode}
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-extrabold text-slate-900 truncate">
+                                                {ex.title}
                                             </p>
                                             <p className="text-[11px] text-slate-500">
-                                                {c.conflictType} • Incoming score:{" "}
-                                                {c.conflictingScore ?? "N/A"}
+                                                {ex.examCode} • {ex.className} {ex.subjectName} •{" "}
+                                                {ex.totalQuestions}Q
                                             </p>
                                         </div>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                disabled={savingAction}
-                                                onClick={() =>
-                                                    handleResultAction(
-                                                        {
-                                                            action: "resolve_conflict",
-                                                            conflictId: c.id,
-                                                            resolution: "ACCEPT_EXISTING",
-                                                        },
-                                                        "Conflict resolved keeping existing score."
-                                                    )
-                                                }
-                                                className="rounded-lg bg-slate-900 text-white px-3 py-1.5 text-[11px] font-bold"
-                                            >
-                                                Keep Existing
-                                            </button>
-                                            <button
-                                                type="button"
-                                                disabled={savingAction}
-                                                onClick={() =>
-                                                    handleResultAction(
-                                                        {
-                                                            action: "resolve_conflict",
-                                                            conflictId: c.id,
-                                                            resolution: "ACCEPT_INCOMING",
-                                                        },
-                                                        "Conflict resolved accepting incoming script."
-                                                    )
-                                                }
-                                                className="rounded-lg bg-amber-600 text-white px-3 py-1.5 text-[11px] font-bold"
-                                            >
-                                                Use Incoming
-                                            </button>
-                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setActiveTab("exams");
+                                                openExamDetail(ex.id);
+                                            }}
+                                            className="rounded-xl bg-slate-100 hover:bg-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-800 shrink-0"
+                                        >
+                                            Open Studio
+                                        </button>
                                     </div>
                                 ))}
-                        </div>
-                    )}
-
-                    <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
-                                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                                    <tr>
-                                        <th className="px-4 py-3">Candidate</th>
-                                        <th className="px-4 py-3">Exam</th>
-                                        <th className="px-4 py-3">Score</th>
-                                        <th className="px-4 py-3">Status</th>
-                                        <th className="px-4 py-3">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {(resultsData?.resultItems || []).map((ri: any) => (
-                                        <tr key={ri.id} className="hover:bg-slate-50">
-                                            <td className="px-4 py-3">
-                                                <p className="font-extrabold text-slate-900">
-                                                    {ri.studentName}
-                                                </p>
-                                                <p className="text-[10px] font-mono text-slate-500">
-                                                    {ri.admissionNumber}
-                                                </p>
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <p className="font-semibold text-slate-800">
-                                                    {ri.examTitle}
-                                                </p>
-                                                <p className="text-[10px] font-mono text-slate-400">
-                                                    {ri.examCode}
-                                                </p>
-                                            </td>
-                                            <td className="px-4 py-3 font-black">
-                                                {ri.rawScore}/{ri.maxScore} ({ri.percentage}%) •{" "}
-                                                {ri.grade}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <span
-                                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                                        ri.status === "REJECTED"
-                                                            ? "bg-rose-100 text-rose-800"
-                                                            : ri.status === "VERIFIED"
-                                                              ? "bg-emerald-100 text-emerald-800"
-                                                              : "bg-amber-100 text-amber-800"
-                                                    }`}
-                                                >
-                                                    {ri.status}
-                                                </span>
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <div className="flex items-center gap-1.5">
-                                                    {ri.status !== "VERIFIED" && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                handleResultAction(
-                                                                    { action: "verify", itemId: ri.id },
-                                                                    "Script verified."
-                                                                )
-                                                            }
-                                                            className="rounded-lg bg-emerald-600 text-white px-2.5 py-1 text-[10px] font-black"
-                                                        >
-                                                            Verify
-                                                        </button>
-                                                    )}
-                                                    {ri.status !== "REJECTED" && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                setRejectTarget({
-                                                                    id: ri.id,
-                                                                    studentName: ri.studentName,
-                                                                })
-                                                            }
-                                                            className="rounded-lg bg-rose-100 text-rose-800 px-2.5 py-1 text-[10px] font-bold"
-                                                        >
-                                                            Reject
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
 
-            {activeTab === "students" && (
-                <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <input
-                                type="text"
-                                value={studentSearch}
-                                onChange={(e) => setStudentSearch(e.target.value)}
-                                placeholder="Search student name or ID..."
-                                className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold w-56"
-                            />
-                            <select
-                                value={studentClassFilter}
-                                onChange={(e) => setStudentClassFilter(e.target.value)}
-                                className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold"
-                            >
-                                <option value="">All Classes</option>
-                                {(studentsData?.classes || []).map((c: any) => (
-                                    <option key={c.id} value={c.id}>
-                                        {c.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
+            {/* OMR EXAMS & STUDIO */}
+            {activeTab === "exams" &&
+                (selectedExamDetail?.exam ? (
+                    <ExamStudioPanel
+                        detail={selectedExamDetail}
+                        schoolNameFallback={user.schoolName}
+                        token={token}
+                        campusId={campusId}
+                        savingAction={savingAction}
+                        onBack={() => setSelectedExamDetail(null)}
+                        onDetailChange={setSelectedExamDetail}
+                        onRefreshExam={openExamDetail}
+                        onRefreshAfterMutation={refreshExamsAndOverview}
+                        onOpenPdfViewer={setPdfPreview}
+                        onBanner={setBanner}
+                    />
+                ) : (
+                    <div className="space-y-5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                            <div className="space-y-1">
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    <ScanLine className="h-3 w-3" /> Exam Creation &amp; Sheets
+                                </div>
+                                <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                    OMR Examinations
+                                </h2>
+                                <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                    Create exams, upload bulk answer keys, preview printable OMR sheets, and publish packages for Examiners.
+                                </p>
+                            </div>
                             <button
                                 type="button"
-                                onClick={handleExportStudentsCsv}
-                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700"
+                                onClick={() => {
+                                    const firstClass = examsData?.lookups?.classes?.[0];
+                                    const classSubs = (examsData?.lookups?.subjects || []).filter(
+                                        (s: any) => s.classId === firstClass?.id
+                                    );
+                                    setExamForm((prev) => ({
+                                        ...prev,
+                                        classId: prev.classId || firstClass?.id || "",
+                                        subjectId: prev.subjectId || classSubs[0]?.id || "",
+                                    }));
+                                    setShowCreateExam(true);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shadow-xs shrink-0 self-start sm:self-center"
                             >
-                                <Download className="h-3.5 w-3.5 text-primary" /> Export CSV
+                                <Plus className="h-4 w-4" /> Create OMR Exam
+                            </button>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="relative flex-1 max-w-md">
+                                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    placeholder="Search by exam title, code, subject, or class..."
+                                    value={examSearch}
+                                    onChange={(e) => setExamSearch(e.target.value)}
+                                    className="w-full h-10 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                                />
+                            </div>
+                            <span className="text-xs font-bold text-slate-500">
+                                Total Exams:{" "}
+                                <strong className="text-slate-900">{filteredExams.length}</strong>
+                            </span>
+                        </div>
+
+                        {filteredExams.length === 0 ? (
+                            <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-2.5 shadow-xs">
+                                <div className="h-12 w-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                                    <ScanLine className="h-6 w-6" />
+                                </div>
+                                <h3 className="text-sm font-black text-slate-900">
+                                    No OMR Examinations Found
+                                </h3>
+                                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                                    Create an OMR examination to configure its answer key, preview printable bubble sheets, and publish it for scanning.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                {filteredExams.map((e: any) => (
+                                    <div
+                                        key={e.id}
+                                        className="rounded-3xl bg-white border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between"
+                                    >
+                                        <div className="p-5 bg-slate-50/50 border-b border-slate-100 space-y-2">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                        {e.examCode}
+                                                    </span>
+                                                    <span
+                                                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase inline-flex items-center gap-1 ${
+                                                            e.status === "PUBLISHED" ||
+                                                            e.status === "COMPLETED"
+                                                                ? "bg-emerald-100 text-emerald-800"
+                                                                : "bg-amber-100 text-amber-800"
+                                                        }`}
+                                                    >
+                                                        {e.status === "PUBLISHED" ||
+                                                        e.status === "COMPLETED" ? (
+                                                            <CheckCircle2 className="h-3 w-3" />
+                                                        ) : (
+                                                            <Clock className="h-3 w-3" />
+                                                        )}
+                                                        {e.status}
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center gap-1">
+                                                        <QrCode className="h-2.5 w-2.5" />
+                                                        {e.markingMode}
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteExam(e.id, e.title)}
+                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                                    title="Delete Exam"
+                                                >
+                                                    <Trash2 className="h-4 w-4" />
+                                                </button>
+                                            </div>
+
+                                            <h3 className="text-base font-black text-slate-900">
+                                                {e.title}
+                                            </h3>
+                                            <p className="text-xs text-slate-600 font-medium">
+                                                {e.subjectName} • {e.className}{" "}
+                                                {e.classArmName ? `(${e.classArmName})` : ""}
+                                            </p>
+                                            <p className="text-[11px] text-slate-500">
+                                                Answer Key: {e.answerKeyConfiguredCount}/
+                                                {e.totalQuestions} • Graded Sheets: {e.resultsCount}
+                                            </p>
+                                        </div>
+
+                                        <div className="p-4 flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => openExamDetail(e.id)}
+                                                className="flex-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-white h-10 text-xs font-black"
+                                            >
+                                                Open Studio, Answer Key &amp; Sheet Preview
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                ))}
+
+            {/* RESULTS */}
+            {activeTab === "results" && (
+                <ResultsReviewPanel
+                    resultsData={resultsData}
+                    examFilter={resultsExamFilter}
+                    onExamFilterChange={(exId) => {
+                        setResultsExamFilter(exId);
+                        refreshResultsAndOverview(exId).catch(() => {});
+                    }}
+                    savingAction={savingAction}
+                    onExportCsv={handleExportResultsCsv}
+                    onResultAction={handleResultAction}
+                    onRejectRequest={setRejectTarget}
+                />
+            )}
+
+            {/* STUDENTS REGISTRY */}
+            {activeTab === "students" && (
+                <div className="space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <Users className="h-3 w-3" /> Candidate Directory
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                Students Registry ({filteredStudents.length})
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                Enroll students individually or bulk-import via CSV for automatic OMR sheet personalization.
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <input
+                                ref={csvImportRef}
+                                type="file"
+                                accept=".csv,.txt"
+                                onChange={handleImportStudentsCsv}
+                                className="hidden"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => csvImportRef.current?.click()}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 h-10 text-xs font-bold text-slate-700"
+                            >
+                                <Upload className="h-3.5 w-3.5 text-primary" /> Import CSV
                             </button>
                             <button
                                 type="button"
-                                onClick={() => openAdminWeb("/admin/students")}
-                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700"
+                                disabled={filteredStudents.length === 0}
+                                onClick={() => handleExportStudentsCsv(filteredStudents)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 px-3.5 h-10 text-xs font-bold text-slate-700"
                             >
-                                <Globe className="h-3.5 w-3.5 text-primary" /> Bulk Import (Browser)
+                                <Download className="h-3.5 w-3.5 text-primary" /> Export CSV
                             </button>
                             <button
                                 type="button"
@@ -1150,104 +1070,169 @@ export function AdminDashboard({
                                     });
                                     setShowStudentModal(true);
                                 }}
-                                className="inline-flex items-center gap-1 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shadow-xs"
                             >
-                                <Plus className="h-3.5 w-3.5" /> Add Student
+                                <Plus className="h-4 w-4" /> Add Candidate
                             </button>
                         </div>
                     </div>
 
-                    <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
-                                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500">
-                                    <tr>
-                                        <th className="px-4 py-3">Candidate ID</th>
-                                        <th className="px-4 py-3">Full Name</th>
-                                        <th className="px-4 py-3">Class / Arm</th>
-                                        <th className="px-4 py-3">Sex</th>
-                                        <th className="px-4 py-3">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {(studentsData?.students || []).map((s: any) => (
-                                        <tr key={s.id} className="hover:bg-slate-50">
-                                            <td className="px-4 py-3 font-mono font-bold text-primary">
-                                                {s.admissionNumber}
-                                            </td>
-                                            <td className="px-4 py-3 font-extrabold text-slate-900">
-                                                {s.fullName}
-                                            </td>
-                                            <td className="px-4 py-3 text-slate-600">
-                                                {s.className} {s.classArmName || ""}
-                                            </td>
-                                            <td className="px-4 py-3">{s.sex}</td>
-                                            <td className="px-4 py-3 flex items-center gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setStudentForm({
-                                                            id: s.id,
-                                                            fullName: s.fullName,
-                                                            sex: s.sex,
-                                                            classId: s.classId,
-                                                            classArmId: s.classArmId || "",
-                                                            admissionNumber: s.admissionNumber,
-                                                        });
-                                                        setShowStudentModal(true);
-                                                    }}
-                                                    className="text-xs font-bold text-primary hover:underline"
-                                                >
-                                                    Edit
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        portalFetch("/admin/students", {
-                                                            method: "POST",
-                                                            token,
-                                                            campusId,
-                                                            body: { action: "delete", id: s.id },
-                                                        }).then(loadAllData)
-                                                    }
-                                                    className="text-rose-600 hover:text-rose-800"
-                                                >
-                                                    <Trash2 className="h-3.5 w-3.5" />
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-7 relative">
+                            <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                                type="text"
+                                value={studentSearch}
+                                onChange={(e) => setStudentSearch(e.target.value)}
+                                placeholder="Search by candidate name or admission number..."
+                                className="w-full h-10 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                            />
+                        </div>
+                        <div className="sm:col-span-5">
+                            <select
+                                value={studentClassFilter}
+                                onChange={(e) => setStudentClassFilter(e.target.value)}
+                                className="w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+                            >
+                                <option value="">All Classes</option>
+                                {(studentsData?.classes || []).map((c: any) => (
+                                    <option key={c.id} value={c.id}>
+                                        {c.name}
+                                    </option>
+                                ))}
+                            </select>
                         </div>
                     </div>
+
+                    {filteredStudents.length === 0 ? (
+                        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-2.5 shadow-xs">
+                            <div className="h-12 w-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+                                <Users className="h-6 w-6" />
+                            </div>
+                            <h3 className="text-sm font-black text-slate-900">No Candidates Found</h3>
+                            <p className="text-xs text-slate-500 max-w-md mx-auto">
+                                Add students individually or upload a CSV file (`FullName, AdmissionNumber, Sex`) to populate your roster.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="rounded-3xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500">
+                                        <tr>
+                                            <th className="px-5 py-3">Candidate ID</th>
+                                            <th className="px-4 py-3">Full Name</th>
+                                            <th className="px-4 py-3">Class / Arm</th>
+                                            <th className="px-4 py-3">Sex</th>
+                                            <th className="px-5 py-3 text-right">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {filteredStudents.map((s: any) => (
+                                            <tr key={s.id} className="hover:bg-slate-50/70">
+                                                <td className="px-5 py-3 font-mono font-bold text-primary">
+                                                    {s.admissionNumber}
+                                                </td>
+                                                <td className="px-4 py-3 font-extrabold text-slate-900">
+                                                    {s.fullName}
+                                                </td>
+                                                <td className="px-4 py-3 text-slate-600">
+                                                    {s.className} {s.classArmName || ""}
+                                                </td>
+                                                <td className="px-4 py-3">{s.sex}</td>
+                                                <td className="px-5 py-3 text-right">
+                                                    <div className="inline-flex items-center gap-2.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setStudentForm({
+                                                                    id: s.id,
+                                                                    fullName: s.fullName,
+                                                                    sex: s.sex,
+                                                                    classId: s.classId,
+                                                                    classArmId: s.classArmId || "",
+                                                                    admissionNumber: s.admissionNumber,
+                                                                });
+                                                                setShowStudentModal(true);
+                                                            }}
+                                                            className="text-xs font-bold text-primary hover:underline"
+                                                        >
+                                                            Edit
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                portalFetch("/admin/students", {
+                                                                    method: "POST",
+                                                                    token,
+                                                                    campusId,
+                                                                    body: { action: "delete", id: s.id },
+                                                                }).then(() =>
+                                                                    refreshStudentsAndOverview()
+                                                                )
+                                                            }
+                                                            className="text-rose-600 hover:text-rose-800"
+                                                            aria-label="Delete candidate"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
+            {/* ACADEMICS (CLASSES, SUBJECTS, SESSIONS) */}
             {activeTab === "academics" && (
-                <div className="space-y-4">
-                    <div className="flex gap-2">
-                        {(["classes", "subjects", "sessions"] as const).map((sub) => (
-                            <button
-                                key={sub}
-                                type="button"
-                                onClick={() => setAcademicSubTab(sub)}
-                                className={`px-3.5 py-2 rounded-xl text-xs font-black capitalize ${
-                                    academicSubTab === sub
-                                        ? "bg-primary text-white"
-                                        : "bg-white border border-slate-200 text-slate-700"
-                                }`}
-                            >
-                                {sub}
-                            </button>
-                        ))}
+                <div className="space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <BookOpen className="h-3 w-3" /> Academic Setup
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                Classes, Subjects &amp; Sessions
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                Organize classes and arms, batch-configure curriculum subjects, and control active sessions &amp; terms.
+                            </p>
+                        </div>
+
+                        <div className="inline-flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200 shrink-0 self-start sm:self-center">
+                            {(
+                                [
+                                    ["classes", "Classes & Arms"],
+                                    ["subjects", "Subjects"],
+                                    ["sessions", "Sessions & Terms"],
+                                ] as const
+                            ).map(([key, label]) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => setAcademicSubTab(key)}
+                                    className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all ${
+                                        academicSubTab === key
+                                            ? "bg-primary text-white shadow-xs"
+                                            : "text-slate-600 hover:text-slate-900"
+                                    }`}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
                     {academicSubTab === "classes" && (
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 h-fit">
+                            <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 h-fit shadow-xs">
                                 <h3 className="text-xs font-black uppercase text-slate-700">
-                                    Add Class & Arms
+                                    Add Class &amp; Arms
                                 </h3>
                                 <input
                                     type="text"
@@ -1279,116 +1264,76 @@ export function AdminDashboard({
                                             "Class created."
                                         )
                                     }
-                                    className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
+                                    className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black disabled:opacity-50"
                                 >
                                     Save Class
                                 </button>
                             </div>
                             <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                {(academicsData?.classes || []).map((c: any) => (
-                                    <div
-                                        key={c.id}
-                                        className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2"
-                                    >
-                                        <div className="flex items-center justify-between">
-                                            <h4 className="text-sm font-black text-slate-900">
-                                                {c.name}
-                                            </h4>
-                                            <span className="text-[11px] font-bold text-slate-500">
-                                                {c.studentsCount} students
-                                            </span>
-                                        </div>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {(c.arms || []).map((a: any) => (
-                                                <span
-                                                    key={a.id}
-                                                    className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold"
-                                                >
-                                                    Arm {a.name}
-                                                </span>
-                                            ))}
-                                        </div>
+                                {(academicsData?.classes || []).length === 0 ? (
+                                    <div className="sm:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-500">
+                                        No classes configured yet. Add your first class on the left.
                                     </div>
-                                ))}
+                                ) : (
+                                    (academicsData?.classes || []).map((c: any) => (
+                                        <div
+                                            key={c.id}
+                                            className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2 shadow-xs"
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <h4 className="text-sm font-black text-slate-900">
+                                                    {c.name}
+                                                </h4>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-[11px] font-bold text-slate-500">
+                                                        {c.studentsCount} students
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            handleAcademicAction(
+                                                                { action: "delete_class", id: c.id },
+                                                                `Deleted class ${c.name}.`
+                                                            )
+                                                        }
+                                                        className="text-slate-400 hover:text-rose-600"
+                                                        aria-label="Delete class"
+                                                    >
+                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {(c.arms || []).map((a: any) => (
+                                                    <span
+                                                        key={a.id}
+                                                        className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold"
+                                                    >
+                                                        Arm {a.name}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
                             </div>
                         </div>
                     )}
 
                     {academicSubTab === "subjects" && (
-                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 h-fit">
-                                <h3 className="text-xs font-black uppercase text-slate-700">
-                                    Add Subject
-                                </h3>
-                                <select
-                                    value={subjectClassId || academicsData?.classes?.[0]?.id || ""}
-                                    onChange={(e) => setSubjectClassId(e.target.value)}
-                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                                >
-                                    {(academicsData?.classes || []).map((c: any) => (
-                                        <option key={c.id} value={c.id}>
-                                            {c.name}
-                                        </option>
-                                    ))}
-                                </select>
-                                <input
-                                    type="text"
-                                    placeholder="Subject Name (e.g. Mathematics)"
-                                    value={subjectNameInput}
-                                    onChange={(e) => setSubjectNameInput(e.target.value)}
-                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                                />
-                                <input
-                                    type="text"
-                                    placeholder="Subject Code (e.g. MTH)"
-                                    value={subjectCodeInput}
-                                    onChange={(e) => setSubjectCodeInput(e.target.value)}
-                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                                />
-                                <button
-                                    type="button"
-                                    disabled={savingAction || !subjectNameInput.trim()}
-                                    onClick={() =>
-                                        handleAcademicAction(
-                                            {
-                                                action: "create_subject",
-                                                classId:
-                                                    subjectClassId ||
-                                                    academicsData?.classes?.[0]?.id,
-                                                name: subjectNameInput,
-                                                code: subjectCodeInput,
-                                            },
-                                            "Subject added."
-                                        )
-                                    }
-                                    className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
-                                >
-                                    Add Subject
-                                </button>
-                            </div>
-                            <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                {(academicsData?.subjects || []).map((sub: any) => (
-                                    <div
-                                        key={sub.id}
-                                        className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between"
-                                    >
-                                        <div>
-                                            <p className="text-sm font-black text-slate-900">
-                                                {sub.name} {sub.code ? `(${sub.code})` : ""}
-                                            </p>
-                                            <p className="text-[11px] text-slate-500">
-                                                Class: {sub.className}
-                                            </p>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
+                        <CurriculumSubjectsPanel
+                            subjects={academicsData?.subjects || []}
+                            classes={academicsData?.classes || []}
+                            token={token}
+                            campusId={campusId}
+                            onRefreshAcademics={refreshAcademicsAndOverview}
+                            onBanner={setBanner}
+                        />
                     )}
 
                     {academicSubTab === "sessions" && (
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                            <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 shadow-xs">
                                 <h3 className="text-xs font-black uppercase text-slate-700">
                                     New Academic Session
                                 </h3>
@@ -1401,6 +1346,7 @@ export function AdminDashboard({
                                 />
                                 <button
                                     type="button"
+                                    disabled={savingAction || !sessionName.trim()}
                                     onClick={() =>
                                         handleAcademicAction(
                                             {
@@ -1411,7 +1357,7 @@ export function AdminDashboard({
                                             "Session created and activated."
                                         )
                                     }
-                                    className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
+                                    className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black disabled:opacity-50"
                                 >
                                     Create &amp; Set Active Session
                                 </button>
@@ -1419,14 +1365,19 @@ export function AdminDashboard({
                                     {(academicsData?.sessions || []).map((ses: any) => (
                                         <div
                                             key={ses.id}
-                                            className="rounded-xl border border-slate-200 p-3 flex items-center justify-between"
+                                            className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2"
                                         >
                                             <div>
                                                 <p className="text-xs font-black">{ses.name}</p>
                                                 <p className="text-[10px] text-slate-500">
                                                     Terms:{" "}
                                                     {(ses.terms || [])
-                                                        .map((t: any) => `${t.name}${t.isActive ? " (Active)" : ""}`)
+                                                        .map(
+                                                            (t: any) =>
+                                                                `${t.name}${
+                                                                    t.isActive ? " (Active)" : ""
+                                                                }`
+                                                        )
                                                         .join(", ") || "None"}
                                                 </p>
                                             </div>
@@ -1435,7 +1386,10 @@ export function AdminDashboard({
                                                     type="button"
                                                     onClick={() =>
                                                         handleAcademicAction(
-                                                            { action: "activate_session", id: ses.id },
+                                                            {
+                                                                action: "activate_session",
+                                                                id: ses.id,
+                                                            },
                                                             "Active session switched."
                                                         )
                                                     }
@@ -1449,7 +1403,7 @@ export function AdminDashboard({
                                 </div>
                             </div>
 
-                            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 h-fit">
+                            <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 h-fit shadow-xs">
                                 <h3 className="text-xs font-black uppercase text-slate-700">
                                     Add Academic Term
                                 </h3>
@@ -1473,6 +1427,7 @@ export function AdminDashboard({
                                 />
                                 <button
                                     type="button"
+                                    disabled={savingAction || !termName.trim()}
                                     onClick={() =>
                                         handleAcademicAction(
                                             {
@@ -1486,7 +1441,7 @@ export function AdminDashboard({
                                             "Term created & set active."
                                         )
                                     }
-                                    className="w-full h-10 rounded-xl bg-slate-900 text-white text-xs font-black"
+                                    className="w-full h-10 rounded-xl bg-slate-900 text-white text-xs font-black disabled:opacity-50"
                                 >
                                     Add &amp; Activate Term
                                 </button>
@@ -1496,89 +1451,132 @@ export function AdminDashboard({
                 </div>
             )}
 
+            {/* STAFF / EXAMINERS */}
             {activeTab === "staff" && (
-                <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-black text-slate-900">
-                            OMR Examiners ({staffData?.examiners?.length || 0})
-                        </h2>
+                <div className="space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                        <div className="space-y-1">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <UserCheck className="h-3 w-3" /> Authorized Scanners
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                                OMR Examiners ({staffData?.examiners?.length || 0})
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                                Provision examiner access codes, reset temporary passwords, and manage active credentials.
+                            </p>
+                        </div>
                         <button
                             type="button"
                             onClick={() => setShowCreateExaminer(true)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shadow-xs shrink-0 self-start sm:self-center"
                         >
-                            <Plus className="h-3.5 w-3.5" /> Add Examiner
+                            <Plus className="h-4 w-4" /> Enroll Examiner
                         </button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                        {(staffData?.examiners || []).map((ex: any) => (
-                            <div
-                                key={ex.id}
-                                className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2 shadow-sm"
-                            >
-                                <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0">
-                                        <p className="text-sm font-black text-slate-900 truncate">
-                                            {ex.name}
-                                        </p>
-                                        <p className="text-[11px] font-mono font-bold text-primary">
-                                            {ex.examinerCode}
-                                        </p>
-                                    </div>
-                                    <span
-                                        className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                            ex.isActive
-                                                ? "bg-emerald-100 text-emerald-800"
-                                                : "bg-slate-200 text-slate-600"
-                                        }`}
-                                    >
-                                        {ex.isActive ? "Active" : "Inactive"}
-                                    </span>
-                                </div>
-                                <p className="text-[11px] text-slate-500 truncate">{ex.email}</p>
-                                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            portalFetch("/admin/staff", {
-                                                method: "POST",
-                                                token,
-                                                campusId,
-                                                body: { action: "toggle_active", userId: ex.userId },
-                                            }).then(loadAllData)
-                                        }
-                                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold"
-                                    >
-                                        {ex.isActive ? "Deactivate" : "Activate"}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            portalFetch<any>("/admin/staff", {
-                                                method: "POST",
-                                                token,
-                                                campusId,
-                                                body: { action: "reset_password", userId: ex.userId },
-                                            }).then((r) =>
-                                                setBanner({
-                                                    text: `New password for ${ex.name}: ${r.newPassword}`,
-                                                    tone: "success",
-                                                })
-                                            )
-                                        }
-                                        className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold"
-                                    >
-                                        Reset Password
-                                    </button>
-                                </div>
+
+                    {(staffData?.examiners || []).length === 0 ? (
+                        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-2.5 shadow-xs">
+                            <div className="h-12 w-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+                                <UserCheck className="h-6 w-6" />
                             </div>
-                        ))}
-                    </div>
+                            <h3 className="text-sm font-black text-slate-900">
+                                No Examiners Enrolled Yet
+                            </h3>
+                            <p className="text-xs text-slate-500 max-w-md mx-auto">
+                                Enroll your invigilators or examiners so they can sign in and scan printed OMR answer sheets.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                            {(staffData?.examiners || []).map((ex: any) => (
+                                <div
+                                    key={ex.id}
+                                    className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3 shadow-xs"
+                                >
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-black text-slate-900 truncate">
+                                                {ex.name}
+                                            </p>
+                                            <p className="text-xs font-mono font-bold text-primary">
+                                                {ex.examinerCode}
+                                            </p>
+                                        </div>
+                                        <span
+                                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                                                ex.isActive
+                                                    ? "bg-emerald-100 text-emerald-800"
+                                                    : "bg-slate-200 text-slate-600"
+                                            }`}
+                                        >
+                                            {ex.isActive ? "Active" : "Inactive"}
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-500 truncate">{ex.email}</p>
+                                    <div className="flex items-center gap-2 pt-2.5 border-t border-slate-100">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                portalFetch("/admin/staff", {
+                                                    method: "POST",
+                                                    token,
+                                                    campusId,
+                                                    body: {
+                                                        action: "toggle_active",
+                                                        userId: ex.userId,
+                                                    },
+                                                }).then(refreshStaffAndOverview)
+                                            }
+                                            className="rounded-xl border border-slate-200 px-3 py-1.5 text-[11px] font-bold hover:bg-slate-50"
+                                        >
+                                            {ex.isActive ? "Deactivate" : "Activate"}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                portalFetch<any>("/admin/staff", {
+                                                    method: "POST",
+                                                    token,
+                                                    campusId,
+                                                    body: {
+                                                        action: "reset_password",
+                                                        userId: ex.userId,
+                                                    },
+                                                }).then((r) =>
+                                                    setBanner({
+                                                        text: `New password for ${ex.name}: ${r.newPassword}`,
+                                                        tone: "success",
+                                                    })
+                                                )
+                                            }
+                                            className="rounded-xl bg-slate-100 hover:bg-slate-200 px-3 py-1.5 text-[11px] font-bold"
+                                        >
+                                            Reset Password
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
 
+            {/* SCHOOL SETTINGS & BRANDING */}
             {activeTab === "settings" && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="space-y-5">
+                    <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <Building2 className="h-3 w-3" /> School Profile
+                        </div>
+                        <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight mt-1">
+                            School Information &amp; Sheet Branding
+                        </h2>
+                        <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
+                            Details configured here personalize your portal sidebar and printed A4 OMR answer sheets.
+                        </p>
+                    </div>
+
                     <form
                         onSubmit={async (e) => {
                             e.preventDefault();
@@ -1590,98 +1588,167 @@ export function AdminDashboard({
                                     campusId,
                                     body: settingsForm,
                                 });
-                                setBanner({ text: "School settings saved!", tone: "success" });
-                                await loadAllData();
+                                setBanner({ text: "School settings saved cleanly.", tone: "success" });
+                                await refreshOverviewOnly();
                             } catch (err: any) {
-                                setBanner({ text: err?.message || "Failed to save settings.", tone: "error" });
+                                setBanner({
+                                    text: err?.message || "Failed to save settings.",
+                                    tone: "error",
+                                });
                             } finally {
                                 setSavingAction(false);
                             }
                         }}
-                        className="lg:col-span-2 rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-3"
+                        className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs space-y-4 max-w-3xl"
                     >
-                        <h3 className="text-sm font-black text-slate-900">
-                            School Profile &amp; Branding
-                        </h3>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <input
-                                type="text"
-                                required
-                                placeholder="School Name"
-                                value={settingsForm.name}
-                                onChange={(e) => setSettingsForm((p) => ({ ...p, name: e.target.value }))}
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
-                            <input
-                                type="email"
-                                placeholder="Official Email"
-                                value={settingsForm.email}
-                                onChange={(e) => setSettingsForm((p) => ({ ...p, email: e.target.value }))}
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
-                            <input
-                                type="text"
-                                placeholder="Phone"
-                                value={settingsForm.phone}
-                                onChange={(e) => setSettingsForm((p) => ({ ...p, phone: e.target.value }))}
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
-                            <input
-                                type="text"
-                                placeholder="School Motto / Slogan"
-                                value={settingsForm.slogan}
-                                onChange={(e) => setSettingsForm((p) => ({ ...p, slogan: e.target.value }))}
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
-                            <input
-                                type="text"
-                                placeholder="School Address"
-                                value={settingsForm.address}
-                                onChange={(e) => setSettingsForm((p) => ({ ...p, address: e.target.value }))}
-                                className="sm:col-span-2 h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div>
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    School Name
+                                </label>
+                                <input
+                                    type="text"
+                                    value={settingsForm.name}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, name: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    Official Email
+                                </label>
+                                <input
+                                    type="email"
+                                    value={settingsForm.email}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, email: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    Contact Phone
+                                </label>
+                                <input
+                                    type="text"
+                                    value={settingsForm.phone}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, phone: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    School Motto / Slogan
+                                </label>
+                                <input
+                                    type="text"
+                                    value={settingsForm.slogan}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, slogan: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                            </div>
+                            <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    Campus Address
+                                </label>
+                                <input
+                                    type="text"
+                                    value={settingsForm.address}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({ ...p, address: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    Primary Color
+                                </label>
+                                <input
+                                    type="color"
+                                    value={settingsForm.themePrimary || "#141f52"}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({
+                                            ...p,
+                                            themePrimary: e.target.value,
+                                        }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 cursor-pointer"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    Accent Color
+                                </label>
+                                <input
+                                    type="color"
+                                    value={settingsForm.themeSecondary || "#FFD700"}
+                                    onChange={(e) =>
+                                        setSettingsForm((p) => ({
+                                            ...p,
+                                            themeSecondary: e.target.value,
+                                        }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 cursor-pointer"
+                                />
+                            </div>
+                            <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                                    School Logo Upload (Optional)
+                                </label>
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (!file) return;
+                                        if (file.size > 1.8 * 1024 * 1024) {
+                                            setBanner({
+                                                text: "Logo file must be under 1.8 MB.",
+                                                tone: "warn",
+                                            });
+                                            return;
+                                        }
+                                        const reader = new FileReader();
+                                        reader.onload = () => {
+                                            if (typeof reader.result === "string") {
+                                                setSettingsForm((p) => ({
+                                                    ...p,
+                                                    logoUrl: reader.result as string,
+                                                }));
+                                            }
+                                        };
+                                        reader.readAsDataURL(file);
+                                    }}
+                                    className="block w-full text-xs text-slate-600"
+                                />
+                            </div>
                         </div>
                         <button
                             type="submit"
                             disabled={savingAction}
-                            className="rounded-xl bg-primary px-5 py-2.5 text-xs font-black text-white"
+                            className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-black text-white shadow-xs disabled:opacity-60"
                         >
-                            {savingAction ? "Saving..." : "Save Branding & Info"}
+                            {savingAction && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            Save School Info &amp; Branding
                         </button>
                     </form>
-
-                    <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-2.5 h-fit">
-                        <h3 className="text-sm font-black text-slate-900">
-                            Built-In Browser Shortcuts
-                        </h3>
-                        <p className="text-[11px] text-slate-500">
-                            Open full web modules seamlessly inside GenAlpha OMR without leaving the app.
-                        </p>
-                        {[
-                            { label: "Offline Packages Vault", path: "/admin/packages" },
-                            { label: "Academic Reports & Broadsheets", path: "/admin/reports" },
-                            { label: "Student CSV Importer", path: "/admin/students" },
-                        ].map((link) => (
-                            <button
-                                key={link.path}
-                                type="button"
-                                onClick={() => openAdminWeb(link.path)}
-                                className="w-full flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
-                            >
-                                <span>{link.label}</span>
-                                <Globe className="h-3.5 w-3.5 text-primary" />
-                            </button>
-                        ))}
-                    </div>
                 </div>
             )}
 
             {/* Create Exam Modal */}
             {showCreateExam && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
                     <form
                         onSubmit={handleCreateExam}
-                        className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl"
+                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
                     >
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-black text-slate-900">Create OMR Exam</h3>
@@ -1701,7 +1768,17 @@ export function AdminDashboard({
                             <select
                                 required
                                 value={examForm.classId}
-                                onChange={(e) => setExamForm((p) => ({ ...p, classId: e.target.value }))}
+                                onChange={(e) => {
+                                    const cid = e.target.value;
+                                    const firstSub = (examsData?.lookups?.subjects || []).find(
+                                        (s: any) => s.classId === cid
+                                    );
+                                    setExamForm((p) => ({
+                                        ...p,
+                                        classId: cid,
+                                        subjectId: firstSub?.id || "",
+                                    }));
+                                }}
                                 className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
                             >
                                 {(examsData?.lookups?.classes || []).map((c: any) => (
@@ -1713,11 +1790,15 @@ export function AdminDashboard({
                             <select
                                 required
                                 value={examForm.subjectId}
-                                onChange={(e) => setExamForm((p) => ({ ...p, subjectId: e.target.value }))}
+                                onChange={(e) =>
+                                    setExamForm((p) => ({ ...p, subjectId: e.target.value }))
+                                }
                                 className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
                             >
                                 {(examsData?.lookups?.subjects || [])
-                                    .filter((s: any) => !examForm.classId || s.classId === examForm.classId)
+                                    .filter(
+                                        (s: any) => !examForm.classId || s.classId === examForm.classId
+                                    )
                                     .map((s: any) => (
                                         <option key={s.id} value={s.id}>
                                             {s.name}
@@ -1784,7 +1865,7 @@ export function AdminDashboard({
                             disabled={savingAction}
                             className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
                         >
-                            {savingAction ? "Creating..." : "Create Exam & Open Answer Key"}
+                            {savingAction ? "Creating..." : "Create Exam & Open Studio"}
                         </button>
                     </form>
                 </div>
@@ -1792,10 +1873,10 @@ export function AdminDashboard({
 
             {/* Add / Edit Student Modal */}
             {showStudentModal && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
                     <form
                         onSubmit={handleSaveStudent}
-                        className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl"
+                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
                     >
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-black text-slate-900">
@@ -1810,13 +1891,17 @@ export function AdminDashboard({
                             required
                             placeholder="Candidate Full Name"
                             value={studentForm.fullName}
-                            onChange={(e) => setStudentForm((p) => ({ ...p, fullName: e.target.value }))}
+                            onChange={(e) =>
+                                setStudentForm((p) => ({ ...p, fullName: e.target.value }))
+                            }
                             className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
                         />
                         <div className="grid grid-cols-2 gap-2">
                             <select
                                 value={studentForm.sex}
-                                onChange={(e) => setStudentForm((p) => ({ ...p, sex: e.target.value }))}
+                                onChange={(e) =>
+                                    setStudentForm((p) => ({ ...p, sex: e.target.value }))
+                                }
                                 className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
                             >
                                 <option value="Male">Male</option>
@@ -1825,7 +1910,9 @@ export function AdminDashboard({
                             <select
                                 required
                                 value={studentForm.classId}
-                                onChange={(e) => setStudentForm((p) => ({ ...p, classId: e.target.value }))}
+                                onChange={(e) =>
+                                    setStudentForm((p) => ({ ...p, classId: e.target.value }))
+                                }
                                 className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
                             >
                                 {(studentsData?.classes || []).map((c: any) => (
@@ -1862,10 +1949,10 @@ export function AdminDashboard({
 
             {/* Add Examiner Modal */}
             {showCreateExaminer && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
                     <form
                         onSubmit={handleCreateExaminer}
-                        className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl"
+                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
                     >
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-black text-slate-900">
@@ -1929,10 +2016,10 @@ export function AdminDashboard({
 
             {/* Reject Script Modal */}
             {rejectTarget && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
                         <h3 className="text-base font-black text-slate-900">
-                            Reject Script for Re-Grading
+                            Reject Script for Re-Scanning
                         </h3>
                         <p className="text-xs text-slate-600">
                             Rejecting <strong>{rejectTarget.studentName}</strong> re-opens the exam

@@ -12,7 +12,6 @@ import {
     CloudUpload,
     Download,
     FileCheck2,
-    Globe,
     History,
     ImagePlus,
     LogOut,
@@ -34,8 +33,7 @@ import {
     WifiOff,
     X,
 } from "lucide-react";
-import { Examiner, getStoredAuth } from "../lib/auth";
-import { openPortalInAppBrowser } from "../lib/inAppBrowser";
+import { Examiner } from "../lib/auth";
 import { generateOmrSheetPdfBlob } from "../lib/omrPdfExport";
 import { portalFetch } from "../lib/portalApi";
 import { InAppDocumentViewer, type InAppPdfPreviewPayload } from "./InAppDocumentViewer";
@@ -141,7 +139,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.1.1");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.1.2");
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [portalSummary, setPortalSummary] = useState<{
         publishedExams: number;
@@ -254,17 +252,17 @@ export function Dashboard({
                 });
             }
 
-            const freshExams = await syncOmrPackages(examiner.schoolId);
+            // Fetch exam delta packages, cloud examiner state, and portal summary in parallel (1 RTT instead of 3!)
+            const [freshExams, cloudState, exOverview] = await Promise.all([
+                syncOmrPackages(examiner.schoolId),
+                fetchCloudExaminerState(examiner.schoolId, examiner.userId),
+                portalFetch<any>("/examiner/overview", { campusId: examiner.schoolId }).catch(() => null),
+            ]);
             setExams(freshExams);
             setSelectedExam((prev) =>
                 prev ? freshExams.find((e) => e.id === prev.id) || null : null
             );
-
-            const [updatedSheets, cloudState, exOverview] = await Promise.all([
-                getLocalGradedSheets(examiner.schoolId),
-                fetchCloudExaminerState(examiner.schoolId, examiner.userId),
-                portalFetch<any>("/examiner/overview", { campusId: examiner.schoolId }).catch(() => null),
-            ]);
+            const updatedSheets = await getLocalGradedSheets(examiner.schoolId);
             setSheets(updatedSheets);
             setCloudHistory(cloudState.packages);
             setRejectedSheets(cloudState.rejectedItems);
@@ -880,48 +878,52 @@ export function Dashboard({
         setVerifiedBarcode("");
     };
 
-    const handleOpenExaminerPortalWeb = async (nextPath = "/examiner") => {
-        const stored = await getStoredAuth().catch(() => null);
-        await openPortalInAppBrowser({
-            token: stored?.token || null,
-            nextPath,
-            campusId: examiner.schoolId,
-            subdomain: examiner.subdomain,
-            title: `${examiner.schoolName} — Examiner Web Portal`,
-        });
-    };
-
     const handlePreviewExamPdf = async (exam: OmrExamPackage) => {
         try {
+            const previewExam = {
+                id: exam.id,
+                title: exam.title,
+                examCode: exam.examCode,
+                totalQuestions: exam.totalQuestions,
+                optionsCount: exam.optionsCount,
+                totalMarks: exam.totalMarks,
+                durationMinutes: exam.durationMinutes,
+                sessionName: exam.sessionName,
+                termName: exam.termName,
+                scoringType: exam.scoringType,
+                markingMode: exam.markingMode,
+                subject: { name: exam.subjectName, code: exam.subjectCode },
+                class: { name: exam.className },
+                classArm: { name: exam.classArmName },
+            };
+            const previewSchoolInfo = {
+                logoUrl: resolvePortalAssetUrl(schoolLogoUrl) || undefined,
+                themePrimary: examiner.themePrimary || undefined,
+                themeSecondary: examiner.themeSecondary || undefined,
+            };
             const { blob, fileName } = await generateOmrSheetPdfBlob({
-                exam: {
-                    id: exam.id,
-                    title: exam.title,
-                    examCode: exam.examCode,
-                    totalQuestions: exam.totalQuestions,
-                    optionsCount: exam.optionsCount,
-                    totalMarks: exam.totalMarks,
-                    durationMinutes: exam.durationMinutes,
-                    sessionName: exam.sessionName,
-                    termName: exam.termName,
-                    scoringType: exam.scoringType,
-                    markingMode: exam.markingMode,
-                    subject: { name: exam.subjectName, code: exam.subjectCode },
-                    class: { name: exam.className },
-                    classArm: { name: exam.classArmName },
-                },
+                exam: previewExam,
                 schoolName: examiner.schoolName,
-                schoolInfo: {
-                    logoUrl: resolvePortalAssetUrl(schoolLogoUrl) || undefined,
-                    themePrimary: examiner.themePrimary || undefined,
-                    themeSecondary: examiner.themeSecondary || undefined,
-                },
+                schoolInfo: previewSchoolInfo,
             });
             setPdfPreview({
                 title: `${exam.examCode} — Master OMR Answer Sheet`,
                 subtitle: `${exam.title} • ${exam.subjectName}`,
                 filename: fileName,
                 pdfBlob: blob,
+                sheetPreview: {
+                    exam: previewExam,
+                    schoolName: examiner.schoolName,
+                    schoolInfo: previewSchoolInfo,
+                    candidates: (exam.students || [])
+                        .filter((s) => Boolean(s.sheetBarcode))
+                        .map((s) => ({
+                            id: s.id,
+                            fullName: s.fullName,
+                            admissionNumber: s.admissionNumber,
+                            barcode: s.sheetBarcode || "",
+                        })),
+                },
                 summaryRows: [
                     { label: "Exam Code", value: exam.examCode },
                     { label: "Questions", value: `${exam.totalQuestions} (${exam.optionsCount} opts)` },
@@ -1254,22 +1256,6 @@ export function Dashboard({
                             <div style={{ borderColor: borderTone }} className="space-y-1 p-3 border-t">
                                 <button
                                     type="button"
-                                    onClick={() => handleOpenExaminerPortalWeb("/examiner")}
-                                    title={sidebarCollapsed ? "Built-In Web Portal" : undefined}
-                                    style={{ color: mutedInk }}
-                                    className={`w-full h-9 ${
-                                        sidebarCollapsed ? "justify-center px-2" : "px-3 gap-2.5"
-                                    } rounded-xl hover:bg-white/10 text-[13px] font-semibold flex items-center transition-colors`}
-                                >
-                                    <span style={{ color: secondaryHex }} className="shrink-0">
-                                        <Globe className="h-4 w-4" />
-                                    </span>
-                                    {!sidebarCollapsed && (
-                                        <span className="truncate">Open Web Portal</span>
-                                    )}
-                                </button>
-                                <button
-                                    type="button"
                                     onClick={() => triggerAppUpdateCheck()}
                                     title={sidebarCollapsed ? "Check for Updates" : undefined}
                                     style={{ color: mutedInk }}
@@ -1331,21 +1317,14 @@ export function Dashboard({
                                                 {portalSummary.totalGraded}
                                             </p>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleOpenExaminerPortalWeb("/examiner")}
-                                            className="rounded-2xl bg-slate-900 text-white px-3.5 py-2.5 text-left hover:bg-slate-800 transition flex items-center justify-between"
-                                        >
-                                            <div>
-                                                <p className="text-[10px] font-black uppercase text-amber-300">
-                                                    Examiner Portal
-                                                </p>
-                                                <p className="text-xs font-extrabold mt-0.5">
-                                                    Open Web View
-                                                </p>
-                                            </div>
-                                            <Globe className="h-4 w-4 text-amber-400 shrink-0" />
-                                        </button>
+                                        <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
+                                            <p className="text-[10px] font-black uppercase text-slate-400">
+                                                Offline Ready
+                                            </p>
+                                            <p className="text-lg font-black text-primary">
+                                                {exams.length} Pack{exams.length === 1 ? "" : "s"}
+                                            </p>
+                                        </div>
                                     </div>
                                 )}
 
@@ -1834,48 +1813,6 @@ export function Dashboard({
                                                 </div>
                                             </div>
 
-                                            {lastGradedSheet && lastGradedSheet.examId === selectedExam.id && (
-                                                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
-                                                    <div className="flex items-start justify-between gap-2">
-                                                        <div className="min-w-0">
-                                                            <div className="text-[10px] font-black uppercase tracking-wider text-primary">
-                                                                Last Scanned Sheet
-                                                            </div>
-                                                            <h3 className="text-sm font-black text-slate-900 truncate">
-                                                                {lastGradedSheet.studentName} (
-                                                                {lastGradedSheet.studentIdentifier})
-                                                            </h3>
-                                                            <div className="text-xs font-bold text-slate-600">
-                                                                Score:{" "}
-                                                                <span className="text-slate-950 font-black">
-                                                                    {lastGradedSheet.rawScore}/
-                                                                    {lastGradedSheet.totalMarks}
-                                                                </span>{" "}
-                                                                ({lastGradedSheet.percentage}% • Grade{" "}
-                                                                {lastGradedSheet.grade || "-"})
-                                                            </div>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setLastGradedSheet(null)}
-                                                            aria-label="Dismiss last graded breakdown"
-                                                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                                                        >
-                                                            <X className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-
-                                                    <QuestionAnalysisGrid
-                                                        answers={lastGradedSheet.answers}
-                                                        exam={selectedExam}
-                                                        correctCount={lastGradedSheet.correctCount}
-                                                        wrongCount={lastGradedSheet.wrongCount}
-                                                        blankCount={lastGradedSheet.blankCount}
-                                                        invalidCount={lastGradedSheet.invalidCount}
-                                                    />
-                                                </div>
-                                            )}
-
                                             {/* Collapsible Manual / Hardware Barcode Fallback */}
                                             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                                                 <button
@@ -2041,6 +1978,49 @@ export function Dashboard({
                                                 )}
                                             </div>
                                         </div>
+
+                                        {/* Result Preview Underneath Scan Section */}
+                                        {lastGradedSheet && lastGradedSheet.examId === selectedExam.id && (
+                                            <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-xs">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="text-[10px] font-black uppercase tracking-wider text-primary">
+                                                            Last Scanned Sheet Preview
+                                                        </div>
+                                                        <h3 className="text-sm sm:text-base font-black text-slate-900 truncate">
+                                                            {lastGradedSheet.studentName} (
+                                                            {lastGradedSheet.studentIdentifier})
+                                                        </h3>
+                                                        <div className="text-xs font-bold text-slate-600 mt-0.5">
+                                                            Score:{" "}
+                                                            <span className="text-slate-950 font-black">
+                                                                {lastGradedSheet.rawScore}/
+                                                                {lastGradedSheet.totalMarks}
+                                                            </span>{" "}
+                                                            ({lastGradedSheet.percentage}% • Grade{" "}
+                                                            {lastGradedSheet.grade || "-"})
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setLastGradedSheet(null)}
+                                                        aria-label="Dismiss last graded breakdown"
+                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                                                    >
+                                                        <X className="h-4 w-4" />
+                                                    </button>
+                                                </div>
+
+                                                <QuestionAnalysisGrid
+                                                    answers={lastGradedSheet.answers}
+                                                    exam={selectedExam}
+                                                    correctCount={lastGradedSheet.correctCount}
+                                                    wrongCount={lastGradedSheet.wrongCount}
+                                                    blankCount={lastGradedSheet.blankCount}
+                                                    invalidCount={lastGradedSheet.invalidCount}
+                                                />
+                                            </div>
+                                        )}
                                     </div>
                                 )}
                             </>
@@ -2470,16 +2450,7 @@ export function Dashboard({
                                         />
                                     )}
 
-                                    <div className="grid sm:grid-cols-3 gap-3">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleOpenExaminerPortalWeb("/examiner")}
-                                            className="h-11 rounded-2xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-2"
-                                        >
-                                            <Globe className="h-4 w-4 text-amber-400" />
-                                            Web Portal (In-App)
-                                        </button>
-
+                                    <div className="grid sm:grid-cols-2 gap-3">
                                         <button
                                             type="button"
                                             onClick={() => triggerAppUpdateCheck()}

@@ -15,6 +15,12 @@ import {
     saveDocumentInSuite,
     type WebFallbackModalRequest,
 } from "../lib/inAppBrowser";
+import type { OmrSheetCandidate } from "../lib/omrPdfExport";
+import {
+    OmrSheetPreview,
+    type OmrSheetPreviewExam,
+    type OmrSheetPreviewSchoolInfo,
+} from "./OmrSheetPreview";
 
 export interface InAppPdfPreviewPayload {
     title: string;
@@ -22,6 +28,12 @@ export interface InAppPdfPreviewPayload {
     filename: string;
     pdfBlob: Blob;
     summaryRows?: Array<{ label: string; value: string }>;
+    sheetPreview?: {
+        exam: OmrSheetPreviewExam;
+        schoolName: string;
+        schoolInfo: OmrSheetPreviewSchoolInfo;
+        candidates?: Array<OmrSheetCandidate & { id?: string }>;
+    };
 }
 
 interface InAppDocumentViewerProps {
@@ -162,7 +174,35 @@ export function InAppDocumentViewer({ document, onClose }: InAppDocumentViewerPr
                         </div>
                     )}
 
-                    {isDesktop && blobUrl ? (
+                    {document.sheetPreview && !isDesktop ? (
+                        <div className="p-3 sm:p-5 space-y-4">
+                            <div className="rounded-xl bg-white border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <p className="text-xs text-slate-600">
+                                    Tap <strong>Save PDF</strong> above to export this print-ready A4 OMR sheet directly to{" "}
+                                    <span className="font-mono font-bold">Downloads/GenAlphaOMR/</span>.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={handleSave}
+                                    disabled={isSaving}
+                                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-black text-white shadow-sm shrink-0"
+                                >
+                                    {isSaving ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                        <Download className="h-3.5 w-3.5" />
+                                    )}
+                                    Save PDF
+                                </button>
+                            </div>
+                            <OmrSheetPreview
+                                exam={document.sheetPreview.exam}
+                                schoolName={document.sheetPreview.schoolName}
+                                schoolInfo={document.sheetPreview.schoolInfo}
+                                candidates={document.sheetPreview.candidates}
+                            />
+                        </div>
+                    ) : isDesktop && blobUrl ? (
                         <iframe
                             id="genalpha-inapp-pdf-frame"
                             src={blobUrl}
