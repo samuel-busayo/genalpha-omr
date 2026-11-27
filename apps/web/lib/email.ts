@@ -21,8 +21,23 @@ function getResend() {
     return new Resend(apiKey);
 }
 
+function sanitizeSenderAddress(raw: string | undefined): string {
+    const clean = String(raw || "").trim();
+    if (!clean) return DEFAULT_FROM;
+    // Repair unclosed display-name brackets like "OMR TECH <noreply@omrtech.app"
+    if (clean.includes("<") && !clean.includes(">")) {
+        const emailMatch = clean.match(/<([^>\s]+@[^>\s]+)/);
+        if (emailMatch?.[1]) {
+            const prefix = clean.slice(0, clean.indexOf("<")).trim();
+            return prefix ? `${prefix} <${emailMatch[1]}>` : emailMatch[1];
+        }
+        return DEFAULT_FROM;
+    }
+    return clean;
+}
+
 function getSenderAddress(): string {
-    return process.env.EMAIL_FROM?.trim() || DEFAULT_FROM;
+    return sanitizeSenderAddress(process.env.EMAIL_FROM);
 }
 
 function getReplyToAddress(): string {
@@ -105,18 +120,27 @@ async function dispatchEmail({
 export async function sendSchoolWelcomeEmail({
     adminName,
     adminEmail,
+    schoolEmail,
     schoolName,
     subdomain,
     loginUrl,
 }: {
     adminName: string;
     adminEmail: string;
+    schoolEmail?: string;
     schoolName: string;
     subdomain: string;
     loginUrl: string;
 }): Promise<EmailDispatchResult> {
+    const recipients = Array.from(
+        new Set(
+            [adminEmail, schoolEmail]
+                .map((addr) => String(addr || "").trim().toLowerCase())
+                .filter(Boolean)
+        )
+    );
     return dispatchEmail({
-        to: [adminEmail],
+        to: recipients,
         subject: `🎉 Your ${schoolName} Portal is Ready!`,
         html: buildSchoolWelcomeHtml({ adminName, schoolName, subdomain, loginUrl }),
         context: "sendSchoolWelcomeEmail",
@@ -129,18 +153,27 @@ export async function sendSchoolWelcomeEmail({
 export async function sendDirectorWelcomeEmail({
     directorName,
     directorEmail,
+    schoolEmail,
     institutionName,
     subdomain,
     loginUrl,
 }: {
     directorName: string;
     directorEmail: string;
+    schoolEmail?: string;
     institutionName: string;
     subdomain: string;
     loginUrl: string;
 }): Promise<EmailDispatchResult> {
+    const recipients = Array.from(
+        new Set(
+            [directorEmail, schoolEmail]
+                .map((addr) => String(addr || "").trim().toLowerCase())
+                .filter(Boolean)
+        )
+    );
     return dispatchEmail({
-        to: [directorEmail],
+        to: recipients,
         subject: `🏛️ Welcome Director — ${institutionName} Multi-Campus Portal is Ready!`,
         html: buildDirectorWelcomeHtml({ directorName, institutionName, subdomain, loginUrl }),
         context: "sendDirectorWelcomeEmail",

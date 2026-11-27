@@ -130,13 +130,18 @@ export async function POST(req: NextRequest) {
         });
       });
 
-      await sendDirectorWelcomeEmail({
+      const emailResult = await sendDirectorWelcomeEmail({
         directorName: adminName.trim(),
         directorEmail: email.trim().toLowerCase(),
+        schoolEmail: schoolEmail.trim().toLowerCase(),
         institutionName: schoolName.trim(),
         subdomain: cleanSubdomain,
         loginUrl: portalUrl,
-      }).catch(() => {});
+      }).catch((err) => ({ success: false, error: err?.message || "Email dispatch error" }));
+
+      if (!emailResult?.success) {
+        console.warn("[Register MULTI] Welcome email was not delivered:", emailResult?.error);
+      }
 
       return omrJson(
         {
@@ -187,13 +192,18 @@ export async function POST(req: NextRequest) {
         }
       });
 
-      await sendSchoolWelcomeEmail({
+      const emailResult = await sendSchoolWelcomeEmail({
         adminName: adminName.trim(),
         adminEmail: email.trim().toLowerCase(),
+        schoolEmail: schoolEmail.trim().toLowerCase(),
         schoolName: schoolName.trim(),
         subdomain: cleanSubdomain,
         loginUrl: portalUrl,
-      }).catch(() => {});
+      }).catch((err) => ({ success: false, error: err?.message || "Email dispatch error" }));
+
+      if (!emailResult?.success) {
+        console.warn("[Register SINGLE] Welcome email was not delivered:", emailResult?.error);
+      }
 
       return omrJson(
         {

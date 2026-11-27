@@ -146,7 +146,7 @@ export default async function LoginPage() {
                     <div className="mt-4 pt-3 border-t border-slate-100 w-full">
                         <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.14em] sm:tracking-[0.2em] flex items-center justify-center gap-2 text-center">
                             <span className="h-px w-4 sm:w-8 shrink-0 bg-slate-200" />
-                            <span>{schoolName ? `Powered by GenAlpha OMR Engine v0.1.0` : `GenAlpha OMR Engine v0.1.0`}</span>
+                            <span>{schoolName ? `Powered by GenAlpha OMR Engine v0.1.1` : `GenAlpha OMR Engine v0.1.1`}</span>
                             <span className="h-px w-4 sm:w-8 shrink-0 bg-slate-200" />
                         </p>
                     </div>
@@ -157,8 +157,8 @@ export default async function LoginPage() {
             <div className="relative hidden lg:flex lg:flex-1 lg:min-w-0 lg:sticky lg:top-0 lg:h-[100dvh] bg-slate-900 overflow-hidden items-end">
                 <img
                     className="absolute inset-0 h-full w-full object-cover"
-                    src="/portalLogin_image.png"
-                    alt="Exam grading environment"
+                    src="/brand-hero.png"
+                    alt="GenAlpha OMR assessment workspace"
                 />
                 <div className="absolute inset-0 bg-primary/60 mix-blend-multiply" />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/40 to-transparent" />

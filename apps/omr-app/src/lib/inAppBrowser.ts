@@ -4,6 +4,7 @@ import { getRuntimePlatformSync } from "./runtimePlatform";
 
 export interface AndroidNativeBridge {
     openInAppBrowser: (url: string, title: string) => void;
+    openExternalBrowser?: (url: string) => void;
     saveBase64ToDownloads: (filename: string, mimeType: string, base64Data: string) => string;
 }
 
@@ -60,6 +61,40 @@ export function utf8ToBase64(text: string): string {
 
 export function isTauriEnvironment(): boolean {
     return typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__);
+}
+
+export async function openUrlInExternalBrowser(url: string): Promise<boolean> {
+    const cleanUrl = String(url || "").trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+        throw new Error("Only http:// and https:// URLs can be opened.");
+    }
+
+    if (typeof window !== "undefined" && window.GenAlphaNative?.openExternalBrowser) {
+        window.GenAlphaNative.openExternalBrowser(cleanUrl);
+        return true;
+    }
+
+    if (isTauriEnvironment()) {
+        try {
+            await invoke("open_external_url", { url: cleanUrl });
+            return true;
+        } catch {
+            try {
+                const { openUrl } = await import("@tauri-apps/plugin-opener");
+                await openUrl(cleanUrl);
+                return true;
+            } catch (err) {
+                console.warn("[ExternalBrowser] Tauri open failed:", err);
+            }
+        }
+    }
+
+    if (typeof window !== "undefined") {
+        window.open(cleanUrl, "_blank", "noopener,noreferrer");
+        return true;
+    }
+
+    return false;
 }
 
 export async function openUrlInAppBrowser(url: string, title?: string): Promise<boolean> {

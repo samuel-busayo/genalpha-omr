@@ -1,36 +1,76 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import {
+    AlertCircle,
     ArrowLeft,
     ArrowRight,
     Building2,
+    Check,
     CheckCircle2,
     Globe,
     Layers,
+    Loader2,
     Monitor,
     Moon,
     ScanLine,
-    ShieldCheck,
-    Sparkles,
     Sun,
     UserCheck,
     Users,
 } from "lucide-react";
+import {
+    fetchSchoolMetadata,
+    mergeSchoolConfig,
+    normalizeSubdomainInput,
+    saveSchoolConfig,
+    type SchoolConfig,
+} from "../../lib/auth";
 import { getThemeMode, setThemeMode, type ThemeMode } from "../../lib/theme";
 
 interface WelcomeGatewayProps {
-    onSelectExaminer: () => void;
-    onSelectExistingOwner: () => void;
+    onSchoolConnected: (
+        school: SchoolConfig,
+        persona: "EXAMINER" | "OWNER"
+    ) => void;
     onSelectNewOwner: () => void;
     onSkipToLogin: () => void;
 }
 
+type OnboardingStage =
+    | "guide"
+    | "question-role"
+    | "question-owner"
+    | "question-connect";
+
+const GUIDE_SLIDES = [
+    {
+        icon: ScanLine,
+        title: "Welcome to GenAlpha OMR",
+        body: "One calm desktop and mobile workspace built for schools, directors, and examiners.",
+    },
+    {
+        icon: Building2,
+        title: "Tailored for Every Role",
+        body: "School owners manage campuses, exams, and results while examiners scan answer sheets even offline.",
+    },
+    {
+        icon: Globe,
+        title: "Portal & Sheets in One Place",
+        body: "Design print-ready A4 bubble sheets, sync scripts, and save documents directly inside the app.",
+    },
+] as const;
+
 export function WelcomeGateway({
-    onSelectExaminer,
-    onSelectExistingOwner,
+    onSchoolConnected,
     onSelectNewOwner,
     onSkipToLogin,
 }: WelcomeGatewayProps) {
-    const [step, setStep] = useState<"welcome" | "persona" | "owner-type">("welcome");
+    const [stage, setStage] = useState<OnboardingStage>("guide");
+    const [guideIndex, setGuideIndex] = useState(0);
+    const [selectedPersona, setSelectedPersona] = useState<"EXAMINER" | "OWNER" | null>(
+        null
+    );
+    const [subdomainInput, setSubdomainInput] = useState("");
+    const [isConnecting, setIsConnecting] = useState(false);
+    const [connectError, setConnectError] = useState<string | null>(null);
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
 
     const cycleTheme = () => {
@@ -40,317 +80,416 @@ export function WelcomeGateway({
         setThemeModeState(next);
     };
 
-    return (
-        <div className="h-screen w-full bg-white overflow-hidden flex flex-col lg:flex-row font-sans">
-            {/* Left / Main Interactive Gateway Panel */}
-            <div className="flex-1 lg:flex-none lg:w-[540px] xl:w-[580px] h-full overflow-y-auto bg-white z-20 relative shadow-2xl px-5 sm:px-10 py-6 safe-area-pt safe-area-pb flex flex-col justify-between">
-                {/* Top Header */}
-                <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                        <img
-                            src="/icon.png"
-                            alt="GenAlpha OMR"
-                            className="h-10 w-10 rounded-xl object-contain shadow-sm border border-slate-100 bg-white p-0.5 shrink-0"
-                        />
-                        <div className="min-w-0">
-                            <img
-                                src="/brand-logo.png"
-                                alt="GenAlpha OMR"
-                                onError={(e) => {
-                                    e.currentTarget.style.display = "none";
-                                }}
-                                className="h-6 w-auto object-contain"
-                            />
-                            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                                Unified App Ecosystem v0.1.0
-                            </p>
-                        </div>
-                    </div>
+    const activeSlide = GUIDE_SLIDES[guideIndex]!;
+    const SlideIcon = activeSlide.icon;
 
-                    <div className="flex items-center gap-2 shrink-0">
-                        <button
-                            type="button"
-                            onClick={cycleTheme}
-                            title={`Theme: ${themeMode}`}
-                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition"
-                        >
-                            {themeMode === "light" ? (
-                                <Sun className="h-3.5 w-3.5 text-amber-500" />
-                            ) : themeMode === "dark" ? (
-                                <Moon className="h-3.5 w-3.5 text-indigo-600" />
-                            ) : (
-                                <Monitor className="h-3.5 w-3.5 text-slate-500" />
-                            )}
-                            <span className="capitalize hidden sm:inline">{themeMode}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onSkipToLogin}
-                            className="text-xs font-bold text-slate-500 hover:text-primary px-2 py-1 rounded-lg hover:bg-slate-50 transition"
-                        >
-                            Sign In
-                        </button>
-                    </div>
+    const handleNextGuide = () => {
+        if (guideIndex < GUIDE_SLIDES.length - 1) {
+            setGuideIndex((idx) => idx + 1);
+        } else {
+            setStage("question-role");
+        }
+    };
+
+    const handleSkipGuide = () => {
+        setStage("question-role");
+    };
+
+    const handlePickPersona = (persona: "EXAMINER" | "OWNER") => {
+        setSelectedPersona(persona);
+        setConnectError(null);
+        if (persona === "EXAMINER") {
+            setStage("question-connect");
+        } else {
+            setStage("question-owner");
+        }
+    };
+
+    const handleConnectSchool = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const clean = normalizeSubdomainInput(subdomainInput);
+        if (!clean) {
+            setConnectError("Please enter your school portal code to continue.");
+            return;
+        }
+        setIsConnecting(true);
+        setConnectError(null);
+        const result = await fetchSchoolMetadata(clean);
+        setIsConnecting(false);
+        if (!result.success || !result.config) {
+            setConnectError(
+                result.error || "Could not find a school portal matching that address."
+            );
+            return;
+        }
+        const cfg = mergeSchoolConfig(null, result.config);
+        await saveSchoolConfig(cfg).catch(() => {});
+        onSchoolConnected(cfg, selectedPersona || "EXAMINER");
+    };
+
+    const stepLabel =
+        stage === "guide"
+            ? `Guide ${guideIndex + 1} of ${GUIDE_SLIDES.length}`
+            : stage === "question-role"
+              ? "Question 1 of 2"
+              : stage === "question-owner"
+                ? "Question 2 of 2"
+                : "Connect School";
+
+    return (
+        <div className="h-screen w-full bg-white overflow-y-auto flex flex-col justify-between px-5 sm:px-10 py-6 safe-area-pt safe-area-pb font-sans transition-colors">
+            {/* Minimal Top Bar — NO portal branding banner yet */}
+            <header className="max-w-3xl w-full mx-auto flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                        src="/icon.png"
+                        alt="GenAlpha OMR"
+                        className="h-8 w-8 rounded-xl object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                    />
+                    <span className="text-xs font-semibold text-slate-500 tracking-wide">
+                        {stepLabel}
+                    </span>
                 </div>
 
-                {/* Main Wizard Content */}
-                <div className="my-auto py-6 max-w-md mx-auto w-full space-y-6">
-                    {step === "welcome" && (
-                        <div className="space-y-6 animate-in fade-in duration-300">
-                            <div className="relative rounded-2xl overflow-hidden border border-slate-200 shadow-lg bg-slate-900">
-                                <img
-                                    src="/brand-hero.png"
-                                    alt="GenAlpha OMR Optical Mark Recognition"
-                                    onError={(e) => {
-                                        e.currentTarget.src = "/portalLogin_image.png";
-                                    }}
-                                    className="w-full h-36 sm:h-44 object-cover"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/35 to-transparent flex items-end p-4">
-                                    <div>
-                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-400 text-slate-950">
-                                            <Sparkles className="h-3 w-3" />
-                                            All-In-One School & Examiner Suite
-                                        </span>
-                                        <h1 className="text-xl sm:text-2xl font-black text-white mt-1.5 leading-tight">
-                                            Welcome to GenAlpha OMR
-                                        </h1>
-                                    </div>
-                                </div>
-                            </div>
+                <div className="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={cycleTheme}
+                        title={`Theme: ${themeMode}`}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 transition"
+                    >
+                        {themeMode === "light" ? (
+                            <Sun className="h-3.5 w-3.5 text-amber-500" />
+                        ) : themeMode === "dark" ? (
+                            <Moon className="h-3.5 w-3.5 text-indigo-500" />
+                        ) : (
+                            <Monitor className="h-3.5 w-3.5 text-slate-500" />
+                        )}
+                        <span className="capitalize hidden sm:inline">{themeMode}</span>
+                    </button>
+                </div>
+            </header>
 
-                            <p className="text-sm text-slate-600 leading-relaxed">
-                                One unified desktop & mobile workspace for{" "}
-                                <strong className="text-slate-900">Examiners</strong>,{" "}
-                                <strong className="text-slate-900">Campus Admins</strong>, and{" "}
-                                <strong className="text-slate-900">School Directors</strong> — with
-                                built-in portal tools, sheet Downloads, and offline OMR vision scanning.
+            {/* Centered Interactive Stage */}
+            <main className="my-auto py-8 max-w-lg w-full mx-auto">
+                {stage === "guide" && (
+                    <div
+                        key={`slide-${guideIndex}`}
+                        className="text-center space-y-7 omr-fade-up"
+                    >
+                        <div className="mx-auto h-16 w-16 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-primary shadow-sm">
+                            <SlideIcon className="h-7 w-7" />
+                        </div>
+
+                        <div className="space-y-3 max-w-md mx-auto">
+                            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-snug">
+                                {activeSlide.title}
+                            </h1>
+                            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                                {activeSlide.body}
                             </p>
+                        </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
-                                    <ScanLine className="h-4 w-4 text-primary" />
-                                    <p className="text-xs font-extrabold text-slate-900">
-                                        Offline Scanner
-                                    </p>
-                                    <p className="text-[11px] text-slate-500">
-                                        Grade camera & gallery scripts anywhere.
-                                    </p>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
-                                    <Building2 className="h-4 w-4 text-amber-600" />
-                                    <p className="text-xs font-extrabold text-slate-900">
-                                        Full Portal In-App
-                                    </p>
-                                    <p className="text-[11px] text-slate-500">
-                                        Manage exams, keys, students & sheets.
-                                    </p>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
-                                    <Globe className="h-4 w-4 text-emerald-600" />
-                                    <p className="text-xs font-extrabold text-slate-900">
-                                        Built-In Browser
-                                    </p>
-                                    <p className="text-[11px] text-slate-500">
-                                        Print, export PDFs & browse in-suite.
-                                    </p>
-                                </div>
-                            </div>
+                        {/* Interactive Step Dots */}
+                        <div className="flex items-center justify-center gap-2 pt-1">
+                            {GUIDE_SLIDES.map((s, idx) => (
+                                <button
+                                    key={s.title}
+                                    type="button"
+                                    onClick={() => setGuideIndex(idx)}
+                                    aria-label={`Welcome step ${idx + 1}`}
+                                    className={`h-2 rounded-full transition-all duration-300 ${
+                                        idx === guideIndex
+                                            ? "w-7 bg-primary"
+                                            : "w-2 bg-slate-300 hover:bg-slate-400"
+                                    }`}
+                                />
+                            ))}
+                        </div>
 
+                        {/* Centered Next + Skip Controls */}
+                        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+                            {guideIndex > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setGuideIndex((idx) => Math.max(0, idx - 1))}
+                                    className="w-full sm:w-auto px-5 h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold transition inline-flex items-center justify-center gap-1.5"
+                                >
+                                    <ArrowLeft className="h-4 w-4" />
+                                    Back
+                                </button>
+                            )}
                             <button
                                 type="button"
-                                onClick={() => setStep("persona")}
-                                className="w-full h-12 rounded-xl bg-primary text-white font-black text-sm shadow-lg shadow-primary/20 hover:opacity-95 transition flex items-center justify-center gap-2"
+                                onClick={handleNextGuide}
+                                className="w-full sm:w-44 h-11 rounded-xl bg-primary text-white text-sm font-bold hover:opacity-95 active:scale-[0.98] transition inline-flex items-center justify-center gap-2 shadow-md shadow-primary/15"
                             >
-                                Get Started
+                                Next
                                 <ArrowRight className="h-4 w-4" />
                             </button>
-                        </div>
-                    )}
-
-                    {step === "persona" && (
-                        <div className="space-y-5 animate-in fade-in duration-200">
                             <button
                                 type="button"
-                                onClick={() => setStep("welcome")}
-                                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-primary"
+                                onClick={handleSkipGuide}
+                                className="w-full sm:w-auto px-6 h-11 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-sm font-semibold transition"
+                            >
+                                Skip
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {stage === "question-role" && (
+                    <div key="q-role" className="space-y-6 omr-fade-up">
+                        <div className="text-center space-y-2">
+                            <p className="text-xs font-bold uppercase tracking-widest text-primary">
+                                Question 1
+                            </p>
+                            <h2 className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
+                                Are you an Examiner or a School Owner?
+                            </h2>
+                            <p className="text-sm text-slate-500">
+                                Choose your role so we can prepare the right setup step.
+                            </p>
+                        </div>
+
+                        <div className="space-y-3">
+                            <button
+                                type="button"
+                                onClick={() => handlePickPersona("EXAMINER")}
+                                className={`w-full text-left rounded-2xl border-2 p-4 sm:p-5 transition-all group flex items-start gap-4 ${
+                                    selectedPersona === "EXAMINER"
+                                        ? "border-primary bg-indigo-50/40"
+                                        : "border-slate-200 hover:border-primary/60 hover:bg-slate-50"
+                                }`}
+                            >
+                                <div className="h-11 w-11 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+                                    <UserCheck className="h-5 w-5" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-base font-bold text-slate-900">
+                                            Examiner
+                                        </span>
+                                        <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-primary group-hover:translate-x-0.5 transition" />
+                                    </div>
+                                    <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
+                                        Connect to your school, scan OMR scripts, and sync results.
+                                    </p>
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => handlePickPersona("OWNER")}
+                                className={`w-full text-left rounded-2xl border-2 p-4 sm:p-5 transition-all group flex items-start gap-4 ${
+                                    selectedPersona === "OWNER"
+                                        ? "border-primary bg-amber-50/30"
+                                        : "border-slate-200 hover:border-primary/60 hover:bg-slate-50"
+                                }`}
+                            >
+                                <div className="h-11 w-11 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+                                    <Building2 className="h-5 w-5" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-base font-bold text-slate-900">
+                                            School Owner (Admin / Director)
+                                        </span>
+                                        <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-primary group-hover:translate-x-0.5 transition" />
+                                    </div>
+                                    <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
+                                        Create a new school portal or open an existing administration workspace.
+                                    </p>
+                                </div>
+                            </button>
+                        </div>
+
+                        <div className="flex justify-center pt-1">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setGuideIndex(GUIDE_SLIDES.length - 1);
+                                    setStage("guide");
+                                }}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-primary transition"
+                            >
+                                <ArrowLeft className="h-3.5 w-3.5" /> Back to Welcome Guide
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {stage === "question-owner" && (
+                    <div key="q-owner" className="space-y-6 omr-fade-up">
+                        <div className="text-center space-y-2">
+                            <p className="text-xs font-bold uppercase tracking-widest text-primary">
+                                Question 2
+                            </p>
+                            <h2 className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
+                                Are you a new user or an existing school?
+                            </h2>
+                            <p className="text-sm text-slate-500">
+                                You can launch a brand-new school domain or connect one you already have.
+                            </p>
+                        </div>
+
+                        <div className="space-y-3">
+                            <button
+                                type="button"
+                                onClick={onSelectNewOwner}
+                                className="w-full text-left rounded-2xl border-2 border-slate-200 hover:border-emerald-600 hover:bg-emerald-50/30 p-4 sm:p-5 transition-all group flex items-start gap-4"
+                            >
+                                <div className="h-11 w-11 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
+                                    <Layers className="h-5 w-5" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-base font-bold text-slate-900">
+                                            New User — Register School
+                                        </span>
+                                        <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-emerald-600 group-hover:translate-x-0.5 transition" />
+                                    </div>
+                                    <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
+                                        Create your dedicated school domain (Single or Multi-Campus).
+                                    </p>
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setStage("question-connect")}
+                                className="w-full text-left rounded-2xl border-2 border-slate-200 hover:border-primary hover:bg-slate-50 p-4 sm:p-5 transition-all group flex items-start gap-4"
+                            >
+                                <div className="h-11 w-11 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+                                    <Users className="h-5 w-5" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-base font-bold text-slate-900">
+                                            Existing User — Connect School
+                                        </span>
+                                        <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-primary group-hover:translate-x-0.5 transition" />
+                                    </div>
+                                    <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
+                                        Link this app to your existing school portal domain.
+                                    </p>
+                                </div>
+                            </button>
+                        </div>
+
+                        <div className="flex justify-center pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setStage("question-role")}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-primary transition"
                             >
                                 <ArrowLeft className="h-3.5 w-3.5" /> Back
                             </button>
-
-                            <div>
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-indigo-50 text-indigo-700 border border-indigo-200 mb-2">
-                                    Step 1 • Select Your Role
-                                </span>
-                                <h2 className="text-2xl font-black text-primary tracking-tight">
-                                    Are you an Examiner or a School Owner?
-                                </h2>
-                                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                    We tailor your app workspace and setup path to match your role.
-                                </p>
-                            </div>
-
-                            <div className="space-y-3">
-                                <button
-                                    type="button"
-                                    onClick={onSelectExaminer}
-                                    className="w-full text-left rounded-2xl border-2 border-slate-200 hover:border-primary hover:bg-indigo-50/40 p-4 transition-all group flex items-start gap-4 shadow-sm"
-                                >
-                                    <div className="h-12 w-12 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
-                                        <UserCheck className="h-6 w-6" />
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <h3 className="text-sm font-black text-slate-900">
-                                                I am an Examiner
-                                            </h3>
-                                            <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-primary group-hover:translate-x-0.5 transition" />
-                                        </div>
-                                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                            Connect directly to your school domain to access exam
-                                            packages, scan OMR scripts, and sync results.
-                                        </p>
-                                    </div>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => setStep("owner-type")}
-                                    className="w-full text-left rounded-2xl border-2 border-slate-200 hover:border-amber-500 hover:bg-amber-50/40 p-4 transition-all group flex items-start gap-4 shadow-sm"
-                                >
-                                    <div className="h-12 w-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
-                                        <Building2 className="h-6 w-6" />
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <h3 className="text-sm font-black text-slate-900">
-                                                School Owner (Admin / Director)
-                                            </h3>
-                                            <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-amber-600 group-hover:translate-x-0.5 transition" />
-                                        </div>
-                                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                            Register a brand-new Single/Multi-Campus portal or connect
-                                            to an existing school administration portal inside the app.
-                                        </p>
-                                    </div>
-                                </button>
-                            </div>
                         </div>
-                    )}
+                    </div>
+                )}
 
-                    {step === "owner-type" && (
-                        <div className="space-y-5 animate-in fade-in duration-200">
+                {stage === "question-connect" && (
+                    <form
+                        key="q-connect"
+                        onSubmit={handleConnectSchool}
+                        className="space-y-6 omr-fade-up"
+                    >
+                        <div className="text-center space-y-2">
+                            <p className="text-xs font-bold uppercase tracking-widest text-primary">
+                                Connect Workspace
+                            </p>
+                            <h2 className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
+                                Enter your school portal domain
+                            </h2>
+                            <p className="text-sm text-slate-500">
+                                Type the school subdomain you received at registration (e.g.{" "}
+                                <span className="font-mono font-semibold text-slate-700">
+                                    kingsway
+                                </span>
+                                ).
+                            </p>
+                        </div>
+
+                        {connectError && (
+                            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 flex items-start gap-2 text-xs font-semibold text-rose-700">
+                                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                                <span>{connectError}</span>
+                            </div>
+                        )}
+
+                        <div className="space-y-3">
+                            <div className="flex items-center rounded-xl border-2 border-slate-200 bg-slate-50 overflow-hidden focus-within:border-primary focus-within:bg-white transition">
+                                <Globe className="h-4 w-4 text-slate-400 ml-3.5 shrink-0" />
+                                <input
+                                    type="text"
+                                    autoFocus
+                                    required
+                                    value={subdomainInput}
+                                    onChange={(e) => {
+                                        setSubdomainInput(e.target.value);
+                                        if (connectError) setConnectError(null);
+                                    }}
+                                    placeholder="yourschool"
+                                    className="flex-1 h-12 bg-transparent px-3 text-sm sm:text-base font-semibold text-slate-900 focus:outline-none"
+                                />
+                                <span className="px-3.5 h-12 flex items-center text-xs font-mono font-semibold text-slate-500 bg-slate-100 border-l border-slate-200 shrink-0">
+                                    .omrtech.app
+                                </span>
+                            </div>
+
+                            <button
+                                type="submit"
+                                disabled={isConnecting || !subdomainInput.trim()}
+                                className="w-full h-12 rounded-xl bg-primary text-white text-sm font-bold hover:opacity-95 active:scale-[0.99] transition flex items-center justify-center gap-2 disabled:opacity-50 shadow-md shadow-primary/15"
+                            >
+                                {isConnecting ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                        Verifying School Portal...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Check className="h-4 w-4" />
+                                        Connect &amp; Continue to Sign In
+                                    </>
+                                )}
+                            </button>
+                        </div>
+
+                        <div className="flex justify-center pt-1">
                             <button
                                 type="button"
-                                onClick={() => setStep("persona")}
-                                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-primary"
+                                onClick={() =>
+                                    setStage(
+                                        selectedPersona === "OWNER"
+                                            ? "question-owner"
+                                            : "question-role"
+                                    )
+                                }
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-primary transition"
                             >
-                                <ArrowLeft className="h-3.5 w-3.5" /> Back to Role Selection
+                                <ArrowLeft className="h-3.5 w-3.5" /> Back
                             </button>
-
-                            <div>
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-amber-50 text-amber-700 border border-amber-200 mb-2">
-                                    Step 2 • School Owner Setup
-                                </span>
-                                <h2 className="text-2xl font-black text-primary tracking-tight">
-                                    New or Existing School User?
-                                </h2>
-                                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                    Create your dedicated domain right now, or connect to your existing
-                                    GenAlpha OMR portal.
-                                </p>
-                            </div>
-
-                            <div className="space-y-3">
-                                <button
-                                    type="button"
-                                    onClick={onSelectNewOwner}
-                                    className="w-full text-left rounded-2xl border-2 border-slate-200 hover:border-emerald-600 hover:bg-emerald-50/40 p-4 transition-all group flex items-start gap-4 shadow-sm"
-                                >
-                                    <div className="h-12 w-12 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                                        <Layers className="h-6 w-6" />
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <h3 className="text-sm font-black text-slate-900">
-                                                New User — Register My School
-                                            </h3>
-                                            <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-emerald-600 transition" />
-                                        </div>
-                                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                            Provision your dedicated{" "}
-                                            <span className="font-mono text-emerald-700">
-                                                school.omrtech.app
-                                            </span>{" "}
-                                            domain (Single or Multi-Campus) and manage both web & app.
-                                        </p>
-                                    </div>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={onSelectExistingOwner}
-                                    className="w-full text-left rounded-2xl border-2 border-slate-200 hover:border-primary hover:bg-indigo-50/40 p-4 transition-all group flex items-start gap-4 shadow-sm"
-                                >
-                                    <div className="h-12 w-12 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                                        <Users className="h-6 w-6" />
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <h3 className="text-sm font-black text-slate-900">
-                                                Existing User — Connect My Domain
-                                            </h3>
-                                            <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-primary transition" />
-                                        </div>
-                                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                            Already registered? Enter your school domain to access the
-                                            Admin or Director portal right inside this app.
-                                        </p>
-                                    </div>
-                                </button>
-                            </div>
                         </div>
-                    )}
-                </div>
+                    </form>
+                )}
+            </main>
 
-                {/* Footer */}
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                    <span className="flex items-center gap-1.5">
-                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                        GenAlpha OMR Engine v0.1.0
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-primary" />
-                        Web + Desktop + Mobile
-                    </span>
-                </div>
-            </div>
-
-            {/* Right Showcase Side Banner — uses the Login Page Side Image */}
-            <div className="relative hidden lg:flex flex-1 bg-slate-900 overflow-hidden">
-                <img
-                    className="absolute inset-0 h-full w-full object-cover"
-                    src="/portalLogin_image.png"
-                    alt="GenAlpha OMR Grading & Portal Environment"
-                />
-                <div className="absolute inset-0 bg-primary/60 mix-blend-multiply" />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-900/45 to-slate-900/20" />
-
-                <div className="relative z-10 mt-auto p-12 xl:p-16 text-white max-w-2xl space-y-5">
-                    <div className="inline-flex items-center gap-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 px-4 py-1.5 text-xs font-bold">
-                        <Globe className="h-4 w-4 text-amber-300" />
-                        Dedicated School Portals • Built-In In-Suite Browser
-                    </div>
-                    <h2 className="text-4xl xl:text-5xl font-black leading-tight tracking-tight">
-                        One Unified Suite. <br />
-                        Every OMR Role.
-                    </h2>
-                    <p className="text-base xl:text-lg text-slate-200 leading-relaxed max-w-xl">
-                        Directors oversee multiple campuses, Admins design answer keys and print-ready
-                        vector sheets, and Examiners grade scripts offline — all seamlessly connected.
-                    </p>
-                </div>
-            </div>
+            {/* Quiet Bottom Utility Strip */}
+            <footer className="max-w-3xl w-full mx-auto pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-400 shrink-0">
+                <span className="flex items-center gap-1.5 font-medium">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                    GenAlpha OMR v0.1.1
+                </span>
+                <button
+                    type="button"
+                    onClick={onSkipToLogin}
+                    className="font-semibold text-slate-500 hover:text-primary transition"
+                >
+                    Already connected? Sign in
+                </button>
+            </footer>
         </div>
     );
 }

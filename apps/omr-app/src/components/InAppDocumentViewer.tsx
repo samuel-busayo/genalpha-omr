@@ -11,6 +11,7 @@ import {
 import { getRuntimePlatformSync } from "../lib/runtimePlatform";
 import {
     IN_APP_WEB_FALLBACK_EVENT,
+    openUrlInExternalBrowser,
     saveDocumentInSuite,
     type WebFallbackModalRequest,
 } from "../lib/inAppBrowser";
@@ -230,18 +231,27 @@ export function InAppWebFallbackHost() {
                         <p className="text-[10px] text-slate-300 truncate">{request.url}</p>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setRequest(null)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-bold"
-                >
-                    <X className="h-3.5 w-3.5" /> Close
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => openUrlInExternalBrowser(request.url).catch(() => {})}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1.5 text-xs font-black transition"
+                    >
+                        <Globe className="h-3.5 w-3.5" /> Open External
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setRequest(null)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-bold"
+                    >
+                        <X className="h-3.5 w-3.5" /> Close
+                    </button>
+                </div>
             </div>
             <iframe
                 src={request.url}
                 title={request.title}
-                className="flex-1 w-full border-0"
+                className="flex-1 w-full border-0 bg-slate-50"
             />
         </div>
     );

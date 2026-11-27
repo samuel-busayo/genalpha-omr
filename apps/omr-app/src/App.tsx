@@ -19,6 +19,7 @@ import {
     saveSchoolConfig,
     type RegisterSchoolResult,
 } from "./lib/auth";
+import { dbSaveSession } from "./lib/db";
 import { syncOmrPackages, pushPendingOmrResults } from "./lib/omrSync";
 import { UpdateChecker } from "./components/UpdateChecker";
 import { initThemeListener } from "./lib/theme";
@@ -52,6 +53,7 @@ function App() {
         let active = true;
 
         const restoreSession = async () => {
+            const startedAt = Date.now();
             const [config, auth, onboarding] = await Promise.all([
                 getSchoolConfig(),
                 getStoredAuth(),
@@ -77,10 +79,20 @@ function App() {
                 } else {
                     setAppState("examiner");
                 }
-            } else if (!onboarding.completed && !config) {
-                setAppState("onboarding");
             } else {
-                setAppState("auth");
+                // First installation & unauthenticated launch: allow the gradual logo icon reveal to settle smoothly
+                const elapsed = Date.now() - startedAt;
+                const remaining = Math.max(0, 1450 - elapsed);
+                if (remaining > 0) {
+                    await new Promise((r) => setTimeout(r, remaining));
+                }
+                if (!active) return;
+
+                if (!onboarding.completed && !config) {
+                    setAppState("onboarding");
+                } else {
+                    setAppState("auth");
+                }
             }
 
             // Refresh school branding/campus metadata in the background on every reopen
@@ -194,15 +206,19 @@ function App() {
         setAppState("auth");
     };
 
-    const handleSelectExaminerOnboarding = async () => {
-        setPersonaHint("EXAMINER");
-        await saveOnboardingState({ completed: true, persona: "EXAMINER", ownerType: "EXISTING" });
-        setAppState("auth");
-    };
-
-    const handleSelectExistingOwnerOnboarding = async () => {
-        setPersonaHint("OWNER");
-        await saveOnboardingState({ completed: true, persona: "OWNER", ownerType: "EXISTING" });
+    const handleSchoolConnectedOnboarding = async (
+        school: SchoolConfig,
+        persona: "EXAMINER" | "OWNER"
+    ) => {
+        setSchoolConfig(school);
+        setPersonaHint(persona);
+        setPrefillSubdomain(school.subdomain);
+        await saveOnboardingState({
+            completed: true,
+            persona,
+            ownerType: "EXISTING",
+            lastSubdomain: school.subdomain,
+        });
         setAppState("auth");
     };
 
@@ -224,21 +240,62 @@ function App() {
         setAppState("auth");
     };
 
+    const handleUserProfilePatch = (patch: Partial<AppUserSession>) => {
+        setCurrentUser((prev) => {
+            if (!prev) return prev;
+            const nextUser = { ...prev, ...patch };
+            if (authToken) {
+                dbSaveSession(nextUser, authToken, true).catch(() => {});
+            }
+            return nextUser;
+        });
+        setSchoolConfig((prev) => {
+            if (!prev) return prev;
+            const nextCfg: SchoolConfig = {
+                ...prev,
+                ...(patch.schoolName ? { name: patch.schoolName } : {}),
+                ...(patch.schoolLogoUrl !== undefined
+                    ? { logoUrl: patch.schoolLogoUrl || undefined }
+                    : {}),
+                ...(patch.themePrimary !== undefined
+                    ? { themePrimary: patch.themePrimary || undefined }
+                    : {}),
+                ...(patch.themeSecondary !== undefined
+                    ? { themeSecondary: patch.themeSecondary || undefined }
+                    : {}),
+            };
+            saveSchoolConfig(nextCfg).catch(() => {});
+            return nextCfg;
+        });
+    };
+
     return (
         <div className="h-screen w-screen overflow-hidden bg-slate-50">
             {appState === "loading" && (
-                <div className="h-full w-full flex flex-col items-center justify-center space-y-4">
-                    <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-primary" />
-                    <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">
-                        Starting GenAlpha OMR...
-                    </p>
+                <div className="h-full w-full flex flex-col items-center justify-center bg-white px-6 select-none">
+                    <div className="flex flex-col items-center gap-5 text-center">
+                        <div className="h-20 w-20 rounded-3xl bg-white border border-slate-200 shadow-lg p-2.5 flex items-center justify-center omr-logo-reveal">
+                            <img
+                                src="/icon.png"
+                                alt="GenAlpha OMR"
+                                className="h-full w-full object-contain"
+                            />
+                        </div>
+                        <div className="space-y-2 omr-fade-up" style={{ animationDelay: "0.28s" }}>
+                            <p className="text-base font-extrabold tracking-tight text-slate-900">
+                                GenAlpha OMR
+                            </p>
+                            <div className="h-1 w-32 rounded-full bg-slate-100 overflow-hidden mx-auto">
+                                <div className="h-full w-12 rounded-full bg-primary omr-progress-sweep" />
+                            </div>
+                        </div>
+                    </div>
                 </div>
             )}
 
             {appState === "onboarding" && (
                 <WelcomeGateway
-                    onSelectExaminer={handleSelectExaminerOnboarding}
-                    onSelectExistingOwner={handleSelectExistingOwnerOnboarding}
+                    onSchoolConnected={handleSchoolConnectedOnboarding}
                     onSelectNewOwner={handleSelectNewOwnerOnboarding}
                     onSkipToLogin={handleSkipOnboarding}
                 />
@@ -283,6 +340,7 @@ function App() {
                     personaHint={personaHint}
                     prefillSubdomain={prefillSubdomain}
                     onLoginSuccess={handleLoginSuccess}
+                    onSchoolConfigUpdated={(cfg) => setSchoolConfig(cfg)}
                     onOpenWelcomeGateway={() => setAppState("onboarding")}
                     onOpenRegister={() => setAppState("register")}
                 />
@@ -292,9 +350,7 @@ function App() {
                 <DirectorDashboard
                     user={currentUser}
                     token={authToken}
-                    onUserUpdated={(patch) =>
-                        setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev))
-                    }
+                    onUserUpdated={handleUserProfilePatch}
                     onSignOut={handleLogout}
                 />
             )}
@@ -303,9 +359,7 @@ function App() {
                 <AdminDashboard
                     user={currentUser}
                     token={authToken}
-                    onUserUpdated={(patch) =>
-                        setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev))
-                    }
+                    onUserUpdated={handleUserProfilePatch}
                     onSignOut={handleLogout}
                 />
             )}

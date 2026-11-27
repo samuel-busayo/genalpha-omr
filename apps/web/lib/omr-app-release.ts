@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.1.0";
+const BUNDLED_OMR_VERSION = "0.1.1";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 65857468,
-  "windows-exe": 8730928,
-  "windows-msi": 10547200,
+  android: 58307692,
+  "windows-exe": 6802085,
+  "windows-msi": 8658944,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.0: Unified Desktop & Mobile Ecosystem integrating Onboarding Gateway, In-App School Registration, dedicated Director & Campus Admin Portals, Examiner Portal & Offline Vision Scanner, Built-In App Browser with In-Suite PDF Downloads, and Facebook-style Saved Logins.";
+  "GenAlpha OMR v0.1.1: Gradual logo reveal splash & centered step-by-step onboarding, web-matched school-themed push sidebar & top header, fixed login top-clipping & multi-campus email sign-in, repaired built-in browser + external link support, fixed welcome email delivery, updated brand hero & crisp device icons.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

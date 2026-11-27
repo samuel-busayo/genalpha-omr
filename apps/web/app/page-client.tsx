@@ -103,7 +103,7 @@ export default function MarketingPageClient() {
       available?: boolean;
     }>;
   }>({
-    version: "0.1.0",
+    version: "0.1.1",
     artifacts: [
       { target: "windows-exe", downloadUrl: "/api/omr/download/windows-exe", sizeLabel: "Setup .EXE", available: true },
       { target: "windows-msi", downloadUrl: "/api/omr/download/windows-msi", sizeLabel: "Installer .MSI", available: true },
@@ -1143,7 +1143,7 @@ export default function MarketingPageClient() {
                           <ScanLine className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">GenAlpha OMR Unified App v0.1.0</div>
+                          <div className="text-xs font-bold truncate">GenAlpha OMR Unified App v0.1.1</div>
                           <div className="text-[10px] text-slate-400 truncate">
                             Provisioned: kings-college.omrtech.app
                           </div>

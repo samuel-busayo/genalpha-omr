@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,7 +158,22 @@ fn save_download_file(
 }
 
 #[tauri::command]
-fn open_in_app_browser(
+fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let clean = url.trim();
+    let parsed: tauri::Url = clean
+        .parse()
+        .map_err(|e| format!("Invalid URL for external browser: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Only http:// and https:// URLs can be opened in browser.".into());
+    }
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|e| format!("Failed to open external browser: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_in_app_browser(
     app: tauri::AppHandle,
     url: String,
     title: Option<String>,
@@ -187,7 +203,31 @@ fn open_in_app_browser(
         }
 
         let app_for_dl = app.clone();
-        tauri::WebviewWindowBuilder::new(
+        let target_for_fallback = parsed.to_string();
+        let init_script = format!(
+            r#"(function() {{
+                try {{
+                    var fallbackUrl = {fallback_json};
+                    window.addEventListener('DOMContentLoaded', function() {{
+                        setTimeout(function() {{
+                            try {{
+                                if (document.body && (!document.body.innerText || !document.body.innerText.trim())) {{
+                                    var banner = document.createElement('div');
+                                    banner.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif;padding:24px;z-index:2147483647;';
+                                    banner.innerHTML = '<div style="max-width:420px;text-align:center;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 10px 25px rgba(15,23,42,0.08);"><h3 style="margin:0 0 8px;font-size:16px;font-weight:800;color:#141f52;">Portal Still Loading or Unreachable</h3><p style="margin:0 0 16px;font-size:12px;color:#475569;line-height:1.5;">If this page does not appear, you can reload or open your dedicated portal directly in your system browser.</p><div style="display:flex;gap:8px;justify-content:center;"><button id="ga-reload-btn" style="padding:8px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#f1f5f9;font-weight:700;font-size:12px;cursor:pointer;">Reload</button><a href="' + fallbackUrl + '" target="_blank" rel="noopener" style="padding:8px 14px;border-radius:10px;background:#141f52;color:#fff;text-decoration:none;font-weight:700;font-size:12px;">Open External</a></div></div>';
+                                    document.body.appendChild(banner);
+                                    var btn = document.getElementById('ga-reload-btn');
+                                    if (btn) btn.onclick = function() {{ window.location.reload(); }};
+                                }}
+                            }} catch (_e) {{}}
+                        }}, 9000);
+                    }});
+                }} catch (_e) {{}}
+            }})();"#,
+            fallback_json = serde_json::to_string(&target_for_fallback).unwrap_or_else(|_| "\"\"".into())
+        );
+
+        let built = tauri::WebviewWindowBuilder::new(
             &app,
             "inapp-browser",
             tauri::WebviewUrl::External(parsed),
@@ -195,6 +235,9 @@ fn open_in_app_browser(
         .title(&window_title)
         .inner_size(1160.0, 800.0)
         .min_inner_size(420.0, 560.0)
+        .background_color(tauri::window::Color(248, 250, 252, 255))
+        .initialization_script(&init_script)
+        .visible(true)
         .center()
         .on_download(move |_webview, event| match event {
             tauri::webview::DownloadEvent::Requested { url: dl_url, destination } => {
@@ -237,6 +280,8 @@ fn open_in_app_browser(
         .build()
         .map_err(|e| format!("Failed to open built-in portal browser: {e}"))?;
 
+        let _ = built.show();
+        let _ = built.set_focus();
         return Ok(());
     }
 
@@ -291,7 +336,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_runtime_info,
             save_download_file,
-            open_in_app_browser
+            open_in_app_browser,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running GenAlpha OMR application");

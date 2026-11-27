@@ -7,6 +7,7 @@ import {
     Check,
     CheckCircle2,
     Copy,
+    ExternalLink,
     Eye,
     EyeOff,
     Globe,
@@ -15,7 +16,6 @@ import {
     Monitor,
     Moon,
     ScrollText,
-    ShieldCheck,
     Sun,
     X,
 } from "lucide-react";
@@ -25,7 +25,7 @@ import {
     registerSchoolInApp,
     type RegisterSchoolResult,
 } from "../../lib/auth";
-import { openUrlInAppBrowser } from "../../lib/inAppBrowser";
+import { openUrlInAppBrowser, openUrlInExternalBrowser } from "../../lib/inAppBrowser";
 import { getThemeMode, setThemeMode, type ThemeMode } from "../../lib/theme";
 
 interface InAppRegisterProps {
@@ -127,8 +127,8 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
     };
 
     return (
-        <div className="h-screen w-full bg-white overflow-hidden flex flex-col lg:flex-row font-sans">
-            <div className="flex-1 lg:flex-none lg:w-[560px] xl:w-[600px] h-full overflow-y-auto bg-white z-20 shadow-2xl px-5 sm:px-10 py-6 safe-area-pt safe-area-pb flex flex-col">
+        <div className="h-screen w-full bg-white overflow-y-auto flex flex-col font-sans">
+            <div className="flex-1 w-full max-w-2xl mx-auto px-5 sm:px-10 py-6 safe-area-pt safe-area-pb flex flex-col">
                 {/* Header */}
                 <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 shrink-0">
                     {!successData ? (
@@ -198,9 +198,15 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                                 <span className="text-emerald-700">Active</span>
                             </div>
                             <div className="flex items-center gap-2 rounded-xl bg-white border border-indigo-200 px-3 py-2.5">
-                                <code className="text-xs sm:text-sm font-mono font-bold text-primary truncate flex-1">
-                                    {successData.portalUrl}
-                                </code>
+                                <button
+                                    type="button"
+                                    onClick={() => openUrlInExternalBrowser(successData.portalUrl!)}
+                                    title="Open your school portal in an external browser"
+                                    className="text-xs sm:text-sm font-mono font-bold text-primary hover:underline truncate flex-1 text-left flex items-center gap-1.5"
+                                >
+                                    <span className="truncate">{successData.portalUrl}</span>
+                                    <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                                </button>
                                 <button
                                     type="button"
                                     onClick={handleCopyPortalUrl}
@@ -218,12 +224,10 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                                 </button>
                             </div>
                             <p className="text-[11px] text-slate-600 leading-relaxed">
-                                <strong>Quick Guide:</strong> Share{" "}
-                                <span className="font-mono text-primary font-bold">
-                                    {successData.subdomain}.omrtech.app
-                                </span>{" "}
-                                with your Campus Admins and Examiners so they can connect inside this
-                                app or sign in from any web browser.
+                                <strong>Quick Guide:</strong> Click your link above to open in Chrome
+                                or Edge anytime, or click{" "}
+                                <strong className="text-slate-800">Continue in App</strong> below to
+                                sign in directly here.
                             </p>
                         </div>
 
@@ -238,19 +242,29 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                             </button>
 
                             {successData.portalUrl && (
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        openUrlInAppBrowser(
-                                            successData.portalUrl!,
-                                            `${successData.schoolName || "School"} Web Portal`
-                                        )
-                                    }
-                                    className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-2"
-                                >
-                                    <Globe className="h-3.5 w-3.5 text-primary" />
-                                    Preview Web Portal in Built-In Browser
-                                </button>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => openUrlInExternalBrowser(successData.portalUrl!)}
+                                        className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-2"
+                                    >
+                                        <ExternalLink className="h-3.5 w-3.5 text-primary" />
+                                        Open in External Browser
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            openUrlInAppBrowser(
+                                                successData.portalUrl!,
+                                                `${successData.schoolName || "School"} Web Portal`
+                                            )
+                                        }
+                                        className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-2"
+                                    >
+                                        <Globe className="h-3.5 w-3.5 text-primary" />
+                                        Open in Built-In Browser
+                                    </button>
+                                </div>
                             )}
                         </div>
                     </div>
@@ -504,29 +518,6 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                         </button>
                     </form>
                 )}
-            </div>
-
-            {/* Right Side Image Panel */}
-            <div className="relative hidden lg:flex flex-1 bg-slate-900 overflow-hidden">
-                <img
-                    className="absolute inset-0 h-full w-full object-cover"
-                    src="/portalLogin_image.png"
-                    alt="Exam & School Portal Environment"
-                />
-                <div className="absolute inset-0 bg-primary/60 mix-blend-multiply" />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/40 to-transparent" />
-                <div className="relative z-10 mt-auto p-12 xl:p-16 text-white max-w-2xl space-y-4">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold border border-white/20">
-                        <ShieldCheck className="h-3.5 w-3.5 text-amber-300" /> Instant Provisioning
-                    </span>
-                    <h2 className="text-4xl font-black leading-tight">
-                        Precision OMR <br /> Grading Ecosystem
-                    </h2>
-                    <p className="text-base text-slate-200 max-w-lg leading-relaxed">
-                        Generate custom OMR bubble sheets, manage Single or Multi-Campus teams, and
-                        run offline examinations across Desktop, Mobile, and Web.
-                    </p>
-                </div>
             </div>
 
             {showTermsModal && (

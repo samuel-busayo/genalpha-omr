@@ -4,14 +4,12 @@ import {
     BookOpen,
     CheckCircle2,
     Download,
-    FileCheck2,
-    FileText,
     Globe,
-    GraduationCap,
     LayoutDashboard,
     Loader2,
     PackageCheck,
     Plus,
+    ScanLine,
     Settings,
     Trash2,
     Users,
@@ -468,18 +466,47 @@ export function AdminDashboard({
 
     const navItems: ShellNavItem[] = [
         { id: "overview", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
-        { id: "exams", label: "OMR Exams & Sheets", shortLabel: "Exams", icon: FileText },
         {
-            id: "results",
-            label: "Results & Review",
-            shortLabel: "Results",
-            icon: FileCheck2,
-            badge: (overview?.kpis?.flaggedResultsCount || 0) + (overview?.kpis?.openConflictsCount || 0),
+            id: "group-personnel",
+            label: "School Personnel",
+            shortLabel: "Students",
+            icon: Users,
+            children: [
+                { id: "students", label: "Students Registry" },
+                { id: "staff", label: "Examiners & Admins" },
+            ],
         },
-        { id: "students", label: "Students", shortLabel: "Students", icon: GraduationCap },
-        { id: "academics", label: "Academics", shortLabel: "Academics", icon: BookOpen },
-        { id: "staff", label: "Examiners & Admins", shortLabel: "Staff", icon: Users },
-        { id: "settings", label: "School Settings", shortLabel: "Settings", icon: Settings },
+        {
+            id: "group-omr",
+            label: "OMR Examination Hub",
+            shortLabel: "Exams",
+            icon: ScanLine,
+            badge: (overview?.kpis?.flaggedResultsCount || 0) + (overview?.kpis?.openConflictsCount || 0),
+            children: [
+                { id: "exams", label: "OMR Exams & Sheets" },
+                {
+                    id: "results",
+                    label: "Exam Results & Review",
+                    badge:
+                        (overview?.kpis?.flaggedResultsCount || 0) +
+                        (overview?.kpis?.openConflictsCount || 0),
+                },
+            ],
+        },
+        {
+            id: "group-academics",
+            label: "Academic Structure",
+            shortLabel: "Academics",
+            icon: BookOpen,
+            children: [{ id: "academics", label: "Sessions, Classes & Subjects" }],
+        },
+        {
+            id: "group-management",
+            label: "Management",
+            shortLabel: "Settings",
+            icon: Settings,
+            children: [{ id: "settings", label: "School Info & Portal Settings" }],
+        },
     ];
 
     const kpis = overview?.kpis || {

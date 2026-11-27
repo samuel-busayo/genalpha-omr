@@ -41,6 +41,7 @@ interface LoginProps {
     personaHint?: "EXAMINER" | "OWNER" | null;
     prefillSubdomain?: string | null;
     onLoginSuccess: (user: AppUserSession) => void;
+    onSchoolConfigUpdated?: (config: SchoolConfig | null) => void;
     onOpenWelcomeGateway?: () => void;
     onOpenRegister?: () => void;
 }
@@ -49,6 +50,7 @@ export function Login({
     personaHint = null,
     prefillSubdomain = null,
     onLoginSuccess,
+    onSchoolConfigUpdated,
     onOpenWelcomeGateway,
     onOpenRegister,
 }: LoginProps) {
@@ -100,8 +102,21 @@ export function Login({
 
             if (config) {
                 setSchoolConfig(config);
+                onSchoolConfigUpdated?.(config);
                 if (config.isMultiCampus && config.campusId) {
                     setCampusId(config.campusId);
+                }
+                if (typeof navigator === "undefined" || navigator.onLine) {
+                    fetchSchoolMetadata(config.subdomain)
+                        .then(async (fresh) => {
+                            if (!active || !fresh.success || !fresh.config) return;
+                            const merged = mergeSchoolConfig(config, fresh.config);
+                            await saveSchoolConfig(merged).catch(() => {});
+                            if (!active) return;
+                            setSchoolConfig(merged);
+                            onSchoolConfigUpdated?.(merged);
+                        })
+                        .catch(() => {});
                 }
             } else if (prefillSubdomain) {
                 setSubdomainInput(prefillSubdomain);
@@ -127,6 +142,7 @@ export function Login({
             const cfg = mergeSchoolConfig(null, result.config);
             await saveSchoolConfig(cfg);
             setSchoolConfig(cfg);
+            onSchoolConfigUpdated?.(cfg);
             setCampusId("");
             setStatusMessage(null);
         } else {
@@ -139,6 +155,7 @@ export function Login({
     const handleSwitchSchool = async () => {
         await clearSchoolConfig();
         setSchoolConfig(null);
+        onSchoolConfigUpdated?.(null);
         setCampusId("");
         setError(null);
     };
@@ -224,17 +241,19 @@ export function Login({
 
     return (
         <div className="h-screen w-full bg-white overflow-hidden flex font-sans">
-            {/* Left side: Form */}
-            <div className="flex w-full flex-col justify-center px-4 sm:px-8 lg:flex-none lg:w-[480px] xl:w-[520px] lg:px-12 xl:px-16 bg-white z-20 relative shadow-2xl h-full overflow-y-auto safe-area-pt safe-area-pb">
-                <div className="mx-auto w-full max-w-sm sm:max-w-md flex flex-col items-center text-center py-6 my-auto">
+            {/* Left side: Scrollable Form (start-aligned so top school logo is never clipped off-screen) */}
+            <div className="flex w-full flex-col px-4 sm:px-8 lg:flex-none lg:w-[480px] xl:w-[520px] lg:px-12 xl:px-16 bg-white z-20 relative shadow-2xl h-full overflow-y-auto safe-area-pt safe-area-pb">
+                <div className="mx-auto my-auto w-full max-w-sm sm:max-w-md flex flex-col items-center text-center py-6 sm:py-8">
                     {/* Brand / School Logo */}
-                    <div className="flex flex-col items-center mb-3 sm:mb-4">
+                    <div className="flex flex-col items-center mb-3 sm:mb-4 shrink-0">
                         {schoolConfig?.logoUrl ? (
-                            <img
-                                src={getFullLogoUrl(schoolConfig.logoUrl) || ""}
-                                alt="Institution Logo"
-                                className="h-14 sm:h-16 lg:h-20 w-auto object-contain drop-shadow-sm"
-                            />
+                            <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-white border border-slate-200 shadow-sm p-1.5 flex items-center justify-center overflow-hidden">
+                                <img
+                                    src={getFullLogoUrl(schoolConfig.logoUrl) || ""}
+                                    alt={`${schoolConfig.name} Logo`}
+                                    className="max-h-full max-w-full object-contain"
+                                />
+                            </div>
                         ) : (
                             <div className="flex items-center gap-2.5">
                                 <img
@@ -422,14 +441,17 @@ export function Login({
                                                 </label>
                                                 <select
                                                     value={campusId}
-                                                    onChange={(e) => setCampusId(e.target.value)}
+                                                    onChange={(e) => {
+                                                        setCampusId(e.target.value);
+                                                        if (error) setError(null);
+                                                    }}
                                                     className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary/20"
                                                 >
                                                     {personaHint === "EXAMINER" ? (
                                                         <option value="">-- Choose Your Campus --</option>
                                                     ) : (
                                                         <option value="">
-                                                            School Director Portal (All Campuses)
+                                                            Auto-detect by Email (Director or My Campus)
                                                         </option>
                                                     )}
                                                     {schoolConfig.campuses.map((c) => (
@@ -590,14 +612,14 @@ export function Login({
                 </div>
             </div>
 
-            {/* Right side: Branding Banner (uses login page side image) */}
+            {/* Right side: Branding Banner (begins on Login page using brand-hero.png) */}
             <div className="relative hidden w-0 flex-1 lg:block bg-primary">
                 <img
-                    className="absolute inset-0 h-full w-full object-cover opacity-35"
-                    src="/portalLogin_image.png"
-                    alt="OMR Grading Environment"
+                    className="absolute inset-0 h-full w-full object-cover"
+                    src="/brand-hero.png"
+                    alt="GenAlpha OMR Portal Workspace"
                 />
-                <div className="absolute inset-0 bg-primary/70 mix-blend-multiply" />
+                <div className="absolute inset-0 bg-primary/55 mix-blend-multiply" />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/35 to-transparent" />
 
                 <div className="absolute bottom-16 left-16 right-16 text-white z-10 space-y-4">

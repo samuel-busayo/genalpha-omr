@@ -3,17 +3,18 @@ import {
     ArrowLeft,
     Building2,
     CheckCircle2,
-    FileCheck2,
     Globe,
     LayoutDashboard,
     Loader2,
     Plus,
+    ScanLine,
     Settings,
     ShieldCheck,
     Users,
     X,
 } from "lucide-react";
 import type { AppUserSession } from "../../lib/auth";
+import { resolvePortalAssetUrl } from "../../lib/config";
 import { openPortalInAppBrowser } from "../../lib/inAppBrowser";
 import { portalFetch } from "../../lib/portalApi";
 import { AdminDashboard } from "../admin/AdminDashboard";
@@ -268,17 +269,36 @@ export function DirectorDashboard({
     };
 
     const navItems: ShellNavItem[] = [
-        { id: "overview", label: "Director Overview", shortLabel: "Overview", icon: LayoutDashboard },
+        { id: "overview", label: "Executive Overview", shortLabel: "Overview", icon: LayoutDashboard },
         { id: "campuses", label: "Campuses", shortLabel: "Campuses", icon: Building2 },
         {
-            id: "staff",
-            label: "Admins & Examiners",
+            id: "group-personnel",
+            label: "Campus Personnel",
             shortLabel: "Staff",
             icon: Users,
             badge: overview?.kpis?.pendingApprovals || 0,
+            children: [
+                {
+                    id: "staff",
+                    label: "Admins & Examiners",
+                    badge: overview?.kpis?.pendingApprovals || 0,
+                },
+            ],
         },
-        { id: "exams", label: "Exams & Results", shortLabel: "Exams", icon: FileCheck2 },
-        { id: "settings", label: "Group Settings", shortLabel: "Settings", icon: Settings },
+        {
+            id: "group-omr",
+            label: "OMR Examination Hub",
+            shortLabel: "Exams",
+            icon: ScanLine,
+            children: [{ id: "exams", label: "OMR Examinations & Results" }],
+        },
+        {
+            id: "group-institution",
+            label: "Institution",
+            shortLabel: "Settings",
+            icon: Settings,
+            children: [{ id: "settings", label: "Platform Settings" }],
+        },
     ];
 
     const openDirectorWeb = (nextPath = "/director") =>
@@ -315,7 +335,60 @@ export function DirectorDashboard({
             onDismissBanner={() => setBanner(null)}
         >
             {activeTab === "overview" && (
-                <div className="space-y-5">
+                <div className="space-y-6">
+                    {/* Web-Aligned Top Executive Header */}
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                            {(overview?.group?.logoUrl || user.schoolLogoUrl) && (
+                                <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                                    <img
+                                        src={
+                                            resolvePortalAssetUrl(
+                                                overview?.group?.logoUrl || user.schoolLogoUrl
+                                            ) || ""
+                                        }
+                                        alt={user.schoolName}
+                                        className="w-full h-full object-contain"
+                                    />
+                                </div>
+                            )}
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                                        Executive Governance
+                                    </span>
+                                    <span className="text-xs text-slate-500 font-mono">
+                                        {user.subdomain || "school"}.omrtech.app
+                                    </span>
+                                </div>
+                                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-1 text-slate-900 truncate">
+                                    {overview?.group?.name || user.schoolName}
+                                </h1>
+                                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                                    Cross-campus institutional dashboard overseeing {kpis.totalCampuses}{" "}
+                                    operational {kpis.totalCampuses === 1 ? "campus" : "campuses"}.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab("settings")}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                                <Settings className="h-3.5 w-3.5 text-primary" /> Platform Branding
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setShowCreateCampus(true)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-black text-white shadow-sm"
+                            >
+                                <Plus className="h-3.5 w-3.5" /> Manage Campuses
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                         {[
                             {

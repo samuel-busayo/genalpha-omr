@@ -231,3 +231,53 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@keyframes omrLogoReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+    clip-path: inset(100% 0 0 0 round 1.25rem);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.02);
+    clip-path: inset(0 0 0 0 round 1.25rem);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    clip-path: inset(0 0 0 0 round 1.25rem);
+  }
+}
+
+@keyframes omrSubtleFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes omrProgressSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.omr-logo-reveal {
+  animation: omrLogoReveal 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.omr-fade-up {
+  animation: omrSubtleFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.omr-progress-sweep {
+  animation: omrProgressSweep 1.35s ease-in-out infinite;
+}

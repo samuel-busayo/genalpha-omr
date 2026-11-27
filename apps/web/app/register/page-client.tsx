@@ -358,7 +358,7 @@ export default function RegisterPage() {
                     <div className="mt-auto py-6 sm:py-8 border-t border-slate-100 w-full">
                         <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Engine v0.1.0
+                            GenAlpha OMR Engine v0.1.1
                         </p>
                     </div>
                 </div>
@@ -368,8 +368,8 @@ export default function RegisterPage() {
             <div className="relative hidden w-0 flex-1 lg:block bg-slate-900">
                 <img
                     className="absolute inset-0 h-full w-full object-cover"
-                    src="/portalLogin_image.png"
-                    alt="Exam Environment"
+                    src="/brand-hero.png"
+                    alt="GenAlpha OMR Exam Environment"
                 />
                 <div className="absolute inset-0 bg-primary/60 mix-blend-multiply" />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/40 to-transparent" />

@@ -52,7 +52,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.1.0");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.1.1");
     const [runtimePlatform, setRuntimePlatform] = useState<AppPlatform>(() => {
         if (typeof navigator === "undefined") return "android";
         const ua = navigator.userAgent || "";
@@ -110,7 +110,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
         try {
             const runtime = await getAppRuntimeInfo();
-            const current = runtime.version || currentVersion || "0.1.0";
+            const current = runtime.version || currentVersion || "0.1.1";
             setCurrentVersion(current);
             setRuntimePlatform(runtime.platform);
 

@@ -48,11 +48,13 @@ import {
 import {
     buildDirectTenantPortalUrl,
     openUrlInAppBrowser,
+    openUrlInExternalBrowser,
     sanitizeDownloadFilename,
     saveDocumentInSuite,
 } from "../inAppBrowser";
+import { getContrastInk, isLightHexColor, normalizeHexColor } from "../themeColors";
 
-describe("Unified GenAlpha OMR Ecosystem v0.1.0", () => {
+describe("Unified GenAlpha OMR Ecosystem v0.1.1", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         // Simulate window.fetch when running outside Tauri internals
@@ -205,6 +207,25 @@ describe("Unified GenAlpha OMR Ecosystem v0.1.0", () => {
         });
         expect(result.saved).toBe(true);
         expect(result.mode).toBe("desktop-downloads");
+    });
+
+    it("opens valid external browser links via Tauri opener command and computes readable theme contrast", async () => {
+        mockInvoke.mockResolvedValueOnce(undefined);
+        const ok = await openUrlInExternalBrowser("https://dammyk.omrtech.app/login");
+        expect(ok).toBe(true);
+        expect(mockInvoke).toHaveBeenCalledWith("open_external_url", {
+            url: "https://dammyk.omrtech.app/login",
+        });
+
+        await expect(openUrlInExternalBrowser("ftp://invalid.host")).rejects.toThrow(
+            /Only http:\/\/ and https:\/\//i
+        );
+
+        expect(normalizeHexColor("#60A5FA", "#141f52")).toBe("#60a5fa");
+        expect(isLightHexColor("#ffd700")).toBe(true);
+        expect(getContrastInk("#ffd700")).toBe("#0f172a");
+        expect(isLightHexColor("#141f52")).toBe(false);
+        expect(getContrastInk("#141f52")).toBe("#ffffff");
     });
 });
 

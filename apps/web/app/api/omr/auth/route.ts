@@ -156,8 +156,16 @@ export async function POST(req: Request) {
                     );
                 }
             } else {
+                // If user signs in by unique Email on a Multi-Campus group and didn't pick a campus,
+                // infer their exact campus from emailUser.schoolId automatically.
+                const inferredCampusId =
+                    isEmail && emailUser?.schoolId
+                        ? group.campuses.find((c: any) => c.id === emailUser.schoolId)?.id || ""
+                        : "";
+
                 const campusIdToUse =
                     cleanCampusId ||
+                    inferredCampusId ||
                     (group.campuses.length === 1 ? group.campuses[0]?.id : "");
 
                 if (!campusIdToUse) {
@@ -166,10 +174,16 @@ export async function POST(req: Request) {
                             error:
                                 directorCandidate
                                     ? 'This is a School Director account. Switch to "School Director" mode above to sign in.'
-                                    : "Please select your campus before signing in.",
-                            code: directorCandidate ? "DIRECTOR_MODE_REQUIRED" : "CAMPUS_REQUIRED",
+                                    : isEmail
+                                      ? "No matching account found for that email on this school network."
+                                      : "Please select your campus before signing in.",
+                            code: directorCandidate
+                                ? "DIRECTOR_MODE_REQUIRED"
+                                : isEmail
+                                  ? "ACCOUNT_NOT_FOUND"
+                                  : "CAMPUS_REQUIRED",
                         },
-                        { status: 400 }
+                        { status: isEmail && !directorCandidate ? 401 : 400 }
                     );
                 }
 
