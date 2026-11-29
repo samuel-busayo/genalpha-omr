@@ -114,12 +114,11 @@ export default async function LoginPage() {
                                     <span className="text-base sm:text-xl font-bold tracking-tight text-primary break-words">{schoolName}</span>
                                 </div>
                             ) : (
-                                <div className="flex items-center gap-2.5">
-                                    <div className="h-9 w-9 shrink-0 rounded-xl bg-primary flex items-center justify-center text-white shadow-sm">
-                                        <ScanLine className="h-5 w-5" />
-                                    </div>
-                                    <span className="text-lg sm:text-xl font-bold tracking-tight text-primary">GenAlpha OMR</span>
-                                </div>
+                                <img
+                                    src="/brand-logo.png"
+                                    alt="GenAlpha OMR"
+                                    className="h-14 sm:h-16 w-auto max-w-[240px] object-contain drop-shadow-sm"
+                                />
                             )}
                         </Link>
                     </div>

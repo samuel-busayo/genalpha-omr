@@ -160,7 +160,7 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                             )}
                             <span className="capitalize hidden sm:inline">{themeMode}</span>
                         </button>
-                        <img src="/icon.png" alt="GenAlpha OMR" className="h-7 w-7 rounded-lg" />
+                        <img src="/icon.png" alt="GenAlpha OMR" className="h-7 w-7 rounded-lg omr-brand-badge bg-white border border-slate-200 p-0.5 object-contain" />
                         <span className="text-sm font-black text-primary">GenAlpha OMR</span>
                     </div>
                 </div>

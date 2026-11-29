@@ -364,7 +364,7 @@ export function OmrSheetPreview({
                 >
                     <div
                         ref={sheetRef}
-                        className="bg-white p-7 shadow-lg relative flex flex-col text-slate-900"
+                        className="omr-sheet-paper bg-white p-7 shadow-lg relative flex flex-col text-slate-900"
                         style={{
                             width: SHEET_BASE_WIDTH,
                             minHeight: 1122,

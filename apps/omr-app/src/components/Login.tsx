@@ -262,7 +262,7 @@ export function Login({
                                     onError={(e) => {
                                         e.currentTarget.src = "/icon.png";
                                     }}
-                                    className="h-14 w-auto object-contain rounded-xl shadow-md"
+                                    className="h-16 w-auto max-w-[240px] object-contain drop-shadow-sm"
                                 />
                             </div>
                         )}

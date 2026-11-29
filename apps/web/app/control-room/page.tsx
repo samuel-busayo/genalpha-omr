@@ -8,7 +8,7 @@ export default function ControlLoginPage() {
             {/* Login Container */}
             <div className="relative z-20 w-full max-w-[440px] mx-auto my-auto p-4 sm:p-10">
                 <div className="flex flex-col items-center group mb-8">
-                    <img src="/icon.png" alt="GenAlpha OMR Logo" className="h-16 w-auto object-contain mb-4 transform group-hover:scale-105 transition-transform duration-300" />
+                    <img src="/brand-logo.png" alt="GenAlpha OMR Logo" className="h-16 w-auto max-w-[240px] object-contain mb-4 transform group-hover:scale-105 transition-transform duration-300" />
                     <h1 className="text-2xl font-black text-slate-900 tracking-tight leading-tight">
                         Control Room
                     </h1>

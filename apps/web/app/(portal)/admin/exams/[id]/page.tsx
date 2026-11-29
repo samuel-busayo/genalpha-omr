@@ -878,9 +878,11 @@ export default function OmrExamDetailPage() {
 
                     {/* Printable Sheet Container */}
                     <div
-                        className="bg-white border-2 p-8 rounded-none max-w-4xl mx-auto shadow-lg relative min-h-[1160px] flex flex-col print:shadow-none print:max-w-none print:w-full"
+                        className="omr-sheet-paper bg-white border-2 p-8 rounded-none max-w-4xl mx-auto shadow-lg relative min-h-[1160px] flex flex-col text-slate-900 print:shadow-none print:max-w-none print:w-full"
                         style={{
                             borderColor: sheetPrimary,
+                            backgroundColor: "#FFFFFF",
+                            color: "#0F172A",
                             WebkitPrintColorAdjust: "exact",
                             printColorAdjust: "exact",
                         }}

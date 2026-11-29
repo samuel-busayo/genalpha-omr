@@ -146,11 +146,12 @@ export default function RegisterPage() {
             <div className="flex w-full flex-col px-6 sm:px-12 lg:flex-none lg:w-[500px] xl:w-[600px] lg:px-12 xl:px-20 bg-white z-20 relative shadow-2xl lg:shadow-[20px_0_60px_-15px_rgba(0,0,0,0.05)] overflow-y-auto custom-scrollbar">
                 <div className="mx-auto w-full max-w-sm sm:max-w-md animate-in fade-in slide-in-from-left-8 duration-700 delay-150 fill-mode-both flex flex-col items-center text-center py-12 min-h-full">
                     <div className="flex flex-col items-center group mt-4 sm:mt-6 transition-all duration-500 hover:scale-105">
-                        <Link href="/" className="inline-flex items-center gap-3">
-                            <div className="h-9 w-9 rounded-xl bg-primary flex items-center justify-center text-white shadow-md">
-                                <ScanLine className="h-5 w-5" />
-                            </div>
-                            <span className="text-lg sm:text-xl font-bold tracking-tight text-primary">GenAlpha OMR</span>
+                        <Link href="/" className="inline-flex items-center justify-center">
+                            <img
+                                src="/brand-logo.png"
+                                alt="GenAlpha OMR"
+                                className="h-14 sm:h-16 w-auto max-w-[240px] object-contain drop-shadow-sm"
+                            />
                         </Link>
                     </div>
 

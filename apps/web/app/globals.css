@@ -133,3 +133,16 @@
 .ql-editor li {
   list-style-type: none !important;
 }
+
+/* Isolate Printable A4 OMR Sheet Preview from Dark Mode overrides (always pure print paper) */
+.omr-sheet-paper,
+.dark .omr-sheet-paper {
+  color-scheme: light;
+  --background: 0 0% 100%;
+  --foreground: 222.2 84% 4.9%;
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 84% 4.9%;
+  --border: 214.3 31.8% 91.4%;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}

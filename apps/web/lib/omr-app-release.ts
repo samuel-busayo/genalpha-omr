@@ -48,13 +48,13 @@ interface TargetConfig {
 
 const BUNDLED_OMR_VERSION = "0.1.3";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 61053356,
-  "windows-exe": 7482078,
-  "windows-msi": 9338880,
+  android: 60958672,
+  "windows-exe": 7494029,
+  "windows-msi": 9351168,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.3: Upgraded GenAlpha OMR brand logo & adaptive icons across web, Windows, and Android; unified single-QR (GA3) v2 A4 OMR sheets with cleaner white answer grid, minutes-only duration, integrated exam title metadata, and full legacy sheet compatibility; significantly stronger real-world OMR fiducial lock & upside-down QR recovery; CamScanner-style 4-corner crop, lossless 90° rotate & live filter preview (Auto Enhance / No Shadow / High Contrast) across camera and batch gallery uploads; in-app update checks for signed-in Admins & Directors; native streaming installer downloads fixing the blank inbuilt browser; and responsive mobile OMR sheet preview.";
+  "GenAlpha OMR v0.1.3: Transparent GenAlpha OMR brand logo & viewfinder app icon across web, Windows, and Android; unified single-QR (GA3) v2 A4 OMR sheets with cleaner white answer grid, minutes-only duration, integrated exam title metadata, dark-mode-safe print paper preview, and full legacy sheet compatibility; streamlined Fit-to-Edge Snap & Grade camera flow with CamScanner-style 4-corner crop, lossless 90° rotate & live filter preview (Auto Enhance / No Shadow / High Contrast); in-app update checks for signed-in Admins & Directors; native streaming installer downloads fixing the blank inbuilt browser; and responsive mobile OMR sheet preview.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

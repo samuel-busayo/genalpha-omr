@@ -144,7 +144,7 @@ export function WelcomeGateway({
                     <img
                         src="/icon.png"
                         alt="GenAlpha OMR"
-                        className="h-8 w-8 rounded-xl object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                        className="h-8 w-8 rounded-xl object-contain omr-brand-badge border border-slate-200 bg-white p-1 shrink-0"
                     />
                     <span className="text-xs font-semibold text-slate-500 tracking-wide">
                         {stepLabel}

@@ -13,12 +13,9 @@ import {
     X,
     ZoomIn,
     AlertCircle,
-    CheckCircle2,
-    Sparkles,
 } from "lucide-react";
 import type {
     ExpectedExamHint,
-    LiveFrameProbeResult,
     ProcessedOmrSheetResult,
 } from "../lib/omr/OmrVisionPipeline";
 import type { OmrEnhanceMode, SheetCorners } from "../lib/omr/VisionGeometryEngine";
@@ -50,27 +47,19 @@ interface ScannerCameraProps {
     onExpandFullscreen?: () => void;
 }
 
-type WorkerCallPayload =
-    | {
-        type: "PROBE_FRAME";
-        buffer: ArrayBuffer;
-        width: number;
-        height: number;
-    }
-    | {
-        type: "PROCESS_SHEET";
-        buffer: ArrayBuffer;
-        width: number;
-        height: number;
-        expectedExam?: ExpectedExamHint;
-        forceProcess?: boolean;
-        manualCorners?: SheetCorners;
-        enhanceMode?: OmrEnhanceMode;
-    };
+type WorkerCallPayload = {
+    type: "PROCESS_SHEET";
+    buffer: ArrayBuffer;
+    width: number;
+    height: number;
+    expectedExam?: ExpectedExamHint;
+    forceProcess?: boolean;
+    manualCorners?: SheetCorners;
+    enhanceMode?: OmrEnhanceMode;
+};
 
 export function ScannerCamera({
     expectedExam,
-    autoCaptureEnabled = false,
     variant = "modal",
     isDesktop = false,
     onScanComplete,
@@ -78,8 +67,11 @@ export function ScannerCamera({
     onClose,
     onExpandFullscreen,
 }: ScannerCameraProps) {
+    const defaultGuideBanner = isDesktop
+        ? "Fit answer sheet to the frame edges, then press Snap (Space)"
+        : "Fit answer sheet to the frame edges, then tap Snap";
+
     const videoRef = useRef<HTMLVideoElement | null>(null);
-    const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const workerRef = useRef<Worker | null>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const pendingCallbacksRef = useRef<
@@ -117,23 +109,16 @@ export function ScannerCamera({
     const [uploadNotice, setUploadNotice] = useState<string | null>(null);
     const [isDragActive, setIsDragActive] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
-    const [statusBanner, setStatusBanner] = useState<string>(
-        "Fit all 4 black corner boxes inside the frame"
-    );
-    const [probeState, setProbeState] = useState<LiveFrameProbeResult | null>(null);
+    const [statusBanner, setStatusBanner] = useState<string>(defaultGuideBanner);
     const [torchSupported, setTorchSupported] = useState(false);
     const [torchOn, setTorchOn] = useState(false);
     const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
     const [zoomValue, setZoomValue] = useState(1);
-    const [autoMode, setAutoMode] = useState(autoCaptureEnabled);
-    const [cropMode, setCropMode] = useState(false);
     const [cropModal, setCropModal] = useState<{
         frame: CropSourceFrame;
         initialCorners?: SheetCorners | null;
         subtitle?: string;
     } | null>(null);
-    const cropModalOpenRef = useRef(false);
-    cropModalOpenRef.current = Boolean(cropModal);
     const [focusCapabilities, setFocusCapabilities] = useState<{
         hasContinuousAf: boolean;
         hasContinuousAe: boolean;
@@ -142,9 +127,7 @@ export function ScannerCamera({
     const [tapFocusPoint, setTapFocusPoint] = useState<{ x: number; y: number } | null>(null);
     const focusTimerRef = useRef<number | null>(null);
 
-    const stableFramesRef = useRef(0);
     const processingLockRef = useRef(false);
-    const probeTimerRef = useRef<number | null>(null);
 
     const callWorker = useCallback(
         (req: WorkerCallPayload, transferables: Transferable[] = []) => {
@@ -209,50 +192,6 @@ export function ScannerCamera({
         } catch {
             // Audio chime is purely optional
         }
-    }, []);
-
-    const drawOverlayCorners = useCallback((probe: LiveFrameProbeResult | null) => {
-        const canvas = overlayCanvasRef.current;
-        const video = videoRef.current;
-        if (!canvas || !video) return;
-
-        const w = video.videoWidth || 1280;
-        const h = video.videoHeight || 960;
-        if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
-        }
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.clearRect(0, 0, w, h);
-
-        if (!probe?.corners) return;
-        const { topLeft, topRight, bottomRight, bottomLeft } = probe.corners;
-        const color = probe.readyForAutoCapture ? "#10b981" : "#f59e0b";
-
-        ctx.save();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(4, Math.round(w * 0.005));
-        ctx.fillStyle = probe.readyForAutoCapture
-            ? "rgba(16, 185, 129, 0.12)"
-            : "rgba(245, 158, 11, 0.08)";
-
-        ctx.beginPath();
-        ctx.moveTo(topLeft.x, topLeft.y);
-        ctx.lineTo(topRight.x, topRight.y);
-        ctx.lineTo(bottomRight.x, bottomRight.y);
-        ctx.lineTo(bottomLeft.x, bottomLeft.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        for (const pt of [topLeft, topRight, bottomRight, bottomLeft]) {
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.y, Math.max(8, Math.round(w * 0.012)), 0, Math.PI * 2);
-            ctx.fillStyle = color;
-            ctx.fill();
-        }
-        ctx.restore();
     }, []);
 
     const extractScaledRgba = useCallback(
@@ -344,8 +283,8 @@ export function ScannerCamera({
             if (res.type !== "PROCESS_RESULT") return;
 
             if (!res.payload.ok) {
-                stableFramesRef.current = 0;
                 if (rescueCopy) {
+                    setStatusBanner(defaultGuideBanner);
                     setCropModal({
                         frame: {
                             rgba: rescueCopy,
@@ -354,7 +293,7 @@ export function ScannerCamera({
                         },
                         initialCorners: res.payload.corners,
                         subtitle:
-                            "Auto-lock missed a corner — place each green circle on the 4 black corner boxes.",
+                            "Adjust the 4 sheet corners, rotate if needed, choose an enhancement filter, and tap Dewarp & Grade.",
                     });
                 } else {
                     setStatusBanner(res.payload.reason);
@@ -367,6 +306,7 @@ export function ScannerCamera({
                 !opts?.manualCorners &&
                 res.payload.sheetMismatchKind === "MISSING_SHEET_CODE"
             ) {
+                setStatusBanner(defaultGuideBanner);
                 setCropModal({
                     frame: {
                         rgba: rescueCopy,
@@ -375,12 +315,13 @@ export function ScannerCamera({
                     },
                     initialCorners: res.payload.corners,
                     subtitle:
-                        "Sheet QR code was unclear — verify the 4 corner boxes or try No Shadow / High Contrast.",
+                        "Sheet QR code was unclear — align the sheet corners or try No Shadow / High Contrast.",
                 });
                 return;
             }
 
             setCropModal(null);
+            setStatusBanner(defaultGuideBanner);
             if (res.payload.qrExamMismatch) {
                 playWrongSheetBuzz();
             } else {
@@ -388,73 +329,56 @@ export function ScannerCamera({
             }
             onScanComplete(res.payload);
         },
-        [callWorker, expectedExam, onScanComplete, playShutterChime, playWrongSheetBuzz]
+        [
+            callWorker,
+            defaultGuideBanner,
+            expectedExam,
+            onScanComplete,
+            playShutterChime,
+            playWrongSheetBuzz,
+        ]
     );
 
     const captureAndProcessFrame = useCallback(
-        async (forceProcess = false, openCropFirst = false) => {
+        async (openCropFirst = false) => {
             const video = videoRef.current;
             if (!video || video.readyState < 2 || processingLockRef.current) return;
 
             processingLockRef.current = true;
             setIsProcessing(true);
             setStatusBanner(
-                openCropFirst || (forceProcess && cropMode)
-                    ? "Capturing frame for crop..."
-                    : "Reading answer sheet..."
+                openCropFirst
+                    ? "Capturing sheet for crop & filter..."
+                    : "Scanning & grading answer sheet..."
             );
 
             let stillBitmap: ImageBitmap | null = null;
             try {
                 const vw = video.videoWidth;
                 const vh = video.videoHeight;
-                if (forceProcess || openCropFirst) {
-                    stillBitmap = await captureHighResStillIfAvailable(vw, vh);
-                }
+                stillBitmap = await captureHighResStillIfAvailable(vw, vh);
 
                 const frame = stillBitmap
                     ? extractScaledRgba(stillBitmap, stillBitmap.width, stillBitmap.height, 2200)
                     : extractScaledRgba(video, vw, vh, 2400);
 
-                if (openCropFirst || (forceProcess && cropMode)) {
-                    let scaledInitialCorners: SheetCorners | null = null;
-                    if (probeState?.corners && vw > 0 && vh > 0) {
-                        const sx = frame.width / vw;
-                        const sy = frame.height / vh;
-                        scaledInitialCorners = {
-                            topLeft: {
-                                x: probeState.corners.topLeft.x * sx,
-                                y: probeState.corners.topLeft.y * sy,
-                            },
-                            topRight: {
-                                x: probeState.corners.topRight.x * sx,
-                                y: probeState.corners.topRight.y * sy,
-                            },
-                            bottomRight: {
-                                x: probeState.corners.bottomRight.x * sx,
-                                y: probeState.corners.bottomRight.y * sy,
-                            },
-                            bottomLeft: {
-                                x: probeState.corners.bottomLeft.x * sx,
-                                y: probeState.corners.bottomLeft.y * sy,
-                            },
-                        };
-                    }
+                if (openCropFirst) {
+                    setStatusBanner(defaultGuideBanner);
                     setCropModal({
                         frame: {
                             rgba: frame.buffer,
                             width: frame.width,
                             height: frame.height,
                         },
-                        initialCorners: scaledInitialCorners,
+                        initialCorners: null,
                         subtitle:
-                            "Place each green circle on the 4 black corner boxes, pick an enhancement filter, and tap Dewarp & Grade.",
+                            "Align the 4 corners to the sheet edges, pick an enhancement filter, and tap Dewarp & Grade.",
                     });
                     return;
                 }
 
-                await submitFrameToVisionWorker(frame, forceProcess, {
-                    allowCropRescue: forceProcess,
+                await submitFrameToVisionWorker(frame, true, {
+                    allowCropRescue: true,
                 });
             } catch (err: any) {
                 setStatusBanner(err?.message || "Failed to analyze OMR frame.");
@@ -468,9 +392,8 @@ export function ScannerCamera({
         },
         [
             captureHighResStillIfAvailable,
-            cropMode,
+            defaultGuideBanner,
             extractScaledRgba,
-            probeState,
             submitFrameToVisionWorker,
         ]
     );
@@ -528,10 +451,6 @@ export function ScannerCamera({
         };
 
         return () => {
-            if (probeTimerRef.current) {
-                window.clearInterval(probeTimerRef.current);
-                probeTimerRef.current = null;
-            }
             if (focusTimerRef.current) {
                 window.clearTimeout(focusTimerRef.current);
                 focusTimerRef.current = null;
@@ -594,8 +513,6 @@ export function ScannerCamera({
             setTorchSupported(false);
             setTorchOn(false);
             setZoomRange(null);
-            setProbeState(null);
-            stableFramesRef.current = 0;
 
             streamRef.current?.getTracks().forEach((t) => t.stop());
             streamRef.current = null;
@@ -702,7 +619,7 @@ export function ScannerCamera({
                     await videoRef.current.play();
                     if (!cancelled) {
                         setCameraReady(true);
-                        setStatusBanner("Fit all 4 black corner boxes inside the frame");
+                        setStatusBanner(defaultGuideBanner);
                     }
                 }
             } catch (err: any) {
@@ -721,14 +638,10 @@ export function ScannerCamera({
 
         return () => {
             cancelled = true;
-            if (probeTimerRef.current) {
-                window.clearInterval(probeTimerRef.current);
-                probeTimerRef.current = null;
-            }
             streamRef.current?.getTracks().forEach((t) => t.stop());
             streamRef.current = null;
         };
-    }, [desktopCameraConsent, isDesktop, selectedDeviceId, streamNonce, syncConnectedCameraList]);
+    }, [defaultGuideBanner, desktopCameraConsent, isDesktop, selectedDeviceId, streamNonce, syncConnectedCameraList]);
 
     const handleAllowDesktopCamera = () => {
         try {
@@ -744,141 +657,7 @@ export function ScannerCamera({
         setIsMaximized((prev) => !prev);
     }, []);
 
-    // Live frame corner probe loop (runs every 280ms when camera is active)
-    useEffect(() => {
-        if (!cameraReady || cameraError) return;
-
-        const probeCanvas = document.createElement("canvas");
-        let isProbing = false;
-
-        probeTimerRef.current = window.setInterval(async () => {
-            const video = videoRef.current;
-            if (
-                !video ||
-                video.readyState < 2 ||
-                processingLockRef.current ||
-                cropModalOpenRef.current ||
-                isProbing
-            ) {
-                return;
-            }
-
-            isProbing = true;
-            try {
-                const vw = video.videoWidth;
-                const vh = video.videoHeight;
-                if (!vw || !vh) return;
-
-                const scale = Math.min(1, 720 / Math.max(vw, vh));
-                const pw = Math.round(vw * scale);
-                const ph = Math.round(vh * scale);
-                probeCanvas.width = pw;
-                probeCanvas.height = ph;
-                const ctx = probeCanvas.getContext("2d", { willReadFrequently: true });
-                if (!ctx) return;
-
-                ctx.drawImage(video, 0, 0, pw, ph);
-                const img = ctx.getImageData(0, 0, pw, ph);
-                const copy = new Uint8ClampedArray(img.data);
-
-                const res = await callWorker(
-                    {
-                        type: "PROBE_FRAME",
-                        buffer: copy.buffer,
-                        width: pw,
-                        height: ph,
-                    },
-                    [copy.buffer]
-                );
-
-                if (res.type !== "PROBE_RESULT") return;
-                const payload = res.payload;
-                const invScale = 1 / scale;
-
-                const mappedProbe: LiveFrameProbeResult = payload.corners
-                    ? {
-                        ...payload,
-                        corners: {
-                            topLeft: {
-                                x: payload.corners.topLeft.x * invScale,
-                                y: payload.corners.topLeft.y * invScale,
-                            },
-                            topRight: {
-                                x: payload.corners.topRight.x * invScale,
-                                y: payload.corners.topRight.y * invScale,
-                            },
-                            bottomRight: {
-                                x: payload.corners.bottomRight.x * invScale,
-                                y: payload.corners.bottomRight.y * invScale,
-                            },
-                            bottomLeft: {
-                                x: payload.corners.bottomLeft.x * invScale,
-                                y: payload.corners.bottomLeft.y * invScale,
-                            },
-                        },
-                    }
-                    : payload;
-
-                setProbeState(mappedProbe);
-                drawOverlayCorners(mappedProbe);
-
-                if (!mappedProbe.lighting.isAcceptable) {
-                    setStatusBanner(
-                        mappedProbe.lighting.recommendation === "turn_on_torch"
-                            ? torchSupported
-                                ? "Too dark — tap the flashlight button or brighten room light"
-                                : "Too dark — increase lighting over the answer sheet"
-                            : "Glare detected — tilt sheet slightly"
-                    );
-                    stableFramesRef.current = 0;
-                } else if (!mappedProbe.corners) {
-                    setStatusBanner("Fit all 4 black corner boxes inside the frame");
-                    stableFramesRef.current = 0;
-                } else if (!mappedProbe.blur.isSharp) {
-                    setStatusBanner("4 corners found — hold steady for a sharp image");
-                    stableFramesRef.current = 0;
-                } else if (mappedProbe.readyForAutoCapture) {
-                    stableFramesRef.current += 1;
-                    setStatusBanner(
-                        autoMode && !cropMode
-                            ? `Sheet ready (${Math.min(2, stableFramesRef.current)}/2) — capturing...`
-                            : cropMode
-                                ? "Sheet locked — click Capture & Crop"
-                                : "Sheet looks clear — click Scan & Grade"
-                    );
-                    if (autoMode && !cropMode && stableFramesRef.current >= 2) {
-                        stableFramesRef.current = 0;
-                        await captureAndProcessFrame(false);
-                    }
-                } else {
-                    setStatusBanner("Keep all 4 sheet corners flat and squarely visible");
-                    stableFramesRef.current = 0;
-                }
-            } catch {
-                // Ignore transient probe error
-            } finally {
-                isProbing = false;
-            }
-        }, 280);
-
-        return () => {
-            if (probeTimerRef.current) {
-                window.clearInterval(probeTimerRef.current);
-                probeTimerRef.current = null;
-            }
-        };
-    }, [
-        autoMode,
-        callWorker,
-        cameraError,
-        cameraReady,
-        captureAndProcessFrame,
-        cropMode,
-        drawOverlayCorners,
-        torchSupported,
-    ]);
-
-    // Desktop keyboard shortcuts (Spacebar capture, Escape reduces maximized view or cancels)
+    // Desktop keyboard shortcuts (Spacebar snap, Escape reduces maximized view or cancels)
     useEffect(() => {
         if (!isDesktop) return;
         const onKeyDown = (e: KeyboardEvent) => {
@@ -890,18 +669,18 @@ export function ScannerCamera({
                 }
                 return;
             }
-            if (!cameraReady || !desktopCameraConsent || e.code !== "Space") return;
+            if (!cameraReady || !desktopCameraConsent || cropModal || e.code !== "Space") return;
             const target = e.target as HTMLElement | null;
             const tag = target?.tagName?.toLowerCase();
             if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button") {
                 return;
             }
             e.preventDefault();
-            captureAndProcessFrame(true);
+            captureAndProcessFrame(false);
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [cameraReady, captureAndProcessFrame, desktopCameraConsent, isDesktop, isMaximized, onClose]);
+    }, [cameraReady, captureAndProcessFrame, cropModal, desktopCameraConsent, isDesktop, isMaximized, onClose]);
 
     const handleSelectCamera = (nextId: string) => {
         const chosen = cameraDevices.find((d) => d.deviceId === nextId);
@@ -1072,31 +851,6 @@ export function ScannerCamera({
                 </div>
 
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => setCropMode((v) => !v)}
-                        title="Toggle CamScanner-style manual 4-corner crop & filter step before grading"
-                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${cropMode
-                            ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/50"
-                            : "bg-white/10 text-slate-300 border-white/15"
-                            }`}
-                    >
-                        <Crop className="h-3 w-3" />
-                        <span>Crop {cropMode ? "ON" : "OFF"}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => setAutoMode((v) => !v)}
-                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${autoMode && !cropMode
-                            ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
-                            : "bg-white/10 text-slate-300 border-white/15"
-                            }`}
-                    >
-                        <Sparkles className="h-3 w-3" />
-                        Auto {autoMode && !cropMode ? "ON" : "OFF"}
-                    </button>
-
                     {torchSupported && (
                         <button
                             type="button"
@@ -1255,7 +1009,7 @@ export function ScannerCamera({
 
                 {isDesktop && !desktopCameraConsent ? (
                     <div className="p-6 max-w-md w-full mx-4 rounded-3xl bg-slate-900/95 border border-white/15 text-center space-y-4 shadow-2xl">
-                        <div className="mx-auto h-16 w-16 rounded-2xl bg-white p-2 flex items-center justify-center shadow-sm">
+                        <div className="mx-auto h-16 w-16 rounded-2xl omr-brand-badge bg-white p-2.5 flex items-center justify-center shadow-sm">
                             <img
                                 src="/icon.png"
                                 alt="GenAlpha OMR Logo"
@@ -1310,18 +1064,14 @@ export function ScannerCamera({
                             muted
                             className="h-full w-full object-contain"
                         />
-                        <canvas
-                            ref={overlayCanvasRef}
-                            className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-                        />
 
-                        {/* A4 Portrait Target Guide Reticle */}
+                        {/* Clean Fit-to-Edge A4 Portrait Frame Guide (CamScanner-style, no live 4-corner connector) */}
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-                            <div className="relative h-[86%] max-h-[600px] max-w-[90%] aspect-[210/297] border-2 border-dashed border-white/45 rounded-xl">
-                                <span className="absolute -top-1 -left-1 h-5 w-5 border-t-4 border-l-4 border-primary rounded-tl-md" />
-                                <span className="absolute -top-1 -right-1 h-5 w-5 border-t-4 border-r-4 border-primary rounded-tr-md" />
-                                <span className="absolute -bottom-1 -left-1 h-5 w-5 border-b-4 border-l-4 border-primary rounded-bl-md" />
-                                <span className="absolute -bottom-1 -right-1 h-5 w-5 border-b-4 border-r-4 border-primary rounded-br-md" />
+                            <div className="relative h-[86%] max-h-[620px] max-w-[92%] aspect-[210/297] border-2 border-dashed border-white/60 rounded-xl shadow-[0_0_0_9999px_rgba(2,6,23,0.32)]">
+                                <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 h-1 w-10 rounded-full bg-emerald-400/90" />
+                                <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-10 rounded-full bg-emerald-400/90" />
+                                <span className="absolute top-1/2 -left-0.5 -translate-y-1/2 w-1 h-10 rounded-full bg-emerald-400/90" />
+                                <span className="absolute top-1/2 -right-0.5 -translate-y-1/2 w-1 h-10 rounded-full bg-emerald-400/90" />
                             </div>
                         </div>
                     </>
@@ -1330,11 +1080,9 @@ export function ScannerCamera({
                 {/* Status HUD Pill */}
                 <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-full bg-slate-950/85 border border-white/15 backdrop-blur-xs flex items-center gap-2 max-w-[92%]">
                     {isProcessing ? (
-                        <RefreshCw className="h-3.5 w-3.5 text-primary animate-spin shrink-0" />
-                    ) : probeState?.readyForAutoCapture ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                        <RefreshCw className="h-3.5 w-3.5 text-emerald-400 animate-spin shrink-0" />
                     ) : (
-                        <ScanLine className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <ScanLine className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                     )}
                     <span className="text-[11px] font-bold text-white truncate">
                         {statusBanner}
@@ -1397,8 +1145,8 @@ export function ScannerCamera({
                     <button
                         type="button"
                         disabled={isProcessing || !cameraReady}
-                        onClick={() => captureAndProcessFrame(true, true)}
-                        title="Capture photo and adjust 4 corners + enhancement filters"
+                        onClick={() => captureAndProcessFrame(true)}
+                        title="Snap photo and manually adjust sheet corners & filters before grading"
                         className="h-10 sm:h-11 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-xs font-black flex items-center gap-1.5 disabled:opacity-45 shrink-0"
                     >
                         <Crop className="h-4 w-4" />
@@ -1408,21 +1156,16 @@ export function ScannerCamera({
                     <button
                         type="button"
                         disabled={isProcessing || !cameraReady}
-                        onClick={() => captureAndProcessFrame(true)}
-                        className={`flex-1 max-w-[260px] h-10 sm:h-11 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
-                            ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
-                            : "bg-primary hover:bg-primary/90"
-                            }`}
+                        onClick={() => captureAndProcessFrame(false)}
+                        className="flex-1 max-w-[260px] h-10 sm:h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all"
                     >
                         <Camera className="h-4 w-4 shrink-0" />
                         <span>
                             {isProcessing
-                                ? "Grading Sheet..."
-                                : cropMode
-                                    ? "Capture & Crop"
-                                    : isDesktop
-                                        ? "Scan & Grade (Space)"
-                                        : "Scan & Grade"}
+                                ? "Scanning & Grading..."
+                                : isDesktop
+                                    ? "Snap & Grade (Space)"
+                                    : "Snap & Grade"}
                         </span>
                     </button>
                 </div>

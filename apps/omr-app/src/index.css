@@ -195,6 +195,86 @@
   color: #f8fafc;
 }
 
+/* Keep brand icon badges crisp on light white surface in both themes */
+.omr-brand-badge,
+.dark .omr-brand-badge {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+
+/* Isolate Printable A4 OMR Sheet Preview from Dark Mode overrides (always pure print paper) */
+.omr-sheet-paper,
+.dark .omr-sheet-paper {
+  color-scheme: light;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+.dark .omr-sheet-paper .bg-white {
+  background-color: #ffffff !important;
+}
+.dark .omr-sheet-paper .bg-slate-50 {
+  background-color: #f8fafc !important;
+}
+.dark .omr-sheet-paper .bg-slate-100 {
+  background-color: #f1f5f9 !important;
+}
+.dark .omr-sheet-paper .bg-slate-200 {
+  background-color: #e2e8f0 !important;
+}
+.dark .omr-sheet-paper .bg-black {
+  background-color: #000000 !important;
+}
+.dark .omr-sheet-paper .bg-emerald-50 {
+  background-color: #ecfdf5 !important;
+}
+.dark .omr-sheet-paper .border-slate-100 {
+  border-color: #f1f5f9 !important;
+}
+.dark .omr-sheet-paper .border-slate-200,
+.dark .omr-sheet-paper .border-slate-200\/80,
+.dark .omr-sheet-paper .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
+}
+.dark .omr-sheet-paper .border-slate-300 {
+  border-color: #cbd5e1 !important;
+}
+.dark .omr-sheet-paper .border-slate-900 {
+  border-color: #0f172a !important;
+}
+.dark .omr-sheet-paper .ring-white {
+  --tw-ring-color: #ffffff !important;
+}
+.dark .omr-sheet-paper .text-slate-950 {
+  color: #020617 !important;
+}
+.dark .omr-sheet-paper .text-slate-900 {
+  color: #0f172a !important;
+}
+.dark .omr-sheet-paper .text-slate-800 {
+  color: #1e293b !important;
+}
+.dark .omr-sheet-paper .text-slate-700 {
+  color: #334155 !important;
+}
+.dark .omr-sheet-paper .text-slate-600 {
+  color: #475569 !important;
+}
+.dark .omr-sheet-paper .text-slate-500 {
+  color: #64748b !important;
+}
+.dark .omr-sheet-paper .text-slate-400 {
+  color: #94a3b8 !important;
+}
+.dark .omr-sheet-paper .text-rose-700 {
+  color: #be123c !important;
+}
+.dark .omr-sheet-paper .text-emerald-700 {
+  color: #047857 !important;
+}
+.dark .omr-sheet-paper .text-emerald-800 {
+  color: #065f46 !important;
+}
+
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 5px;

@@ -160,7 +160,7 @@ export default function MarketingPageClient() {
       <header className="w-full h-16 sm:h-[72px] border-b border-slate-200/80 bg-white/85 backdrop-blur-md sticky top-0 z-50 transition-all">
         <div className="w-full max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg sm:text-xl tracking-tight text-primary group min-w-0">
-            <div className="relative h-9 w-9 shrink-0 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
+            <div className="relative h-9 w-9 shrink-0 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
               <Image
                 src="/icon.png"
                 alt="GenAlpha OMR Logo"
@@ -1457,7 +1457,7 @@ export default function MarketingPageClient() {
                 alt="GenAlpha OMR Logo"
                 width={32}
                 height={32}
-                className="object-contain rounded-lg bg-white/10 p-1 shrink-0"
+                className="object-contain rounded-lg bg-white p-1 shrink-0 shadow-sm"
               />
               <span>GenAlpha OMR</span>
             </div>

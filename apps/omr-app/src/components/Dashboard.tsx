@@ -980,7 +980,7 @@ export function Dashboard({
                         <img
                             src="/icon.png"
                             alt="GenAlpha OMR"
-                            className="h-9 w-9 rounded-xl object-contain border border-slate-100 shrink-0"
+                            className="h-9 w-9 rounded-xl object-contain omr-brand-badge border border-slate-100 p-1 shrink-0"
                         />
                     )}
                     <div className="min-w-0 flex-1 overflow-hidden">
