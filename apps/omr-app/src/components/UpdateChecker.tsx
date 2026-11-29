@@ -57,7 +57,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.1.3");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.1.4");
     const [downloadState, setDownloadState] = useState<{
         stage: "idle" | "downloading" | "ready" | "error";
         percent: number;

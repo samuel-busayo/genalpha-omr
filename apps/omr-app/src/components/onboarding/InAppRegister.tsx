@@ -292,11 +292,10 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                             <button
                                 type="button"
                                 onClick={() => handleCampusTypeChange("SINGLE")}
-                                className={`rounded-xl border-2 p-3 text-left transition ${
-                                    campusType === "SINGLE"
-                                        ? "border-primary bg-indigo-50/50"
-                                        : "border-slate-200 hover:border-slate-300"
-                                }`}
+                                className={`rounded-xl border-2 p-3 text-left transition ${campusType === "SINGLE"
+                                    ? "border-primary bg-indigo-50/50"
+                                    : "border-slate-200 hover:border-slate-300"
+                                    }`}
                             >
                                 <div className="flex items-center gap-2">
                                     <Building2 className="h-4 w-4 text-primary" />
@@ -312,11 +311,10 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                             <button
                                 type="button"
                                 onClick={() => handleCampusTypeChange("MULTI")}
-                                className={`rounded-xl border-2 p-3 text-left transition ${
-                                    campusType === "MULTI"
-                                        ? "border-primary bg-indigo-50/50"
-                                        : "border-slate-200 hover:border-slate-300"
-                                }`}
+                                className={`rounded-xl border-2 p-3 text-left transition ${campusType === "MULTI"
+                                    ? "border-primary bg-indigo-50/50"
+                                    : "border-slate-200 hover:border-slate-300"
+                                    }`}
                             >
                                 <div className="flex items-center gap-2">
                                     <Layers className="h-4 w-4 text-amber-600" />
@@ -370,13 +368,12 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                                 </div>
                                 {subdomain.length >= 3 && (
                                     <p
-                                        className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${
-                                            subStatus.checking
-                                                ? "text-slate-500"
-                                                : subStatus.available
-                                                  ? "text-emerald-700"
-                                                  : "text-rose-600"
-                                        }`}
+                                        className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${subStatus.checking
+                                            ? "text-slate-500"
+                                            : subStatus.available
+                                                ? "text-emerald-700"
+                                                : "text-rose-600"
+                                            }`}
                                     >
                                         {subStatus.checking ? (
                                             <>

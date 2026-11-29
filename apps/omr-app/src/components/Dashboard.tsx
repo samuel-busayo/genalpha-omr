@@ -139,7 +139,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.1.3");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.1.4");
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [portalSummary, setPortalSummary] = useState<{
         publishedExams: number;

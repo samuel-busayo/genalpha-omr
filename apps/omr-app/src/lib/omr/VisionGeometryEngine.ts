@@ -1118,6 +1118,239 @@ export function detectSheetFiducials(
 }
 
 /**
+ * Point-in-convex-quad test (accepts both CW and CCW winding via consistent cross-product signs).
+ */
+function isPointInsideQuad(pt: Point2D, quad: [Point2D, Point2D, Point2D, Point2D]): boolean {
+    let pos = 0;
+    let neg = 0;
+    for (let i = 0; i < 4; i++) {
+        const a = quad[i]!;
+        const b = quad[(i + 1) % 4]!;
+        const cross = (b.x - a.x) * (pt.y - a.y) - (b.y - a.y) * (pt.x - a.x);
+        if (cross > 0) pos++;
+        else if (cross < 0) neg++;
+    }
+    return pos === 0 || neg === 0;
+}
+
+/**
+ * Verify whether a single source point already sits inside a compact dark fiducial square
+ * surrounded by bright white paper (distinguishing fiducial-centered manual crops from paper-edge crops).
+ */
+function checkPointOnFiducialSquare(
+    luma: Uint8Array,
+    width: number,
+    height: number,
+    pt: Point2D,
+    estSidePx: number
+): Point2D | null {
+    const rSearch = Math.max(8, Math.min(40, Math.round(estSidePx * 0.72)));
+    const refined = refineCentroidHighRes(luma, width, height, pt.x, pt.y, rSearch);
+    if (Math.hypot(refined.x - pt.x, refined.y - pt.y) > estSidePx * 1.1) {
+        return null;
+    }
+
+    const sample = (px: number, py: number) => {
+        const ix = Math.max(0, Math.min(width - 1, Math.round(px)));
+        const iy = Math.max(0, Math.min(height - 1, Math.round(py)));
+        return luma[iy * width + ix]!;
+    };
+
+    const cOff = Math.max(1, estSidePx * 0.14);
+    const centerMean =
+        (sample(refined.x, refined.y) +
+            sample(refined.x + cOff, refined.y) +
+            sample(refined.x - cOff, refined.y) +
+            sample(refined.x, refined.y + cOff) +
+            sample(refined.x, refined.y - cOff)) /
+        5;
+
+    const haloOff = Math.max(5, estSidePx * 0.95);
+    const halo = [
+        sample(refined.x - haloOff, refined.y),
+        sample(refined.x + haloOff, refined.y),
+        sample(refined.x, refined.y - haloOff),
+        sample(refined.x, refined.y + haloOff),
+        sample(refined.x - haloOff * 0.78, refined.y - haloOff * 0.78),
+        sample(refined.x + haloOff * 0.78, refined.y - haloOff * 0.78),
+        sample(refined.x + haloOff * 0.78, refined.y + haloOff * 0.78),
+        sample(refined.x - haloOff * 0.78, refined.y + haloOff * 0.78),
+    ].sort((a, b) => a - b);
+
+    const haloHigh = halo[6]!;
+    const haloMed = halo[4]!;
+    // True fiducial square: dark center surrounded by bright white paper on at least 5 of 8 directions
+    if (centerMean < 145 && haloHigh - centerMean >= 42 && haloMed - centerMean >= 28) {
+        return refined;
+    }
+    return null;
+}
+
+/**
+ * Smart fiducial auto-lock inside a CamScanner-style manual crop:
+ * Users naturally drag the 4 green handles to EITHER the outer A4 paper edges (CamScanner style)
+ * OR directly onto the 4 black corner alignment boxes. This function handles BOTH seamlessly:
+ * 1) If all 4 manual handles already sit directly on solid black fiducial squares, sub-pixel refine them.
+ * 2) Otherwise, mask everything outside a 9%-padded user quad to clean white paper (245) at native
+ *    resolution (eliminating desk clutter with zero resampling blur) and run direct fiducial detection.
+ * 3) If 1 corner is occluded/torn, project A4 fiducials from the paper quad and snap visible corners.
+ */
+export function refineFiducialsFromManualCrop(
+    luma: Uint8Array,
+    width: number,
+    height: number,
+    manualCorners: SheetCorners
+): { corners: SheetCorners; snappedToFiducials: boolean } {
+    const topW = Math.hypot(
+        manualCorners.topRight.x - manualCorners.topLeft.x,
+        manualCorners.topRight.y - manualCorners.topLeft.y
+    );
+    const botW = Math.hypot(
+        manualCorners.bottomRight.x - manualCorners.bottomLeft.x,
+        manualCorners.bottomRight.y - manualCorners.bottomLeft.y
+    );
+    const leftH = Math.hypot(
+        manualCorners.bottomLeft.x - manualCorners.topLeft.x,
+        manualCorners.bottomLeft.y - manualCorners.topLeft.y
+    );
+    const rightH = Math.hypot(
+        manualCorners.bottomRight.x - manualCorners.topRight.x,
+        manualCorners.bottomRight.y - manualCorners.topRight.y
+    );
+    const avgW = (topW + botW) / 2;
+    const avgH = (leftH + rightH) / 2;
+    if (avgW < 80 || avgH < 80) {
+        return { corners: manualCorners, snappedToFiducials: false };
+    }
+
+    const estSidePx = Math.max(6, (avgW / 186) * 6.5);
+
+    // Case 1: User already placed handles directly on all 4 black corner squares
+    const directTL = checkPointOnFiducialSquare(luma, width, height, manualCorners.topLeft, estSidePx);
+    const directTR = checkPointOnFiducialSquare(luma, width, height, manualCorners.topRight, estSidePx);
+    const directBR = checkPointOnFiducialSquare(luma, width, height, manualCorners.bottomRight, estSidePx);
+    const directBL = checkPointOnFiducialSquare(luma, width, height, manualCorners.bottomLeft, estSidePx);
+    if (directTL && directTR && directBR && directBL) {
+        return {
+            corners: {
+                topLeft: directTL,
+                topRight: directTR,
+                bottomRight: directBR,
+                bottomLeft: directBL,
+            },
+            snappedToFiducials: true,
+        };
+    }
+
+    // Case 2: Native-resolution clutter-free search inside user's padded quad (zero resampling blur!)
+    const cx =
+        (manualCorners.topLeft.x +
+            manualCorners.topRight.x +
+            manualCorners.bottomRight.x +
+            manualCorners.bottomLeft.x) /
+        4;
+    const cy =
+        (manualCorners.topLeft.y +
+            manualCorners.topRight.y +
+            manualCorners.bottomRight.y +
+            manualCorners.bottomLeft.y) /
+        4;
+    const expand = (pt: Point2D, factor: number): Point2D => ({
+        x: Math.max(0, Math.min(width - 1, cx + (pt.x - cx) * factor)),
+        y: Math.max(0, Math.min(height - 1, cy + (pt.y - cy) * factor)),
+    });
+    const padQuad: [Point2D, Point2D, Point2D, Point2D] = [
+        expand(manualCorners.topLeft, 1.09),
+        expand(manualCorners.topRight, 1.09),
+        expand(manualCorners.bottomRight, 1.09),
+        expand(manualCorners.bottomLeft, 1.09),
+    ];
+
+    const roiX0 = Math.max(0, Math.floor(Math.min(...padQuad.map((p) => p.x))));
+    const roiY0 = Math.max(0, Math.floor(Math.min(...padQuad.map((p) => p.y))));
+    const roiX1 = Math.min(width - 1, Math.ceil(Math.max(...padQuad.map((p) => p.x))));
+    const roiY1 = Math.min(height - 1, Math.ceil(Math.max(...padQuad.map((p) => p.y))));
+    const roiW = roiX1 - roiX0 + 1;
+    const roiH = roiY1 - roiY0 + 1;
+
+    if (roiW >= 80 && roiH >= 80) {
+        const maskedRoi = new Uint8Array(roiW * roiH);
+        maskedRoi.fill(245);
+        const relQuad: [Point2D, Point2D, Point2D, Point2D] = [
+            { x: padQuad[0].x - roiX0, y: padQuad[0].y - roiY0 },
+            { x: padQuad[1].x - roiX0, y: padQuad[1].y - roiY0 },
+            { x: padQuad[2].x - roiX0, y: padQuad[2].y - roiY0 },
+            { x: padQuad[3].x - roiX0, y: padQuad[3].y - roiY0 },
+        ];
+        for (let y = 0; y < roiH; y++) {
+            const srcRow = (roiY0 + y) * width + roiX0;
+            const dstRow = y * roiW;
+            for (let x = 0; x < roiW; x++) {
+                if (isPointInsideQuad({ x, y }, relQuad)) {
+                    maskedRoi[dstRow + x] = luma[srcRow + x]!;
+                }
+            }
+        }
+
+        const roiDetect = detectSheetFiducials(maskedRoi, roiW, roiH);
+        if (roiDetect.corners && roiDetect.detectionMethod === "fiducials") {
+            const rc = roiDetect.corners;
+            const mapped: SheetCorners = {
+                topLeft: { x: rc.topLeft.x + roiX0, y: rc.topLeft.y + roiY0 },
+                topRight: { x: rc.topRight.x + roiX0, y: rc.topRight.y + roiY0 },
+                bottomRight: { x: rc.bottomRight.x + roiX0, y: rc.bottomRight.y + roiY0 },
+                bottomLeft: { x: rc.bottomLeft.x + roiX0, y: rc.bottomLeft.y + roiY0 },
+            };
+            const detW =
+                (Math.hypot(mapped.topRight.x - mapped.topLeft.x, mapped.topRight.y - mapped.topLeft.y) +
+                    Math.hypot(
+                        mapped.bottomRight.x - mapped.bottomLeft.x,
+                        mapped.bottomRight.y - mapped.bottomLeft.y
+                    )) /
+                2;
+            const detH =
+                (Math.hypot(mapped.bottomLeft.x - mapped.topLeft.x, mapped.bottomLeft.y - mapped.topLeft.y) +
+                    Math.hypot(
+                        mapped.bottomRight.x - mapped.topRight.x,
+                        mapped.bottomRight.y - mapped.topRight.y
+                    )) /
+                2;
+            if (
+                detW >= avgW * 0.62 &&
+                detH >= avgH * 0.62 &&
+                perspectiveCorrectionService.calculatePerspectiveScore(mapped) >= 0.58
+            ) {
+                return { corners: mapped, snappedToFiducials: true };
+            }
+        }
+    }
+
+    // Case 3: Paper-edge projection fallback (when user dragged handles to paper corners and 1 fiducial was occluded/faint)
+    const projected = projectFiducialsFromPaperQuad(manualCorners);
+    const pTL = checkPointOnFiducialSquare(luma, width, height, projected.topLeft, estSidePx * 1.35);
+    const pTR = checkPointOnFiducialSquare(luma, width, height, projected.topRight, estSidePx * 1.35);
+    const pBR = checkPointOnFiducialSquare(luma, width, height, projected.bottomRight, estSidePx * 1.35);
+    const pBL = checkPointOnFiducialSquare(luma, width, height, projected.bottomLeft, estSidePx * 1.35);
+    const projHits = (pTL ? 1 : 0) + (pTR ? 1 : 0) + (pBR ? 1 : 0) + (pBL ? 1 : 0);
+    const directHits =
+        (directTL ? 1 : 0) + (directTR ? 1 : 0) + (directBR ? 1 : 0) + (directBL ? 1 : 0);
+
+    if (projHits >= 2 && projHits > directHits) {
+        return {
+            corners: {
+                topLeft: pTL ?? projected.topLeft,
+                topRight: pTR ?? projected.topRight,
+                bottomRight: pBR ?? projected.bottomRight,
+                bottomLeft: pBL ?? projected.bottomLeft,
+            },
+            snappedToFiducials: true,
+        };
+    }
+
+    return { corners: manualCorners, snappedToFiducials: false };
+}
+
+/**
  * Solve 8-DOF planar homography H mapping `dst` -> `src` points using Gaussian elimination.
  */
 function solvePlanarHomography(
@@ -1265,6 +1498,548 @@ export function warpSheetToCanonicalA4(
     }
 
     return out;
+}
+
+function smooth1DCurveBinomial(arr: Float32Array, passes = 2): Float32Array {
+    let cur = new Float32Array(arr);
+    const n = cur.length;
+    if (n < 3) return cur;
+    for (let p = 0; p < passes; p++) {
+        const next = new Float32Array(n);
+        next[0] = cur[0]! * 0.75 + cur[1]! * 0.25;
+        next[n - 1] = cur[n - 1]! * 0.75 + cur[n - 2]! * 0.25;
+        for (let i = 1; i < n - 1; i++) {
+            const vm2 = i >= 2 ? cur[i - 2]! : cur[0]!;
+            const vm1 = cur[i - 1]!;
+            const v0 = cur[i]!;
+            const vp1 = cur[i + 1]!;
+            const vp2 = i + 2 < n ? cur[i + 2]! : cur[n - 1]!;
+            next[i] = (vm2 + 4 * vm1 + 6 * v0 + 4 * vp1 + vp2) / 16;
+        }
+        cur = next;
+    }
+    return cur;
+}
+
+/**
+ * Trace a curved outer sheet border line (6mm from A4 edge on every GenAlpha OMR sheet)
+ * via 1D Viterbi dynamic programming, returning the pure non-planar bend residual relative
+ * to the straight chord connecting the line's two endpoints.
+ */
+function traceCurvedBorderLine(
+    luma: Uint8Array,
+    width: number,
+    height: number,
+    opts: {
+        axis: "vertical" | "horizontal";
+        nominalPos: number;
+        inwardSign: 1 | -1;
+        spanStart: number;
+        spanEnd: number;
+        numBands?: number;
+        maxShift?: number;
+    }
+): { coords: Float32Array; curve: Float32Array; hitRatio: number } | null {
+    const {
+        axis,
+        nominalPos,
+        inwardSign,
+        spanStart,
+        spanEnd,
+        numBands = 28,
+        maxShift = 34,
+    } = opts;
+    const states = maxShift * 2 + 1;
+    const perpLimit = axis === "vertical" ? width : height;
+    const bandLen = (spanEnd - spanStart) / numBands;
+    const coords = new Float32Array(numBands);
+
+    const rawContrast = new Float32Array(numBands * states);
+    const unary = new Float32Array(numBands * states);
+
+    for (let k = 0; k < numBands; k++) {
+        const s0 = Math.round(spanStart + k * bandLen);
+        const s1 = Math.round(spanStart + (k + 1) * bandLen);
+        coords[k] = (s0 + s1) * 0.5;
+        const stepS = Math.max(2, Math.floor((s1 - s0) / 14));
+        const isEnd = k <= 1 || k >= numBands - 2;
+
+        for (let si = 0; si < states; si++) {
+            const d = si - maxShift;
+            const pos = nominalPos + d;
+            const idx = k * states + si;
+            if (pos < 3 || pos > perpLimit - 4) {
+                rawContrast[idx] = 0;
+                unary[idx] = -1e5;
+                continue;
+            }
+
+            let lineSum = 0;
+            let inPaperSum = 0;
+            let outPaperSum = 0;
+            let samples = 0;
+
+            const inP1 = Math.max(0, Math.min(perpLimit - 1, pos + inwardSign * 5));
+            const inP2 = Math.max(0, Math.min(perpLimit - 1, pos + inwardSign * 8));
+            const outP1 = Math.max(0, Math.min(perpLimit - 1, pos - inwardSign * 5));
+            const posAdj = Math.max(0, Math.min(perpLimit - 1, pos + inwardSign));
+
+            if (axis === "vertical") {
+                for (let s = s0; s < s1; s += stepS) {
+                    const row = s * width;
+                    lineSum += Math.min(luma[row + pos]!, luma[row + posAdj]!);
+                    inPaperSum += (luma[row + inP1]! + luma[row + inP2]!) * 0.5;
+                    outPaperSum += luma[row + outP1]!;
+                    samples++;
+                }
+            } else {
+                const rPos = pos * width;
+                const rAdj = posAdj * width;
+                const rIn1 = inP1 * width;
+                const rIn2 = inP2 * width;
+                const rOut1 = outP1 * width;
+                for (let s = s0; s < s1; s += stepS) {
+                    lineSum += Math.min(luma[rPos + s]!, luma[rAdj + s]!);
+                    inPaperSum += (luma[rIn1 + s]! + luma[rIn2 + s]!) * 0.5;
+                    outPaperSum += luma[rOut1 + s]!;
+                    samples++;
+                }
+            }
+
+            if (samples === 0) {
+                rawContrast[idx] = 0;
+                unary[idx] = -1e5;
+                continue;
+            }
+
+            const lineMean = lineSum / samples;
+            const inPaper = inPaperSum / samples;
+            const outPaper = outPaperSum / samples;
+            const contrast = inPaper - lineMean;
+            const bothSidesBrightBonus = outPaper >= 135 && inPaper >= 135 ? 10 : 0;
+            rawContrast[idx] = contrast;
+
+            const baseScore =
+                contrast >= 20 && inPaper >= 115
+                    ? Math.min(130, contrast) + bothSidesBrightBonus
+                    : -28;
+            const endPenalty = isEnd ? Math.abs(d) * 1.1 : Math.abs(d) * 0.12;
+            unary[idx] = baseScore - endPenalty;
+        }
+    }
+
+    // Viterbi DP enforcing smooth continuous curve (max ±5px jump per ~55px band)
+    const dp = new Float32Array(numBands * states);
+    const back = new Int16Array(numBands * states);
+    for (let si = 0; si < states; si++) {
+        dp[si] = unary[si]!;
+        back[si] = si;
+    }
+
+    const maxStep = 5;
+    for (let k = 1; k < numBands; k++) {
+        const prevOff = (k - 1) * states;
+        const curOff = k * states;
+        for (let si = 0; si < states; si++) {
+            let bestVal = -1e9;
+            let bestPrev = si;
+            const p0 = Math.max(0, si - maxStep);
+            const p1 = Math.min(states - 1, si + maxStep);
+            for (let pi = p0; pi <= p1; pi++) {
+                const diff = si - pi;
+                const val = dp[prevOff + pi]! - diff * diff * 2.8;
+                if (val > bestVal) {
+                    bestVal = val;
+                    bestPrev = pi;
+                }
+            }
+            dp[curOff + si] = unary[curOff + si]! + bestVal;
+            back[curOff + si] = bestPrev;
+        }
+    }
+
+    let bestEnd = maxShift;
+    let bestEndScore = -1e9;
+    const lastOff = (numBands - 1) * states;
+    for (let si = 0; si < states; si++) {
+        if (dp[lastOff + si]! > bestEndScore) {
+            bestEndScore = dp[lastOff + si]!;
+            bestEnd = si;
+        }
+    }
+
+    const path = new Float32Array(numBands);
+    let hits = 0;
+    let curSi = bestEnd;
+    for (let k = numBands - 1; k >= 0; k--) {
+        path[k] = curSi - maxShift;
+        if (rawContrast[k * states + curSi]! >= 22) hits++;
+        curSi = back[k * states + curSi]!;
+    }
+
+    const hitRatio = hits / numBands;
+    if (hitRatio < 0.72) return null;
+
+    // Subtract linear chord connecting endpoints so only genuine non-planar page curvature is removed
+    const med3 = (a: number, b: number, c: number) => [a, b, c].sort((x, y) => x - y)[1]!;
+    const end0 = med3(path[0]!, path[1]!, path[2]!);
+    const end1 = med3(path[numBands - 3]!, path[numBands - 2]!, path[numBands - 1]!);
+    const rawCurve = new Float32Array(numBands);
+    for (let k = 0; k < numBands; k++) {
+        const t = k / (numBands - 1);
+        const chord = end0 + (end1 - end0) * t;
+        rawCurve[k] = Math.max(-36, Math.min(36, path[k]! - chord));
+    }
+
+    const curve = smooth1DCurveBinomial(rawCurve, 2);
+    return { coords, curve, hitRatio };
+}
+
+/**
+ * Trace the curved 7mm dark horizontal "OMR ANSWER RESPONSE GRID" banner right above Row 1
+ * so mid-page vertical arch/sag is unbent directly where the answer bubbles begin.
+ */
+function traceMidGridBannerCurve(
+    luma: Uint8Array,
+    width: number,
+    height: number
+): { yAnchor: number; coords: Float32Array; curve: Float32Array } | null {
+    const yMin = Math.max(40, Math.round(height * 0.26)); // ~463px (77mm)
+    const yMax = Math.min(height - 60, Math.round(height * 0.43)); // ~766px (127mm)
+    const midX0 = Math.round(width * 0.22);
+    const midX1 = Math.round(width * 0.78);
+
+    // 1. Locate global Y center of the thick dark horizontal banner
+    let bestY = -1;
+    let bestScore = 0;
+    for (let y = yMin; y <= yMax; y += 3) {
+        let barSum = 0;
+        let aboveSum = 0;
+        let belowSum = 0;
+        let count = 0;
+        for (let x = midX0; x <= midX1; x += 12) {
+            const bVal =
+                (luma[(y - 10) * width + x]! +
+                    luma[y * width + x]! +
+                    luma[(y + 10) * width + x]!) /
+                3;
+            const aVal = (luma[(y - 26) * width + x]! + luma[(y - 22) * width + x]!) * 0.5;
+            const dVal = (luma[(y + 24) * width + x]! + luma[(y + 28) * width + x]!) * 0.5;
+            barSum += bVal;
+            aboveSum += aVal;
+            belowSum += dVal;
+            count++;
+        }
+        if (count === 0) continue;
+        const barMean = barSum / count;
+        const flankMean = Math.min(aboveSum / count, belowSum / count);
+        const contrast = flankMean - barMean;
+        if (barMean < 135 && flankMean > 155 && contrast > bestScore) {
+            bestScore = contrast;
+            bestY = y;
+        }
+    }
+
+    if (bestY < 0 || bestScore < 45) return null;
+
+    // 2. Track the exact banner center Y across 20 horizontal slices via Viterbi DP
+    const numBands = 20;
+    const xStart = Math.round(width * 0.11); // ~138px (23mm)
+    const xEnd = Math.round(width * 0.89); // ~1121px (187mm)
+    const bandW = (xEnd - xStart) / numBands;
+    const maxShift = 34;
+    const states = maxShift * 2 + 1;
+    const coords = new Float32Array(numBands);
+    const rawContrast = new Float32Array(numBands * states);
+    const unary = new Float32Array(numBands * states);
+
+    for (let k = 0; k < numBands; k++) {
+        const sx0 = Math.round(xStart + k * bandW);
+        const sx1 = Math.round(xStart + (k + 1) * bandW);
+        coords[k] = (sx0 + sx1) * 0.5;
+        for (let si = 0; si < states; si++) {
+            const d = si - maxShift;
+            const y = bestY + d;
+            const idx = k * states + si;
+            if (y < 32 || y > height - 32) {
+                unary[idx] = -1e5;
+                continue;
+            }
+            let barSum = 0;
+            let aboveSum = 0;
+            let belowSum = 0;
+            let n = 0;
+            for (let x = sx0; x < sx1; x += 4) {
+                barSum +=
+                    (luma[(y - 10) * width + x]! +
+                        luma[y * width + x]! +
+                        luma[(y + 10) * width + x]!) /
+                    3;
+                aboveSum += (luma[(y - 26) * width + x]! + luma[(y - 22) * width + x]!) * 0.5;
+                belowSum += (luma[(y + 24) * width + x]! + luma[(y + 28) * width + x]!) * 0.5;
+                n++;
+            }
+            if (n === 0) {
+                unary[idx] = -1e5;
+                continue;
+            }
+            const barMean = barSum / n;
+            const flank = Math.min(aboveSum / n, belowSum / n);
+            const c = flank - barMean;
+            rawContrast[idx] = c;
+            unary[idx] = barMean < 145 && c >= 38 ? Math.min(150, c) - Math.abs(d) * 0.1 : -30;
+        }
+    }
+
+    const dp = new Float32Array(numBands * states);
+    const back = new Int16Array(numBands * states);
+    for (let si = 0; si < states; si++) {
+        dp[si] = unary[si]!;
+        back[si] = si;
+    }
+    const maxStep = 5;
+    for (let k = 1; k < numBands; k++) {
+        const prevOff = (k - 1) * states;
+        const curOff = k * states;
+        for (let si = 0; si < states; si++) {
+            let bestVal = -1e9;
+            let bestPrev = si;
+            for (let pi = Math.max(0, si - maxStep); pi <= Math.min(states - 1, si + maxStep); pi++) {
+                const diff = si - pi;
+                const val = dp[prevOff + pi]! - diff * diff * 2.5;
+                if (val > bestVal) {
+                    bestVal = val;
+                    bestPrev = pi;
+                }
+            }
+            dp[curOff + si] = unary[curOff + si]! + bestVal;
+            back[curOff + si] = bestPrev;
+        }
+    }
+
+    let bestEnd = maxShift;
+    let bestEndScore = -1e9;
+    const lastOff = (numBands - 1) * states;
+    for (let si = 0; si < states; si++) {
+        if (dp[lastOff + si]! > bestEndScore) {
+            bestEndScore = dp[lastOff + si]!;
+            bestEnd = si;
+        }
+    }
+
+    const path = new Float32Array(numBands);
+    let hits = 0;
+    let curSi = bestEnd;
+    for (let k = numBands - 1; k >= 0; k--) {
+        path[k] = curSi - maxShift;
+        if (rawContrast[k * states + curSi]! >= 38) hits++;
+        curSi = back[k * states + curSi]!;
+    }
+    if (hits / numBands < 0.75) return null;
+
+    const med3 = (a: number, b: number, c: number) => [a, b, c].sort((x, y) => x - y)[1]!;
+    const end0 = med3(path[0]!, path[1]!, path[2]!);
+    const end1 = med3(path[numBands - 3]!, path[numBands - 2]!, path[numBands - 1]!);
+    const rawCurve = new Float32Array(numBands);
+    for (let k = 0; k < numBands; k++) {
+        const t = k / (numBands - 1);
+        const chord = end0 + (end1 - end0) * t;
+        rawCurve[k] = Math.max(-36, Math.min(36, path[k]! - chord));
+    }
+
+    return {
+        yAnchor: bestY + (end0 + end1) * 0.5,
+        coords,
+        curve: smooth1DCurveBinomial(rawCurve, 2),
+    };
+}
+
+function sampleCurveToLut(
+    len: number,
+    coords: Float32Array | null,
+    curve: Float32Array | null
+): Float32Array {
+    const lut = new Float32Array(len);
+    if (!coords || !curve || coords.length < 2) return lut;
+    const n = coords.length;
+    const cFirst = coords[0]!;
+    const cLast = coords[n - 1]!;
+    for (let i = 0; i < len; i++) {
+        if (i <= cFirst) {
+            // Taper smoothly to 0 toward pinned corner fiducial
+            const frac = Math.max(0, i / Math.max(1, cFirst));
+            lut[i] = curve[0]! * frac;
+        } else if (i >= cLast) {
+            const frac = Math.max(0, (len - 1 - i) / Math.max(1, len - 1 - cLast));
+            lut[i] = curve[n - 1]! * frac;
+        } else {
+            const pos = ((i - cFirst) / (cLast - cFirst)) * (n - 1);
+            const idx0 = Math.min(n - 2, Math.floor(pos));
+            const frac = pos - idx0;
+            lut[i] = curve[idx0]! + (curve[idx0 + 1]! - curve[idx0]!) * frac;
+        }
+    }
+    return lut;
+}
+
+/**
+ * Flatten non-planar paper curl / arched / bent sheet distortion on the canonical 1260x1782 A4 warp
+ * by tracing the sheet's own printed outer frame borders and mid-page grid banner via Viterbi DP
+ * and applying a smooth Coons-patch bilinear unbend. No-op on flat or borderless sheets.
+ */
+export function unbendCurvedSheet(
+    warpedRgba: Uint8ClampedArray,
+    width = OMR_CANONICAL_WIDTH_PX,
+    height = OMR_CANONICAL_HEIGHT_PX
+): {
+    rgba: Uint8ClampedArray;
+    curveCorrected: boolean;
+    maxBendPx: number;
+} {
+    const luma = rgbaToLuma(warpedRgba, width, height);
+    const pxMm = OMR_CANONICAL_PX_PER_MM;
+
+    const leftCurve = traceCurvedBorderLine(luma, width, height, {
+        axis: "vertical",
+        nominalPos: Math.round(6 * pxMm), // 36px
+        inwardSign: 1,
+        spanStart: Math.round(20 * pxMm),
+        spanEnd: Math.round(277 * pxMm),
+    });
+    const rightCurve = traceCurvedBorderLine(luma, width, height, {
+        axis: "vertical",
+        nominalPos: Math.round(204 * pxMm), // 1224px
+        inwardSign: -1,
+        spanStart: Math.round(20 * pxMm),
+        spanEnd: Math.round(277 * pxMm),
+    });
+    const topCurve = traceCurvedBorderLine(luma, width, height, {
+        axis: "horizontal",
+        nominalPos: Math.round(6 * pxMm), // 36px
+        inwardSign: 1,
+        spanStart: Math.round(20 * pxMm),
+        spanEnd: Math.round(190 * pxMm),
+    });
+    const botCurve = traceCurvedBorderLine(luma, width, height, {
+        axis: "horizontal",
+        nominalPos: Math.round(291 * pxMm), // 1746px
+        inwardSign: -1,
+        spanStart: Math.round(20 * pxMm),
+        spanEnd: Math.round(190 * pxMm),
+    });
+    const midBanner = traceMidGridBannerCurve(luma, width, height);
+
+    const dxL = sampleCurveToLut(height, leftCurve?.coords ?? null, leftCurve?.curve ?? null);
+    const dxR = sampleCurveToLut(height, rightCurve?.coords ?? null, rightCurve?.curve ?? null);
+    const dyT = sampleCurveToLut(width, topCurve?.coords ?? null, topCurve?.curve ?? null);
+    const dyB = sampleCurveToLut(width, botCurve?.coords ?? null, botCurve?.curve ?? null);
+    const dyM = midBanner
+        ? sampleCurveToLut(width, midBanner.coords, midBanner.curve)
+        : null;
+
+    let maxBend = 0;
+    for (let y = 0; y < height; y++) {
+        const m = Math.max(Math.abs(dxL[y]!), Math.abs(dxR[y]!));
+        if (m > maxBend) maxBend = m;
+    }
+    for (let x = 0; x < width; x++) {
+        const m = Math.max(
+            Math.abs(dyT[x]!),
+            Math.abs(dyB[x]!),
+            dyM ? Math.abs(dyM[x]!) : 0
+        );
+        if (m > maxBend) maxBend = m;
+    }
+
+    if (maxBend < 1.5) {
+        return {
+            rgba: warpedRgba,
+            curveCorrected: false,
+            maxBendPx: Number(maxBend.toFixed(2)),
+        };
+    }
+
+    const out = new Uint8ClampedArray(width * height * 4);
+    out.fill(255);
+    const xLRef = OMR_FIDUCIAL_CENTERS_MM.topLeft.x * pxMm; // 72
+    const xRRef = OMR_FIDUCIAL_CENTERS_MM.topRight.x * pxMm; // 1188
+    const yTRef = OMR_FIDUCIAL_CENTERS_MM.topLeft.y * pxMm; // 72
+    const yBRef = OMR_FIDUCIAL_CENTERS_MM.bottomLeft.y * pxMm; // 1710
+    const xSpan = Math.max(1, xRRef - xLRef);
+    const ySpan = Math.max(1, yBRef - yTRef);
+    const yMid = midBanner ? midBanner.yAnchor : (yTRef + yBRef) * 0.5;
+    const yTopMidSpan = Math.max(1, yMid - yTRef);
+    const yMidBotSpan = Math.max(1, yBRef - yMid);
+    const maxX = width - 1.001;
+    const maxY = height - 1.001;
+
+    for (let y = 0; y < height; y++) {
+        const lShift = dxL[y]!;
+        const rShift = dxR[y]!;
+        const useMid = Boolean(dyM);
+        const aboveMid = y <= yMid;
+        const vy = useMid
+            ? aboveMid
+                ? Math.max(0, Math.min(1, (y - yTRef) / yTopMidSpan))
+                : Math.max(0, Math.min(1, (y - yMid) / yMidBotSpan))
+            : Math.max(0, Math.min(1, (y - yTRef) / ySpan));
+        const invVy = 1 - vy;
+        let outIdx = y * width * 4;
+
+        for (let x = 0; x < width; x++) {
+            const u = Math.max(0, Math.min(1, (x - xLRef) / xSpan));
+            const dx = lShift * (1 - u) + rShift * u;
+            const dy = dyM
+                ? aboveMid
+                    ? dyT[x]! * invVy + dyM[x]! * vy
+                    : dyM[x]! * invVy + dyB[x]! * vy
+                : dyT[x]! * invVy + dyB[x]! * vy;
+
+            const sx = x + dx;
+            const sy = y + dy;
+            if (sx >= 0 && sx < maxX && sy >= 0 && sy < maxY) {
+                const x0 = sx | 0;
+                const y0 = sy | 0;
+                const fx = sx - x0;
+                const fy = sy - y0;
+                const w00 = (1 - fx) * (1 - fy);
+                const w10 = fx * (1 - fy);
+                const w01 = (1 - fx) * fy;
+                const w11 = fx * fy;
+                const p00 = (y0 * width + x0) * 4;
+                const p10 = p00 + 4;
+                const p01 = p00 + width * 4;
+                const p11 = p01 + 4;
+
+                out[outIdx] =
+                    (warpedRgba[p00]! * w00 +
+                        warpedRgba[p10]! * w10 +
+                        warpedRgba[p01]! * w01 +
+                        warpedRgba[p11]! * w11) |
+                    0;
+                out[outIdx + 1] =
+                    (warpedRgba[p00 + 1]! * w00 +
+                        warpedRgba[p10 + 1]! * w10 +
+                        warpedRgba[p01 + 1]! * w01 +
+                        warpedRgba[p11 + 1]! * w11) |
+                    0;
+                out[outIdx + 2] =
+                    (warpedRgba[p00 + 2]! * w00 +
+                        warpedRgba[p10 + 2]! * w10 +
+                        warpedRgba[p01 + 2]! * w01 +
+                        warpedRgba[p11 + 2]! * w11) |
+                    0;
+                out[outIdx + 3] = 255;
+            }
+            outIdx += 4;
+        }
+    }
+
+    return {
+        rgba: out,
+        curveCorrected: true,
+        maxBendPx: Number(maxBend.toFixed(2)),
+    };
 }
 
 /**
@@ -2199,18 +2974,23 @@ function scoreBubbleRingAt(
 
 /**
  * Estimate per-bubble sub-pixel (dx, dy) corrections to compensate for non-planar
- * paper folds, creases, and local row tilt/compression across A..D:
- * 1) Coarse row lock regularized smoothly down each column;
- * 2) Per-bubble fine lock within ±6px regularized along each row's linear baseline.
+ * bent/curved paper, folds, creases, and local row tilt/compression across A..D:
+ * 1) Per-column multi-row top seed lock (wide ±24px X / ±30px Y, strictly below half-pitch so A..D/rows never jump);
+ * 2) Progressive row-by-row curve propagation down each column tracking up to ±36px smooth bend drift;
+ * 3) Median-3 + 3-tap smoothing along each column;
+ * 4) Per-bubble fine lock within ±6px regularized along each row's linear baseline.
  */
 function estimatePerBubbleAlignments(
     luma: Uint8Array,
     rows: BubbleRowCoord[],
     pxMm: number
 ): Array<Array<{ dx: number; dy: number }>> {
-    const rawRowOffsets: Array<{ dx: number; dy: number }> = new Array(rows.length);
+    const rawRowOffsets: Array<{ dx: number; dy: number }> = Array.from(
+        { length: rows.length },
+        () => ({ dx: 0, dy: 0 })
+    );
 
-    const scoreRowShift = (row: BubbleRowCoord, dxShift: number, dyShift: number): number => {
+    const scoreRowRingOnly = (row: BubbleRowCoord, dxShift: number, dyShift: number): number => {
         let sum = 0;
         for (const b of row.bubbles) {
             const { total } = scoreBubbleRingAt(
@@ -2221,53 +3001,9 @@ function estimatePerBubbleAlignments(
             );
             sum += total;
         }
-        return sum - (dxShift * dxShift * 1.4 + dyShift * dyShift * 0.8);
+        return sum;
     };
 
-    for (let i = 0; i < rows.length; i++) {
-        const row = rows[i]!;
-        const sampleBubble = row.bubbles[0];
-        if (!sampleBubble) {
-            rawRowOffsets[i] = { dx: 0, dy: 0 };
-            continue;
-        }
-        const rPx = sampleBubble.radiusMm * pxMm;
-        const maxDx = Math.min(9, Math.max(4, Math.floor(rPx * 0.65)));
-        const maxDy = Math.min(15, Math.max(7, Math.floor(rPx * 0.95)));
-
-        let bestDx = 0;
-        let bestDy = 0;
-        let bestScore = -Infinity;
-
-        for (let dy = -maxDy; dy <= maxDy; dy += 2) {
-            for (let dx = -maxDx; dx <= maxDx; dx += 2) {
-                const s = scoreRowShift(row, dx, dy);
-                if (s > bestScore) {
-                    bestScore = s;
-                    bestDx = dx;
-                    bestDy = dy;
-                }
-            }
-        }
-
-        const fineX0 = Math.max(-maxDx, bestDx - 2);
-        const fineX1 = Math.min(maxDx, bestDx + 2);
-        const fineY0 = Math.max(-maxDy, bestDy - 2);
-        const fineY1 = Math.min(maxDy, bestDy + 2);
-        for (let dy = fineY0; dy <= fineY1; dy++) {
-            for (let dx = fineX0; dx <= fineX1; dx++) {
-                const s = scoreRowShift(row, dx, dy);
-                if (s > bestScore) {
-                    bestScore = s;
-                    bestDx = dx;
-                    bestDy = dy;
-                }
-            }
-        }
-        rawRowOffsets[i] = { dx: bestDx, dy: bestDy };
-    }
-
-    const rowOffsets = rawRowOffsets.map((o) => ({ ...o }));
     const byCol = new Map<number, number[]>();
     for (let i = 0; i < rows.length; i++) {
         const col = rows[i]!.colIndex;
@@ -2275,6 +3011,128 @@ function estimatePerBubbleAlignments(
         list.push(i);
         byCol.set(col, list);
     }
+
+    for (const indices of byCol.values()) {
+        indices.sort((ia, ib) => rows[ia]!.rowIndex - rows[ib]!.rowIndex);
+        if (indices.length === 0) continue;
+
+        const firstRow = rows[indices[0]!]!;
+        const b0 = firstRow.bubbles[0];
+        if (!b0) continue;
+        const b1 = firstRow.bubbles[1];
+        const bubbleStepPx = b1 ? Math.abs(b1.cxMm - b0.cxMm) * pxMm : b0.radiusMm * pxMm * 3.1;
+        const rowPitchPx = firstRow.rowPitchMm * pxMm;
+
+        // Hard anti-jump caps stay strictly below half of option step and row pitch
+        const absMaxDx = Math.max(8, Math.min(34, Math.floor(bubbleStepPx * 0.43)));
+        const absMaxDy = Math.max(12, Math.min(40, Math.floor(rowPitchPx * 0.45)));
+        const seedMaxDx = Math.min(22, absMaxDx);
+        const seedMaxDy = Math.min(28, absMaxDy);
+
+        // 1. Multi-row column seed lock across top 3 rows (rigid 12-circle template resists shaded bubbles)
+        const seedCount = Math.min(3, indices.length);
+        const seedRows = indices.slice(0, seedCount).map((idx) => rows[idx]!);
+        let seedDx = 0;
+        let seedDy = 0;
+        let bestSeedScore = -Infinity;
+
+        const scoreSeed = (dx: number, dy: number) => {
+            let s = 0;
+            for (const sr of seedRows) {
+                s += scoreRowRingOnly(sr, dx, dy);
+            }
+            return s - (dx * dx * 0.22 + dy * dy * 0.14) * seedCount;
+        };
+
+        for (let dy = -seedMaxDy; dy <= seedMaxDy; dy += 3) {
+            for (let dx = -seedMaxDx; dx <= seedMaxDx; dx += 3) {
+                const s = scoreSeed(dx, dy);
+                if (s > bestSeedScore) {
+                    bestSeedScore = s;
+                    seedDx = dx;
+                    seedDy = dy;
+                }
+            }
+        }
+        const sfX0 = Math.max(-seedMaxDx, seedDx - 3);
+        const sfX1 = Math.min(seedMaxDx, seedDx + 3);
+        const sfY0 = Math.max(-seedMaxDy, seedDy - 3);
+        const sfY1 = Math.min(seedMaxDy, seedDy + 3);
+        for (let dy = sfY0; dy <= sfY1; dy++) {
+            for (let dx = sfX0; dx <= sfX1; dx++) {
+                const s = scoreSeed(dx, dy);
+                if (s > bestSeedScore) {
+                    bestSeedScore = s;
+                    seedDx = dx;
+                    seedDy = dy;
+                }
+            }
+        }
+
+        // 2. Progressive row-by-row tracking down the column following smooth bends/ripples
+        let trackDx = seedDx;
+        let trackDy = seedDy;
+        const stepDx = 9;
+        const stepDy = 10;
+
+        for (let pos = 0; pos < indices.length; pos++) {
+            const idx = indices[pos]!;
+            const row = rows[idx]!;
+            const cX = Math.round(trackDx);
+            const cY = Math.round(trackDy);
+            const x0 = Math.max(-absMaxDx, cX - stepDx);
+            const x1 = Math.min(absMaxDx, cX + stepDx);
+            const y0 = Math.max(-absMaxDy, cY - stepDy);
+            const y1 = Math.min(absMaxDy, cY + stepDy);
+
+            let bestDx = cX;
+            let bestDy = cY;
+            let bestScore = -Infinity;
+
+            const scoreRow = (dx: number, dy: number) => {
+                const ddx = dx - trackDx;
+                const ddy = dy - trackDy;
+                return (
+                    scoreRowRingOnly(row, dx, dy) -
+                    (ddx * ddx * 2.4 + ddy * ddy * 1.5) -
+                    (dx * dx * 0.08 + dy * dy * 0.05)
+                );
+            };
+
+            for (let dy = y0; dy <= y1; dy += 2) {
+                for (let dx = x0; dx <= x1; dx += 2) {
+                    const s = scoreRow(dx, dy);
+                    if (s > bestScore) {
+                        bestScore = s;
+                        bestDx = dx;
+                        bestDy = dy;
+                    }
+                }
+            }
+
+            const fx0 = Math.max(x0, bestDx - 2);
+            const fx1 = Math.min(x1, bestDx + 2);
+            const fy0 = Math.max(y0, bestDy - 2);
+            const fy1 = Math.min(y1, bestDy + 2);
+            for (let dy = fy0; dy <= fy1; dy++) {
+                for (let dx = fx0; dx <= fx1; dx++) {
+                    const s = scoreRow(dx, dy);
+                    if (s > bestScore) {
+                        bestScore = s;
+                        bestDx = dx;
+                        bestDy = dy;
+                    }
+                }
+            }
+
+            rawRowOffsets[idx] = { dx: bestDx, dy: bestDy };
+            // Damped tracker prevents a single heavily shaded row from pulling subsequent rows off course
+            trackDx = trackDx * 0.35 + bestDx * 0.65;
+            trackDy = trackDy * 0.35 + bestDy * 0.65;
+        }
+    }
+
+    const rowOffsets = rawRowOffsets.map((o) => ({ ...o }));
 
     const median3 = (a: number, b: number, c: number): number => {
         if (a <= b) {
@@ -2567,11 +3425,11 @@ export function extractSheetBubblesFromWarpedLuma(
             const solidCoreSignal =
                 coreInkFraction > 0.78 && inkFraction >= 0.03 && beltFraction >= 0.14
                     ? Math.min(
-                          0.85,
-                          ((coreInkFraction - 0.78) / 0.2) * 0.42 +
-                              beltFraction * 0.95 +
-                              inkFraction * 0.65
-                      )
+                        0.85,
+                        ((coreInkFraction - 0.78) / 0.2) * 0.42 +
+                        beltFraction * 0.95 +
+                        inkFraction * 0.65
+                    )
                     : 0;
 
             const baseFill = inkFraction * 0.62 + darknessNorm * 0.38;

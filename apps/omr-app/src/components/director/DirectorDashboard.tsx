@@ -1166,7 +1166,7 @@ export function DirectorDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.3
+                                GenAlpha OMR v0.1.4
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.

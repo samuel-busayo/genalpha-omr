@@ -123,7 +123,7 @@ export function WelcomeGateway({
             return;
         }
         const cfg = mergeSchoolConfig(null, result.config);
-        await saveSchoolConfig(cfg).catch(() => {});
+        await saveSchoolConfig(cfg).catch(() => { });
         onSchoolConnected(cfg, selectedPersona || "EXAMINER");
     };
 
@@ -131,10 +131,10 @@ export function WelcomeGateway({
         stage === "guide"
             ? `Guide ${guideIndex + 1} of ${GUIDE_SLIDES.length}`
             : stage === "question-role"
-              ? "Question 1 of 2"
-              : stage === "question-owner"
-                ? "Question 2 of 2"
-                : "Connect School";
+                ? "Question 1 of 2"
+                : stage === "question-owner"
+                    ? "Question 2 of 2"
+                    : "Connect School";
 
     return (
         <div className="h-screen w-full bg-white overflow-y-auto flex flex-col justify-between px-5 sm:px-10 py-6 safe-area-pt safe-area-pb font-sans transition-colors">
@@ -198,11 +198,10 @@ export function WelcomeGateway({
                                     type="button"
                                     onClick={() => setGuideIndex(idx)}
                                     aria-label={`Welcome step ${idx + 1}`}
-                                    className={`h-2 rounded-full transition-all duration-300 ${
-                                        idx === guideIndex
-                                            ? "w-7 bg-primary"
-                                            : "w-2 bg-slate-300 hover:bg-slate-400"
-                                    }`}
+                                    className={`h-2 rounded-full transition-all duration-300 ${idx === guideIndex
+                                        ? "w-7 bg-primary"
+                                        : "w-2 bg-slate-300 hover:bg-slate-400"
+                                        }`}
                                 />
                             ))}
                         </div>
@@ -256,11 +255,10 @@ export function WelcomeGateway({
                             <button
                                 type="button"
                                 onClick={() => handlePickPersona("EXAMINER")}
-                                className={`w-full text-left rounded-2xl border-2 p-4 sm:p-5 transition-all group flex items-start gap-4 ${
-                                    selectedPersona === "EXAMINER"
-                                        ? "border-primary bg-indigo-50/40"
-                                        : "border-slate-200 hover:border-primary/60 hover:bg-slate-50"
-                                }`}
+                                className={`w-full text-left rounded-2xl border-2 p-4 sm:p-5 transition-all group flex items-start gap-4 ${selectedPersona === "EXAMINER"
+                                    ? "border-primary bg-indigo-50/40"
+                                    : "border-slate-200 hover:border-primary/60 hover:bg-slate-50"
+                                    }`}
                             >
                                 <div className="h-11 w-11 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
                                     <UserCheck className="h-5 w-5" />
@@ -281,11 +279,10 @@ export function WelcomeGateway({
                             <button
                                 type="button"
                                 onClick={() => handlePickPersona("OWNER")}
-                                className={`w-full text-left rounded-2xl border-2 p-4 sm:p-5 transition-all group flex items-start gap-4 ${
-                                    selectedPersona === "OWNER"
-                                        ? "border-primary bg-amber-50/30"
-                                        : "border-slate-200 hover:border-primary/60 hover:bg-slate-50"
-                                }`}
+                                className={`w-full text-left rounded-2xl border-2 p-4 sm:p-5 transition-all group flex items-start gap-4 ${selectedPersona === "OWNER"
+                                    ? "border-primary bg-amber-50/30"
+                                    : "border-slate-200 hover:border-primary/60 hover:bg-slate-50"
+                                    }`}
                             >
                                 <div className="h-11 w-11 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
                                     <Building2 className="h-5 w-5" />
@@ -480,7 +477,7 @@ export function WelcomeGateway({
             <footer className="max-w-3xl w-full mx-auto pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-400 shrink-0">
                 <span className="flex items-center gap-1.5 font-medium">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                    GenAlpha OMR v0.1.3
+                    GenAlpha OMR v0.1.4
                 </span>
                 <button
                     type="button"

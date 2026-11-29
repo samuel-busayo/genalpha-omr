@@ -18,7 +18,10 @@ import {
     OmrEnhanceMode,
     Point2D,
     SheetCorners,
+    refineFiducialsFromManualCrop,
     removeShadowsAndCorrectIllumination,
+    rgbaToLuma,
+    unbendCurvedSheet,
     warpSheetToCanonicalA4,
 } from "../lib/omr/VisionGeometryEngine";
 
@@ -160,7 +163,7 @@ export function OmrCornerCropModal({
     initialCorners,
     initialEnhanceMode = "auto",
     title = "Crop & Adjust OMR Sheet",
-    subtitle = "Place each green circle on the center of the 4 black corner alignment boxes.",
+    subtitle = "Place the 4 green circles on the sheet corners or black corner boxes — bent sheets are flattened automatically.",
     busy = false,
     onConfirm,
     onCancel,
@@ -477,10 +480,18 @@ export function OmrCornerCropModal({
         ctx.restore();
     }, [activeDrag, activeTab, corners, frame, getEdgeMidpoints, stageSize]);
 
-    // Cache canonical warp for Step 2 Live Dewarp & Enhancement Preview
+    // Cache canonical warp (with fiducial auto-snap + bent-sheet unbending) for Step 2 Live Preview
     const warpedCanonical = useMemo(() => {
         if (activeTab !== "preview") return null;
-        return warpSheetToCanonicalA4(frame.rgba, frame.width, frame.height, corners);
+        const luma = rgbaToLuma(frame.rgba, frame.width, frame.height);
+        const { corners: snapped } = refineFiducialsFromManualCrop(
+            luma,
+            frame.width,
+            frame.height,
+            corners
+        );
+        const planar = warpSheetToCanonicalA4(frame.rgba, frame.width, frame.height, snapped);
+        return unbendCurvedSheet(planar, OMR_CANONICAL_WIDTH_PX, OMR_CANONICAL_HEIGHT_PX).rgba;
     }, [activeTab, corners, frame]);
 
     useEffect(() => {

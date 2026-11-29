@@ -579,4 +579,207 @@ describe("v2 Unified GA3 QR & Real-World OMR Photo Regression Suite", () => {
         const backCorners = rotateCorners90(cwCorners, 200, 100, "ccw");
         expect(backCorners).toEqual(origCorners);
     });
+
+    it("flattens & grades the real bent reference sheet both automatically and from CamScanner paper-edge manual crop", async () => {
+        const frame = await loadJpegAsRgba("bent_sheet_ref.jpg");
+        const expectedExam = {
+            examCode: "OMR-2026-3636",
+            totalQuestions: 50,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            validStudentBarcodes: ["GA-OMR202-3C113F30"],
+        };
+
+        // 1. Direct automatic scan of the bent 449x557 reference sheet
+        const autoRes = await processOmrSheetFrame({
+            rgba: frame.rgba,
+            width: frame.width,
+            height: frame.height,
+            expectedExam,
+            forceProcess: true,
+        });
+        expect(autoRes.ok).toBe(true);
+        if (!autoRes.ok) return;
+        expect(autoRes.curveCorrected).toBe(true);
+        expect(autoRes.averageConfidence).toBeGreaterThanOrEqual(0.88);
+        expect(autoRes.flaggedQuestions.length).toBeLessThanOrEqual(4);
+        // Every single shaded answer across all 3 curved columns matches the physical bent sheet
+        expect(autoRes.answers["1"]).toEqual(["C"]);
+        expect(autoRes.answers["2"]).toEqual(["B"]);
+        expect(autoRes.answers["3"]).toEqual(["D"]);
+        expect(autoRes.answers["4"]).toEqual(["B"]);
+        expect(autoRes.answers["9"]).toEqual(["A", "C"]);
+        expect(autoRes.answers["10"]).toEqual(["C"]);
+        expect(autoRes.answers["14"]).toEqual(["B", "D"]);
+        expect(autoRes.answers["18"]).toEqual(["B"]);
+        expect(autoRes.answers["19"]).toEqual(["C"]);
+        expect(autoRes.answers["20"]).toEqual(["D"]);
+        expect(autoRes.answers["26"]).toEqual(["B"]);
+        expect(autoRes.answers["35"]).toEqual(["B"]);
+        expect(autoRes.answers["36"]).toEqual(["A"]);
+        expect(autoRes.answers["37"]).toEqual(["B"]);
+        expect(autoRes.answers["50"]).toEqual([]);
+
+        // 2. Simulate CamScanner manual crop placed on OUTER PAPER EDGES (not on the 4 black fiducial boxes!)
+        const paperEdgeManualCorners = {
+            topLeft: { x: 18, y: 12 },
+            topRight: { x: frame.width - 52, y: 8 },
+            bottomRight: { x: frame.width - 8, y: frame.height - 16 },
+            bottomLeft: { x: 14, y: frame.height - 14 },
+        };
+        const manualRes = await processOmrSheetFrame({
+            rgba: frame.rgba,
+            width: frame.width,
+            height: frame.height,
+            expectedExam,
+            manualCorners: paperEdgeManualCorners,
+            enhanceMode: "no_shadow",
+        });
+        expect(manualRes.ok).toBe(true);
+        if (!manualRes.ok) return;
+        expect(manualRes.manualCropped).toBe(true);
+        expect(manualRes.curveCorrected).toBe(true);
+        expect(manualRes.averageConfidence).toBeGreaterThanOrEqual(0.88);
+        expect(manualRes.flaggedQuestions.length).toBeLessThanOrEqual(4);
+        expect(manualRes.answers["1"]).toEqual(["C"]);
+        expect(manualRes.answers["2"]).toEqual(["B"]);
+        expect(manualRes.answers["3"]).toEqual(["D"]);
+        expect(manualRes.answers["4"]).toEqual(["B"]);
+        expect(manualRes.answers["9"]).toEqual(["A", "C"]);
+        expect(manualRes.answers["14"]).toEqual(["B", "D"]);
+        expect(manualRes.answers["19"]).toEqual(["C"]);
+        expect(manualRes.answers["20"]).toEqual(["D"]);
+        expect(manualRes.answers["26"]).toEqual(["B"]);
+        expect(manualRes.answers["35"]).toEqual(["B"]);
+        expect(manualRes.answers["36"]).toEqual(["A"]);
+        expect(manualRes.answers["37"]).toEqual(["B"]);
+        expect(manualRes.answers["50"]).toEqual([]);
+
+        // 3. Also verify CamScanner paper-edge manual crop auto-snaps fiducials + decodes QR on full-res Photo 1
+        const photo1 = await loadJpegAsRgba("media_1795797563892_aec2a7bf.jpg");
+        const photo1Auto = await processOmrSheetFrame({
+            rgba: photo1.rgba,
+            width: photo1.width,
+            height: photo1.height,
+            expectedExam,
+            forceProcess: true,
+        });
+        expect(photo1Auto.ok).toBe(true);
+        if (!photo1Auto.ok) return;
+        // Expand true fiducials outward by ~9% to simulate user dragging crop handles to the white paper corners
+        const fc = photo1Auto.corners;
+        const cx = (fc.topLeft.x + fc.topRight.x + fc.bottomRight.x + fc.bottomLeft.x) / 4;
+        const cy = (fc.topLeft.y + fc.topRight.y + fc.bottomRight.y + fc.bottomLeft.y) / 4;
+        const pushOut = (pt: { x: number; y: number }) => ({
+            x: Math.max(0, Math.min(photo1.width - 1, cx + (pt.x - cx) * 1.09)),
+            y: Math.max(0, Math.min(photo1.height - 1, cy + (pt.y - cy) * 1.09)),
+        });
+        const photo1PaperCrop = await processOmrSheetFrame({
+            rgba: photo1.rgba,
+            width: photo1.width,
+            height: photo1.height,
+            expectedExam,
+            manualCorners: {
+                topLeft: pushOut(fc.topLeft),
+                topRight: pushOut(fc.topRight),
+                bottomRight: pushOut(fc.bottomRight),
+                bottomLeft: pushOut(fc.bottomLeft),
+            },
+            enhanceMode: "auto",
+        });
+        expect(photo1PaperCrop.ok).toBe(true);
+        if (!photo1PaperCrop.ok) return;
+        expect(photo1PaperCrop.qrExamMismatch).toBeNull();
+        expect(photo1PaperCrop.detectedBarcode).toBe("GA-OMR202-3C113F30");
+        expect(photo1PaperCrop.answers["1"]).toEqual(["C"]);
+        expect(photo1PaperCrop.answers["2"]).toEqual(["B"]);
+        expect(photo1PaperCrop.answers["3"]).toEqual(["D"]);
+        expect(photo1PaperCrop.answers["14"]).toEqual(["B", "D"]);
+        expect(photo1PaperCrop.answers["35"]).toEqual(["B"]);
+        expect(photo1PaperCrop.answers["36"]).toEqual(["A"]);
+    });
+
+    it("unbends and accurately grades a heavily arched/curved v2 GA3 sheet (6mm parabolic bow)", async () => {
+        const shaded = {
+            "1": "B",
+            "8": "D",
+            "17": "A",
+            "18": "C",
+            "26": "B",
+            "34": "D",
+            "35": "A",
+            "43": "C",
+            "50": "B",
+        };
+        const sheet = renderSyntheticV2Sheet({
+            examId: "exam_v2_bent_003",
+            examCode: "OMR-2026-9933",
+            totalQuestions: 50,
+            optionsCount: 4,
+            markingMode: "AUTOMATIC",
+            studentBarcode: "GA-OMR202-B3475C01",
+            studentIdentifier: "STD/26/0099",
+            shadedAnswers: shaded,
+        });
+
+        // Paint crisp 6mm printed outer border lines & 7mm dark grid banner (matching real omr-sheet-pdf.ts)
+        const W = OMR_CANONICAL_WIDTH_PX;
+        const H = OMR_CANONICAL_HEIGHT_PX;
+        const pxMm = OMR_CANONICAL_PX_PER_MM;
+        fillRectRgba(sheet, W, H, 20 * pxMm, 6 * pxMm - 1, 170 * pxMm, 3, 25, 25, 25);
+        fillRectRgba(sheet, W, H, 20 * pxMm, 291 * pxMm - 1, 170 * pxMm, 3, 25, 25, 25);
+        fillRectRgba(sheet, W, H, 6 * pxMm - 1, 20 * pxMm, 3, 257 * pxMm, 25, 25, 25);
+        fillRectRgba(sheet, W, H, 204 * pxMm - 1, 20 * pxMm, 3, 257 * pxMm, 25, 25, 25);
+        // Grid banner right above gridStartYPage1Mm (~95.6..102.6mm)
+        fillRectRgba(sheet, W, H, 18 * pxMm, 95.6 * pxMm, 174 * pxMm, 7 * pxMm, 20, 31, 82);
+
+        // Apply strong non-planar parabolic bend (6mm = 36px vertical arch + 5mm = 30px horizontal curl)
+        const bent = new Uint8ClampedArray(W * H * 4);
+        bent.fill(255);
+        for (let y = 0; y < H; y++) {
+            const v = y / (H - 1);
+            const bowX = Math.sin(v * Math.PI) * 28; // +4.7mm mid-height bow
+            for (let x = 0; x < W; x++) {
+                const u = x / (W - 1);
+                const bowY = Math.sin(u * Math.PI) * 32; // +5.3mm mid-width sag
+                // Inverse warp: flat point (sx, sy) moves to curved (x, y) = (sx + bowX, sy + bowY)
+                const sx = x - bowX;
+                const sy = y - bowY;
+                if (sx >= 0 && sx < W - 1 && sy >= 0 && sy < H - 1) {
+                    const sp = (Math.floor(sy) * W + Math.floor(sx)) * 4;
+                    const dp = (y * W + x) * 4;
+                    bent[dp] = sheet[sp]!;
+                    bent[dp + 1] = sheet[sp + 1]!;
+                    bent[dp + 2] = sheet[sp + 2]!;
+                    bent[dp + 3] = 255;
+                }
+            }
+        }
+
+        const frame = embedSheetInDeskFrame(bent, { tiltPx: 18, shadowDarken: 0.22 });
+        const res = await processOmrSheetFrame({
+            rgba: frame.rgba,
+            width: frame.width,
+            height: frame.height,
+            expectedExam: {
+                examId: "exam_v2_bent_003",
+                examCode: "OMR-2026-9933",
+                totalQuestions: 50,
+                optionsCount: 4,
+                markingMode: "AUTOMATIC",
+                validStudentBarcodes: ["GA-OMR202-B3475C01"],
+            },
+            forceProcess: true,
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.curveCorrected).toBe(true);
+        expect(res.qrExamMismatch).toBeNull();
+        expect(res.detectedBarcode).toBe("GA-OMR202-B3475C01");
+        expect(res.flaggedQuestions.length).toBe(0);
+        for (const [q, opt] of Object.entries(shaded)) {
+            expect(res.answers[q]).toEqual([opt]);
+        }
+    });
 });

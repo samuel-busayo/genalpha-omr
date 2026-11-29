@@ -375,6 +375,11 @@ export function ScanReviewModal({
                                             Manual Crop
                                         </span>
                                     )}
+                                    {scanResult.curveCorrected && (
+                                        <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 text-[10px] font-bold">
+                                            Sheet Flattened
+                                        </span>
+                                    )}
                                     {scanResult.enhanceMode && scanResult.enhanceMode !== "auto" && (
                                         <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[10px] font-bold">
                                             {scanResult.enhanceMode === "no_shadow"

@@ -19,6 +19,7 @@ import {
     ScannedQuestionReading,
     SheetCorners,
     computeBarcodeMidbandLuma,
+    cropCanonicalRegionMm,
     detectSheetFiducials,
     extractCandidateQrCropFromCanonical,
     extractCandidateQrCropsFromSource,
@@ -33,12 +34,14 @@ import {
     lightingAnalyzer,
     measureLaplacianSharpness,
     perspectiveCorrectionService,
+    refineFiducialsFromManualCrop,
     removeShadowsAndCorrectIllumination,
     resolveLayoutSpec,
     rgbaToLuma,
     rotateLuma180InPlace,
     rotateRgba180InPlace,
     solveSheetMmToSourceHomography,
+    unbendCurvedSheet,
     warpSheetToCanonicalA4,
 } from "./VisionGeometryEngine";
 
@@ -321,6 +324,7 @@ export interface ProcessedOmrSheetResult {
     shadowRemoved?: boolean;
     boundaryAssisted?: boolean;
     manualCropped?: boolean;
+    curveCorrected?: boolean;
     enhanceMode?: OmrEnhanceMode;
     reviewPreview: {
         data: Uint8ClampedArray;
@@ -618,14 +622,25 @@ export async function processOmrSheetFrame(
         };
     }
 
-    const fiducials = manualCorners
-        ? {
-              corners: manualCorners,
-              perspectiveScore: perspectiveCorrectionService.calculatePerspectiveScore(manualCorners),
-              confidence: 1,
-              detectionMethod: "manual" as const,
-          }
-        : detectSheetFiducials(srcLuma, width, height);
+    const fiducials = (() => {
+        if (manualCorners) {
+            const refinedManual = refineFiducialsFromManualCrop(
+                srcLuma,
+                width,
+                height,
+                manualCorners
+            );
+            return {
+                corners: refinedManual.corners,
+                perspectiveScore: perspectiveCorrectionService.calculatePerspectiveScore(
+                    refinedManual.corners
+                ),
+                confidence: 1,
+                detectionMethod: "manual" as const,
+            };
+        }
+        return detectSheetFiducials(srcLuma, width, height);
+    })();
 
     if (!fiducials.corners) {
         return {
@@ -640,7 +655,13 @@ export async function processOmrSheetFrame(
         };
     }
 
-    const warpedRgba = warpSheetToCanonicalA4(rgba, width, height, fiducials.corners);
+    const planarWarpedRgba = warpSheetToCanonicalA4(rgba, width, height, fiducials.corners);
+    const unbent = unbendCurvedSheet(
+        planarWarpedRgba,
+        OMR_CANONICAL_WIDTH_PX,
+        OMR_CANONICAL_HEIGHT_PX
+    );
+    const warpedRgba = unbent.rgba;
     const illumination = removeShadowsAndCorrectIllumination(
         warpedRgba,
         OMR_CANONICAL_WIDTH_PX,
@@ -713,9 +734,13 @@ export async function processOmrSheetFrame(
     let candidateQrPayload: OmrSheetQrMetadata | null = null;
 
     // 1. PRIORITY FAST-PATH: v2 Unified 31mm Center Master QR (`GA3*...`)
+    // Include multiple canonical unbent crops when curved-sheet unbending ran
     const unifiedYs = buildUnifiedInfoYs(expectedExam?.infoYMm);
+    const unifiedCanonicalCrops = (unbent.curveCorrected ? unifiedYs.slice(0, 3) : [unifiedYs[0]!]).map(
+        (iy) => extractUnifiedQrCropFromCanonical(illumination.correctedRgba, iy, false)
+    );
     const unifiedCropsNormal = [
-        extractUnifiedQrCropFromCanonical(illumination.correctedRgba, unifiedYs[0], false),
+        ...unifiedCanonicalCrops,
         ...extractUnifiedQrCropsFromSource(rgba, width, height, mmToSrcH, unifiedYs, false),
     ];
     const unifiedFast = unifiedCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
@@ -727,8 +752,9 @@ export async function processOmrSheetFrame(
     if (!qrPayload) {
         const qrCropsCanonical = extractQrCropsFromCanonical(illumination.correctedRgba);
         const headerQrCropsNormal = [
+            ...(unbent.curveCorrected ? [qrCropsCanonical.normal] : []),
             ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, false),
-            qrCropsCanonical.normal,
+            ...(!unbent.curveCorrected ? [qrCropsCanonical.normal] : []),
         ];
         const headerQrFoundByJsQr =
             headerQrCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
@@ -737,7 +763,11 @@ export async function processOmrSheetFrame(
             headerQrFoundByJsQr?.infoYMm ?? expectedExam?.infoYMm,
             typeof headerQrFoundByJsQr?.infoYMm === "number"
         );
+        const candCanonicalCrops = (
+            unbent.curveCorrected ? initialHintInfoYs.slice(0, 4) : [initialHintInfoYs[0]!]
+        ).map((iy) => extractCandidateQrCropFromCanonical(illumination.correctedRgba, iy, false));
         const candCropsNormal = [
+            ...(unbent.curveCorrected ? candCanonicalCrops : []),
             ...extractCandidateQrCropsFromSource(
                 rgba,
                 width,
@@ -746,11 +776,7 @@ export async function processOmrSheetFrame(
                 initialHintInfoYs,
                 false
             ),
-            extractCandidateQrCropFromCanonical(
-                illumination.correctedRgba,
-                initialHintInfoYs[0],
-                false
-            ),
+            ...(!unbent.curveCorrected ? candCanonicalCrops : []),
         ];
 
         // Try fast jsQR on legacy candidate square first
@@ -801,23 +827,23 @@ export async function processOmrSheetFrame(
                     upsideDownHeaderCrops.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
                 const upsideDownCandQr = !upsideDownHeaderJsQr
                     ? await tryDecodeQrFromCandidates(
-                          [
-                              ...extractCandidateQrCropsFromSource(
-                                  rgba,
-                                  width,
-                                  height,
-                                  mmToSrcH,
-                                  initialHintInfoYs,
-                                  true
-                              ),
-                              extractCandidateQrCropFromCanonical(
-                                  illumination.correctedRgba,
-                                  initialHintInfoYs[0],
-                                  true
-                              ),
-                          ],
-                          2
-                      )
+                        [
+                            ...extractCandidateQrCropsFromSource(
+                                rgba,
+                                width,
+                                height,
+                                mmToSrcH,
+                                initialHintInfoYs,
+                                true
+                            ),
+                            extractCandidateQrCropFromCanonical(
+                                illumination.correctedRgba,
+                                initialHintInfoYs[0],
+                                true
+                            ),
+                        ],
+                        2
+                    )
                     : null;
                 const upsideDownHeaderQr =
                     upsideDownHeaderJsQr ||
@@ -856,8 +882,16 @@ export async function processOmrSheetFrame(
             }
         }
 
-        // 4. Last-resort wide upper-sheet sweep (handles unusually tall headers or shifted custom prints)
+        // 4. Last-resort wide upper-sheet sweep (handles unusually tall headers, bent paper, or shifted custom prints)
         if (!qrPayload && !candidateQrPayload) {
+            const wideCanonicalNormal = cropCanonicalRegionMm(
+                illumination.correctedRgba,
+                18,
+                14,
+                174,
+                90,
+                false
+            );
             const wideNormal = extractUpperSheetWideCropFromSource(
                 rgba,
                 width,
@@ -865,10 +899,24 @@ export async function processOmrSheetFrame(
                 mmToSrcH,
                 false
             );
-            const wideNormalQr = await tryDecodeQrFromCandidates([wideNormal], 1, true);
+            const wideNormalQr = await tryDecodeQrFromCandidates(
+                unbent.curveCorrected
+                    ? [wideCanonicalNormal, wideNormal]
+                    : [wideNormal, wideCanonicalNormal],
+                2,
+                true
+            );
             if (wideNormalQr) {
                 qrPayload = wideNormalQr;
             } else {
+                const wideCanonical180 = cropCanonicalRegionMm(
+                    illumination.correctedRgba,
+                    18,
+                    297 - 104,
+                    174,
+                    90,
+                    true
+                );
                 const wide180 = extractUpperSheetWideCropFromSource(
                     rgba,
                     width,
@@ -876,7 +924,13 @@ export async function processOmrSheetFrame(
                     mmToSrcH,
                     true
                 );
-                const wide180Qr = await tryDecodeQrFromCandidates([wide180], 1, true);
+                const wide180Qr = await tryDecodeQrFromCandidates(
+                    unbent.curveCorrected
+                        ? [wideCanonical180, wide180]
+                        : [wide180, wideCanonical180],
+                    2,
+                    true
+                );
                 if (wide180Qr) {
                     apply180Flip();
                     qrPayload = wide180Qr;
@@ -898,8 +952,8 @@ export async function processOmrSheetFrame(
     const optionsCount = manifestMeta?.optionsCount || expectedExam?.optionsCount || 4;
     const markingMode = normalizeMarkingMode(
         qrPayload?.markingMode ||
-            candidateQrPayload?.markingMode ||
-            expectedExam?.markingMode
+        candidateQrPayload?.markingMode ||
+        expectedExam?.markingMode
     );
 
     const resolvedSpec = resolveLayoutSpec({
@@ -994,6 +1048,7 @@ export async function processOmrSheetFrame(
         shadowRemoved: illumination.shadowCorrected || lighting.hasShadow,
         boundaryAssisted: fiducials.detectionMethod === "boundary_assisted",
         manualCropped: fiducials.detectionMethod === "manual",
+        curveCorrected: unbent.curveCorrected,
         enhanceMode,
         reviewPreview,
         cleanPreview,
