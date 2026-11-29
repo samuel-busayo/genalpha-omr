@@ -213,8 +213,8 @@ export function UnifiedShellLayout({
                                                 {child.badge !== undefined && Number(child.badge) > 0 && (
                                                     <span
                                                         className={`px-1.5 py-0.5 rounded-full text-[9px] font-black ${isActive
-                                                                ? "bg-slate-950/15"
-                                                                : "bg-rose-500 text-white"
+                                                            ? "bg-slate-950/15"
+                                                            : "bg-rose-500 text-white"
                                                             }`}
                                                     >
                                                         {child.badge}
@@ -336,7 +336,7 @@ export function UnifiedShellLayout({
                     <button
                         type="button"
                         onClick={() => triggerAppUpdateCheck()}
-                        title={sidebarCollapsed ? "Check for Updates (v0.1.4)" : undefined}
+                        title={sidebarCollapsed ? "Check for Updates (v0.1.5)" : undefined}
                         style={{ color: sidebarMutedInk }}
                         className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "justify-between px-3"
                             } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
@@ -346,7 +346,7 @@ export function UnifiedShellLayout({
                             {!sidebarCollapsed && <span className="truncate">Check Updates</span>}
                         </span>
                         {!sidebarCollapsed && (
-                            <span className="text-[10px] font-black opacity-80">v0.1.4</span>
+                            <span className="text-[10px] font-black opacity-80">v0.1.5</span>
                         )}
                     </button>
 
@@ -417,8 +417,8 @@ export function UnifiedShellLayout({
 
                         <span
                             className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold border ${isOnline
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : "bg-amber-50 text-amber-800 border-amber-200"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-amber-50 text-amber-800 border-amber-200"
                                 }`}
                         >
                             {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
@@ -443,11 +443,11 @@ export function UnifiedShellLayout({
                         <button
                             type="button"
                             onClick={() => triggerAppUpdateCheck()}
-                            title="Check for App Updates (v0.1.4)"
+                            title="Check for App Updates (v0.1.5)"
                             className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2 sm:px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-slate-600 transition shrink-0"
                         >
                             <Download className="h-3 w-3 text-primary" />
-                            <span>v0.1.4</span>
+                            <span>v0.1.5</span>
                         </button>
 
                         <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-4">
@@ -473,12 +473,12 @@ export function UnifiedShellLayout({
                 {banner && (
                     <div
                         className={`px-4 py-2 text-xs font-semibold flex items-center justify-between gap-2 border-b shrink-0 ${banner.tone === "success"
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                : banner.tone === "warn"
-                                    ? "bg-amber-50 text-amber-900 border-amber-200"
-                                    : banner.tone === "error"
-                                        ? "bg-rose-50 text-rose-800 border-rose-200"
-                                        : "bg-indigo-50 text-indigo-800 border-indigo-200"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            : banner.tone === "warn"
+                                ? "bg-amber-50 text-amber-900 border-amber-200"
+                                : banner.tone === "error"
+                                    ? "bg-rose-50 text-rose-800 border-rose-200"
+                                    : "bg-indigo-50 text-indigo-800 border-indigo-200"
                             }`}
                     >
                         <span className="truncate">{banner.text}</span>
@@ -544,8 +544,8 @@ export function UnifiedShellLayout({
             {/* Mobile Animated Push-In / Push-Out Drawer (school themed 1:1 with Web MobileSidebar) */}
             <div
                 className={`fixed inset-0 z-50 md:hidden flex transition-opacity duration-300 ${mobileDrawerOpen
-                        ? "opacity-100 pointer-events-auto"
-                        : "opacity-0 pointer-events-none"
+                    ? "opacity-100 pointer-events-auto"
+                    : "opacity-0 pointer-events-none"
                     }`}
             >
                 <div
@@ -606,7 +606,7 @@ export function UnifiedShellLayout({
                                 <Download className="h-[18px] w-[18px]" />
                                 <span>Check Updates</span>
                             </span>
-                            <span className="text-[10px] font-black opacity-80">v0.1.4</span>
+                            <span className="text-[10px] font-black opacity-80">v0.1.5</span>
                         </button>
                         <button
                             type="button"

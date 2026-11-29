@@ -373,8 +373,8 @@ export function DirectorDashboard({
                 text: res?.tempPassword
                     ? `${successMsg} Temporary password: ${res.tempPassword}`
                     : res?.newPassword
-                      ? `${successMsg} New password: ${res.newPassword}`
-                      : successMsg,
+                        ? `${successMsg} New password: ${res.newPassword}`
+                        : successMsg,
                 tone: "success",
             });
             setShowCreateAdmin(false);
@@ -591,11 +591,10 @@ export function DirectorDashboard({
                                             </p>
                                         </div>
                                         <span
-                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                                c.status === "ACTIVE"
+                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${c.status === "ACTIVE"
                                                     ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                                     : "bg-rose-50 text-rose-700 border border-rose-200"
-                                            }`}
+                                                }`}
                                         >
                                             {c.status}
                                         </span>
@@ -679,11 +678,10 @@ export function DirectorDashboard({
                                             {c.campusName}
                                         </h3>
                                         <span
-                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                                c.status === "ACTIVE"
+                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${c.status === "ACTIVE"
                                                     ? "bg-emerald-100 text-emerald-800"
                                                     : "bg-rose-100 text-rose-800"
-                                            }`}
+                                                }`}
                                         >
                                             {c.status}
                                         </span>
@@ -1057,12 +1055,11 @@ export function DirectorDashboard({
                                                 }))
                                             }
                                             style={{ backgroundColor: hex }}
-                                            className={`h-7 w-7 rounded-lg border-2 transition ${
-                                                settingsForm.themePrimary.toLowerCase() ===
-                                                hex.toLowerCase()
+                                            className={`h-7 w-7 rounded-lg border-2 transition ${settingsForm.themePrimary.toLowerCase() ===
+                                                    hex.toLowerCase()
                                                     ? "border-slate-900 scale-110"
                                                     : "border-white"
-                                            }`}
+                                                }`}
                                             aria-label={`Select primary color ${hex}`}
                                         />
                                     ))}
@@ -1096,12 +1093,11 @@ export function DirectorDashboard({
                                                 }))
                                             }
                                             style={{ backgroundColor: hex }}
-                                            className={`h-7 w-7 rounded-lg border-2 transition ${
-                                                settingsForm.themeSecondary.toLowerCase() ===
-                                                hex.toLowerCase()
+                                            className={`h-7 w-7 rounded-lg border-2 transition ${settingsForm.themeSecondary.toLowerCase() ===
+                                                    hex.toLowerCase()
                                                     ? "border-slate-900 scale-110"
                                                     : "border-white"
-                                            }`}
+                                                }`}
                                             aria-label={`Select accent color ${hex}`}
                                         />
                                     ))}
@@ -1166,7 +1162,7 @@ export function DirectorDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.4
+                                GenAlpha OMR v0.1.5
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.

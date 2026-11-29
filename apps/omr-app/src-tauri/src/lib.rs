@@ -1,6 +1,7 @@
-use serde::Serialize;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use std::io::Write;
+mod desktop_updater;
+
+use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -21,20 +22,23 @@ struct InAppDownloadEvent {
     success: bool,
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct UpdateDownloadProgressEvent {
-    stage: String,
-    percent: u8,
-    received_bytes: u64,
-    total_bytes: u64,
-    file_path: Option<String>,
-    file_name: Option<String>,
-    error: Option<String>,
+pub struct UpdateDownloadProgressEvent {
+    pub stage: String,
+    pub percent: u8,
+    pub received_bytes: u64,
+    pub total_bytes: u64,
+    pub speed_bps: u64,
+    pub eta_seconds: Option<u64>,
+    pub resumable: bool,
+    pub file_path: Option<String>,
+    pub file_name: Option<String>,
+    pub url: Option<String>,
+    pub error: Option<String>,
 }
 
-fn sanitize_filename(raw: &str) -> String {
+pub(crate) fn sanitize_filename(raw: &str) -> String {
     let base = raw
         .rsplit(|c| c == '/' || c == '\\')
         .next()
@@ -57,7 +61,7 @@ fn sanitize_filename(raw: &str) -> String {
     }
 }
 
-fn resolve_suite_downloads_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn resolve_suite_downloads_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base_dir = app
         .path()
         .download_dir()
@@ -195,122 +199,78 @@ async fn download_and_install_update(
 ) -> Result<String, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let parsed: tauri::Url = url
-            .trim()
-            .parse()
-            .map_err(|e| format!("Invalid update URL: {e}"))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err("Only http:// and https:// URLs can download updates.".into());
-        }
-
-        let _ = app.emit(
-            "omr://update-progress",
-            UpdateDownloadProgressEvent {
-                stage: "downloading".into(),
-                percent: 0,
-                received_bytes: 0,
-                total_bytes: 0,
-                file_path: None,
-                file_name: filename.clone(),
-                error: None,
-            },
-        );
-
-        let client = tauri_plugin_http::reqwest::Client::builder()
-            .redirect(tauri_plugin_http::reqwest::redirect::Policy::limited(8))
-            .user_agent("GenAlphaOMR-Updater/1.0")
-            .build()
-            .map_err(|e| format!("Failed to initialize updater HTTP client: {e}"))?;
-
-        let mut resp = client
-            .get(parsed.clone())
-            .send()
-            .await
-            .map_err(|e| format!("Failed to connect to update server: {e}"))?;
-
-        if !resp.status().is_success() {
-            return Err(format!("Update server returned HTTP {}", resp.status()));
-        }
-
-        let final_url_name = resp
-            .url()
-            .path_segments()
-            .and_then(|s| s.last())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let resolved_name = sanitize_filename(
-            filename
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .or(final_url_name.as_deref())
-                .unwrap_or("GenAlpha-OMR-Update.exe"),
-        );
-
-        let dir = resolve_suite_downloads_dir(&app)?;
-        let target_path = unique_target_path(&dir, &resolved_name);
-        let mut out_file = std::fs::File::create(&target_path)
-            .map_err(|e| format!("Failed to create installer file: {e}"))?;
-
-        let total_bytes = resp.content_length().unwrap_or(0);
-        let mut received_bytes: u64 = 0;
-        let mut last_percent: i16 = -1;
-
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("Update download interrupted: {e}"))?
-        {
-            out_file
-                .write_all(&chunk)
-                .map_err(|e| format!("Failed saving installer bytes: {e}"))?;
-            received_bytes += chunk.len() as u64;
-            let pct: u8 = if total_bytes > 0 {
-                ((received_bytes.saturating_mul(100)) / total_bytes).min(100) as u8
-            } else {
-                0
-            };
-            if i16::from(pct) != last_percent {
-                last_percent = i16::from(pct);
-                let _ = app.emit(
-                    "omr://update-progress",
-                    UpdateDownloadProgressEvent {
-                        stage: "downloading".into(),
-                        percent: pct,
-                        received_bytes,
-                        total_bytes,
-                        file_path: None,
-                        file_name: Some(resolved_name.clone()),
-                        error: None,
-                    },
-                );
-            }
-        }
-        out_file
-            .flush()
-            .map_err(|e| format!("Failed finalizing installer file: {e}"))?;
-
-        let path_str = target_path.to_string_lossy().to_string();
-        let _ = app.emit(
-            "omr://update-progress",
-            UpdateDownloadProgressEvent {
-                stage: "ready".into(),
-                percent: 100,
-                received_bytes,
-                total_bytes: if total_bytes > 0 { total_bytes } else { received_bytes },
-                file_path: Some(path_str.clone()),
-                file_name: Some(resolved_name.clone()),
-                error: None,
-            },
-        );
-
-        let _ = app.opener().open_path(&path_str, None::<&str>);
-        return Ok(path_str);
+        let ctrl = app.state::<desktop_updater::DesktopUpdateControl>();
+        return ctrl.start_or_resume(app.clone(), url, filename);
     }
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = (app, url, filename);
+        Err("USE_MOBILE_NATIVE_BRIDGE".to_string())
+    }
+}
+
+#[tauri::command]
+fn pause_update_download(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let ctrl = app.state::<desktop_updater::DesktopUpdateControl>();
+        ctrl.request_pause(&app);
+        return Ok(());
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = app;
+        Err("USE_MOBILE_NATIVE_BRIDGE".to_string())
+    }
+}
+
+#[tauri::command]
+fn cancel_update_download(app: tauri::AppHandle, filename: Option<String>) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let ctrl = app.state::<desktop_updater::DesktopUpdateControl>();
+        ctrl.request_cancel(&app, filename);
+        return Ok(());
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, filename);
+        Err("USE_MOBILE_NATIVE_BRIDGE".to_string())
+    }
+}
+
+#[tauri::command]
+fn get_update_download_state(
+    app: tauri::AppHandle,
+    url: Option<String>,
+    filename: Option<String>,
+) -> Result<UpdateDownloadProgressEvent, String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let ctrl = app.state::<desktop_updater::DesktopUpdateControl>();
+        return Ok(ctrl.inspect_state(&app, url, filename));
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, url, filename);
+        Err("USE_MOBILE_NATIVE_BRIDGE".to_string())
+    }
+}
+
+#[tauri::command]
+fn install_downloaded_update(app: tauri::AppHandle, filename: String) -> Result<bool, String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        return desktop_updater::launch_downloaded_installer(&app, &filename);
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, filename);
         Err("USE_MOBILE_NATIVE_BRIDGE".to_string())
     }
 }
@@ -461,7 +421,11 @@ async fn open_in_app_browser(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.manage(desktop_updater::DesktopUpdateControl::default());
+
+    builder
         .setup(|_app| {
             #[cfg(target_os = "windows")]
             if let Some(main_window) = _app.get_webview_window("main") {
@@ -505,7 +469,11 @@ pub fn run() {
             save_download_file,
             open_in_app_browser,
             open_external_url,
-            download_and_install_update
+            download_and_install_update,
+            pause_update_download,
+            cancel_update_download,
+            get_update_download_state,
+            install_downloaded_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running GenAlpha OMR application");

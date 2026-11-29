@@ -62,6 +62,11 @@ android {
             optimization {
                enable = true
             }
+            packaging {
+                jniLibs {
+                    useLegacyPackaging = true
+                }
+            }
             proguardFiles(
                 *fileTree(".") {
                   include("**/*.pro")

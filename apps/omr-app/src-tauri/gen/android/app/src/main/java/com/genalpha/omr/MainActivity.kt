@@ -1,9 +1,11 @@
 package com.genalpha.omr
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -38,12 +40,15 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -60,11 +65,25 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
   }
 
+  override fun onResume() {
+    super.onResume()
+    UpdateDownloadService.getLatestStateJson()?.let { emitRawJsUpdateEvent(it) }
+  }
+
+  override fun onDestroy() {
+    UpdateDownloadService.setJsEventSink(null)
+    super.onDestroy()
+  }
+
   @SuppressLint("JavascriptInterface")
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     tauriWebView = webView
     webView.addJavascriptInterface(GenAlphaAndroidBridge(), "GenAlphaNative")
+    UpdateDownloadService.setJsEventSink { jsonStr ->
+      emitRawJsUpdateEvent(jsonStr)
+    }
+    UpdateDownloadService.getLatestStateJson()?.let { emitRawJsUpdateEvent(it) }
   }
 
   private fun sanitizeFileName(rawName: String?): String {
@@ -104,7 +123,8 @@ class MainActivity : TauriActivity() {
         instanceFollowRedirects = false
         connectTimeout = 20000
         readTimeout = 60000
-        setRequestProperty("User-Agent", "GenAlphaOMR-Android/1.0")
+        setRequestProperty("User-Agent", "GenAlphaOMR-Android/1.5")
+        setRequestProperty("Accept-Encoding", "identity")
         val cookieHeader = cookies?.takeIf { it.isNotBlank() }
           ?: CookieManager.getInstance().getCookie(currentUrl)
         if (!cookieHeader.isNullOrBlank()) {
@@ -280,8 +300,8 @@ class MainActivity : TauriActivity() {
       var lastEmitTime = 0L
 
       conn.inputStream.use { input ->
-        FileOutputStream(localFile).use { output ->
-          val buf = ByteArray(32768)
+        BufferedOutputStream(FileOutputStream(localFile), 131072).use { output ->
+          val buf = ByteArray(131072)
           while (true) {
             val read = input.read(buf)
             if (read <= 0) break
@@ -305,14 +325,18 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  private fun emitJsUpdateEvent(payload: JSONObject) {
+  private fun emitRawJsUpdateEvent(jsonPayload: String) {
     val webView = tauriWebView ?: return
-    val script = "window.dispatchEvent(new CustomEvent('omr:update-progress', { detail: ${payload.toString()} }));"
+    val script = "window.dispatchEvent(new CustomEvent('omr:update-progress', { detail: $jsonPayload }));"
     mainHandler.post {
       try {
         webView.evaluateJavascript(script, null)
       } catch (_: Exception) {}
     }
+  }
+
+  private fun emitJsUpdateEvent(payload: JSONObject) {
+    emitRawJsUpdateEvent(payload.toString())
   }
 
   @SuppressLint("SetJavaScriptEnabled")
@@ -800,47 +824,45 @@ class MainActivity : TauriActivity() {
         return
       }
 
-      emitJsUpdateEvent(JSONObject().apply {
-        put("stage", "downloading")
-        put("percent", 0)
-        put("receivedBytes", 0)
-        put("totalBytes", 0)
-      })
-
-      Thread {
-        try {
-          val (localFile, savedPath, _) = streamUrlDownload(
-            dlUrl = url,
-            suggestedFileName = filename,
-            mimeType = "application/vnd.android.package-archive",
-            onProgress = { received, total ->
-              val pct = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else 0
-              emitJsUpdateEvent(JSONObject().apply {
-                put("stage", "downloading")
-                put("percent", pct)
-                put("receivedBytes", received)
-                put("totalBytes", total)
-              })
-            }
-          )
-
-          emitJsUpdateEvent(JSONObject().apply {
-            put("stage", "ready")
-            put("percent", 100)
-            put("filePath", savedPath)
-            put("fileName", localFile.name)
-          })
-
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val granted = ContextCompat.checkSelfPermission(
+          this@MainActivity,
+          Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
           runOnUiThread {
-            launchApkInstaller(localFile)
+            try {
+              ActivityCompat.requestPermissions(
+                this@MainActivity,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                9101
+              )
+            } catch (_: Exception) {}
           }
-        } catch (ex: Exception) {
-          emitJsUpdateEvent(JSONObject().apply {
-            put("stage", "error")
-            put("error", ex.message ?: "Failed to download APK update.")
-          })
         }
-      }.start()
+      }
+
+      UpdateDownloadService.startOrResume(this@MainActivity, url, filename)
+    }
+
+    @JavascriptInterface
+    fun pauseUpdateDownload() {
+      UpdateDownloadService.requestPause(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun cancelUpdateDownload(url: String, filename: String) {
+      UpdateDownloadService.requestCancel(this@MainActivity, filename)
+    }
+
+    @JavascriptInterface
+    fun getUpdateDownloadState(url: String, filename: String): String {
+      return UpdateDownloadService.inspectStateJson(this@MainActivity, url, filename)
+    }
+
+    @JavascriptInterface
+    fun installDownloadedUpdate(filename: String): Boolean {
+      return UpdateDownloadService.launchApkInstallerByName(this@MainActivity, filename)
     }
 
     @JavascriptInterface

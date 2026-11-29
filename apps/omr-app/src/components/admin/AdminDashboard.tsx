@@ -1748,7 +1748,7 @@ export function AdminDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.4
+                                GenAlpha OMR v0.1.5
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.

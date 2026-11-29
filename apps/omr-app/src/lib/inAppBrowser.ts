@@ -6,6 +6,10 @@ export interface AndroidNativeBridge {
     openInAppBrowser: (url: string, title: string) => void;
     openExternalBrowser?: (url: string) => void;
     downloadAndInstallUpdate?: (url: string, filename: string) => void;
+    pauseUpdateDownload?: () => void;
+    cancelUpdateDownload?: (url: string, filename: string) => void;
+    getUpdateDownloadState?: (url: string, filename: string) => string;
+    installDownloadedUpdate?: (filename: string) => boolean;
     saveBase64ToDownloads: (filename: string, mimeType: string, base64Data: string) => string;
 }
 

@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.1.4";
+const BUNDLED_OMR_VERSION = "0.1.5";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 60975568,
-  "windows-exe": 7501539,
-  "windows-msi": 9355264,
+  android: 15844701,
+  "windows-exe": 6609433,
+  "windows-msi": 7987200,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.4: Bent & curved paper unbending (Viterbi outer-border + mid-grid banner Coons-patch flattening) with 'Sheet Flattened' review badge; native-resolution fiducial auto-snap inside CamScanner paper-edge manual crops; progressive column-coupled curved bubble-grid tracking; plus flattened-sheet QR priority decoding for arched sheets.";
+  "GenAlpha OMR v0.1.5: Dramatically smaller & faster Android APK (ARM-only + compressed native libraries), 4-stream parallel HTTP Range downloader with Pause/Resume/Cancel & speed/ETA on Android and Windows, Android ForegroundService + WakeLock so downloads keep running when the screen locks or app minimizes, plus automatic network-drop resume without losing progress.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
