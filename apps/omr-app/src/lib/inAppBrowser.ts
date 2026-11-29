@@ -5,6 +5,7 @@ import { getRuntimePlatformSync } from "./runtimePlatform";
 export interface AndroidNativeBridge {
     openInAppBrowser: (url: string, title: string) => void;
     openExternalBrowser?: (url: string) => void;
+    downloadAndInstallUpdate?: (url: string, filename: string) => void;
     saveBase64ToDownloads: (filename: string, mimeType: string, base64Data: string) => string;
 }
 

@@ -53,6 +53,7 @@ import {
     saveDocumentInSuite,
 } from "../inAppBrowser";
 import { getContrastInk, isLightHexColor, normalizeHexColor } from "../themeColors";
+import { computeOmrSheetScale } from "../../components/OmrSheetPreview";
 
 describe("Unified GenAlpha OMR Ecosystem v0.1.1", () => {
     beforeEach(() => {
@@ -226,6 +227,14 @@ describe("Unified GenAlpha OMR Ecosystem v0.1.1", () => {
         expect(getContrastInk("#ffd700")).toBe("#0f172a");
         expect(isLightHexColor("#141f52")).toBe(false);
         expect(getContrastInk("#141f52")).toBe("#ffffff");
+    });
+
+    it("computes responsive mobile downscaling for A4 OMR sheet previews", () => {
+        expect(computeOmrSheetScale(0)).toBe(1);
+        expect(computeOmrSheetScale(900)).toBe(1);
+        expect(computeOmrSheetScale(794)).toBe(1);
+        expect(computeOmrSheetScale(360)).toBeCloseTo(360 / 794, 4);
+        expect(computeOmrSheetScale(120)).toBe(0.32);
     });
 });
 

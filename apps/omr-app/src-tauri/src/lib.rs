@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::io::Write;
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -17,6 +19,19 @@ struct InAppDownloadEvent {
     file_name: String,
     path: String,
     success: bool,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UpdateDownloadProgressEvent {
+    stage: String,
+    percent: u8,
+    received_bytes: u64,
+    total_bytes: u64,
+    file_path: Option<String>,
+    file_name: Option<String>,
+    error: Option<String>,
 }
 
 fn sanitize_filename(raw: &str) -> String {
@@ -173,6 +188,134 @@ fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn download_and_install_update(
+    app: tauri::AppHandle,
+    url: String,
+    filename: Option<String>,
+) -> Result<String, String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let parsed: tauri::Url = url
+            .trim()
+            .parse()
+            .map_err(|e| format!("Invalid update URL: {e}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("Only http:// and https:// URLs can download updates.".into());
+        }
+
+        let _ = app.emit(
+            "omr://update-progress",
+            UpdateDownloadProgressEvent {
+                stage: "downloading".into(),
+                percent: 0,
+                received_bytes: 0,
+                total_bytes: 0,
+                file_path: None,
+                file_name: filename.clone(),
+                error: None,
+            },
+        );
+
+        let client = tauri_plugin_http::reqwest::Client::builder()
+            .redirect(tauri_plugin_http::reqwest::redirect::Policy::limited(8))
+            .user_agent("GenAlphaOMR-Updater/1.0")
+            .build()
+            .map_err(|e| format!("Failed to initialize updater HTTP client: {e}"))?;
+
+        let mut resp = client
+            .get(parsed.clone())
+            .send()
+            .await
+            .map_err(|e| format!("Failed to connect to update server: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Update server returned HTTP {}", resp.status()));
+        }
+
+        let final_url_name = resp
+            .url()
+            .path_segments()
+            .and_then(|s| s.last())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        let resolved_name = sanitize_filename(
+            filename
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(final_url_name.as_deref())
+                .unwrap_or("GenAlpha-OMR-Update.exe"),
+        );
+
+        let dir = resolve_suite_downloads_dir(&app)?;
+        let target_path = unique_target_path(&dir, &resolved_name);
+        let mut out_file = std::fs::File::create(&target_path)
+            .map_err(|e| format!("Failed to create installer file: {e}"))?;
+
+        let total_bytes = resp.content_length().unwrap_or(0);
+        let mut received_bytes: u64 = 0;
+        let mut last_percent: i16 = -1;
+
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("Update download interrupted: {e}"))?
+        {
+            out_file
+                .write_all(&chunk)
+                .map_err(|e| format!("Failed saving installer bytes: {e}"))?;
+            received_bytes += chunk.len() as u64;
+            let pct: u8 = if total_bytes > 0 {
+                ((received_bytes.saturating_mul(100)) / total_bytes).min(100) as u8
+            } else {
+                0
+            };
+            if i16::from(pct) != last_percent {
+                last_percent = i16::from(pct);
+                let _ = app.emit(
+                    "omr://update-progress",
+                    UpdateDownloadProgressEvent {
+                        stage: "downloading".into(),
+                        percent: pct,
+                        received_bytes,
+                        total_bytes,
+                        file_path: None,
+                        file_name: Some(resolved_name.clone()),
+                        error: None,
+                    },
+                );
+            }
+        }
+        out_file
+            .flush()
+            .map_err(|e| format!("Failed finalizing installer file: {e}"))?;
+
+        let path_str = target_path.to_string_lossy().to_string();
+        let _ = app.emit(
+            "omr://update-progress",
+            UpdateDownloadProgressEvent {
+                stage: "ready".into(),
+                percent: 100,
+                received_bytes,
+                total_bytes: if total_bytes > 0 { total_bytes } else { received_bytes },
+                file_path: Some(path_str.clone()),
+                file_name: Some(resolved_name.clone()),
+                error: None,
+            },
+        );
+
+        let _ = app.opener().open_path(&path_str, None::<&str>);
+        return Ok(path_str);
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, url, filename);
+        Err("USE_MOBILE_NATIVE_BRIDGE".to_string())
+    }
+}
+
+#[tauri::command]
 async fn open_in_app_browser(
     app: tauri::AppHandle,
     url: String,
@@ -208,19 +351,27 @@ async fn open_in_app_browser(
             r#"(function() {{
                 try {{
                     var fallbackUrl = {fallback_json};
+                    var paintFallbackCard = function() {{
+                        try {{
+                            var root = document.body || document.documentElement;
+                            if (!root) return;
+                            var existing = document.getElementById('ga-inapp-fallback-card');
+                            if (existing) return;
+                            var text = (document.body && document.body.innerText) ? document.body.innerText.trim() : '';
+                            if (!text) {{
+                                var banner = document.createElement('div');
+                                banner.id = 'ga-inapp-fallback-card';
+                                banner.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif;padding:24px;z-index:2147483647;';
+                                banner.innerHTML = '<div style="max-width:440px;text-align:center;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 10px 25px rgba(15,23,42,0.08);"><h3 style="margin:0 0 8px;font-size:16px;font-weight:800;color:#141f52;">Page Still Loading or Downloading</h3><p style="margin:0 0 16px;font-size:12px;color:#475569;line-height:1.5;">If this link triggered a file download or did not appear in-app, reload or open it in your system browser.</p><div style="display:flex;gap:8px;justify-content:center;"><button id="ga-reload-btn" style="padding:8px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#f1f5f9;font-weight:700;font-size:12px;cursor:pointer;">Reload</button><a href="' + fallbackUrl + '" target="_blank" rel="noopener" style="padding:8px 14px;border-radius:10px;background:#141f52;color:#fff;text-decoration:none;font-weight:700;font-size:12px;">Open External</a></div></div>';
+                                root.appendChild(banner);
+                                var btn = document.getElementById('ga-reload-btn');
+                                if (btn) btn.onclick = function() {{ window.location.reload(); }};
+                            }}
+                        }} catch (_e) {{}}
+                    }};
+                    setTimeout(paintFallbackCard, 3500);
                     window.addEventListener('DOMContentLoaded', function() {{
-                        setTimeout(function() {{
-                            try {{
-                                if (document.body && (!document.body.innerText || !document.body.innerText.trim())) {{
-                                    var banner = document.createElement('div');
-                                    banner.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif;padding:24px;z-index:2147483647;';
-                                    banner.innerHTML = '<div style="max-width:420px;text-align:center;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 10px 25px rgba(15,23,42,0.08);"><h3 style="margin:0 0 8px;font-size:16px;font-weight:800;color:#141f52;">Portal Still Loading or Unreachable</h3><p style="margin:0 0 16px;font-size:12px;color:#475569;line-height:1.5;">If this page does not appear, you can reload or open your dedicated portal directly in your system browser.</p><div style="display:flex;gap:8px;justify-content:center;"><button id="ga-reload-btn" style="padding:8px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#f1f5f9;font-weight:700;font-size:12px;cursor:pointer;">Reload</button><a href="' + fallbackUrl + '" target="_blank" rel="noopener" style="padding:8px 14px;border-radius:10px;background:#141f52;color:#fff;text-decoration:none;font-weight:700;font-size:12px;">Open External</a></div></div>';
-                                    document.body.appendChild(banner);
-                                    var btn = document.getElementById('ga-reload-btn');
-                                    if (btn) btn.onclick = function() {{ window.location.reload(); }};
-                                }}
-                            }} catch (_e) {{}}
-                        }}, 9000);
+                        setTimeout(paintFallbackCard, 3000);
                     }});
                 }} catch (_e) {{}}
             }})();"#,
@@ -235,7 +386,7 @@ async fn open_in_app_browser(
         .title(&window_title)
         .inner_size(1160.0, 800.0)
         .min_inner_size(420.0, 560.0)
-        .background_color(tauri::window::Color(248, 250, 252, 255))
+        .background_color(tauri::window::Color(255, 255, 255, 255))
         .initialization_script(&init_script)
         .visible(true)
         .center()
@@ -268,11 +419,27 @@ async fn open_in_app_browser(
                 let _ = app_for_dl.emit(
                     "omr://download-finished",
                     InAppDownloadEvent {
-                        file_name,
-                        path: resolved_path,
+                        file_name: file_name.clone(),
+                        path: resolved_path.clone(),
                         success,
                     },
                 );
+                if success && !resolved_path.is_empty() {
+                    let lower = resolved_path.to_lowercase();
+                    if lower.ends_with(".exe") || lower.ends_with(".msi") {
+                        let _ = app_for_dl.opener().open_path(&resolved_path, None::<&str>);
+                    }
+                    if let Some(browser_win) = app_for_dl.get_webview_window("inapp-browser") {
+                        let status_html = format!(
+                            "data:text/html;charset=utf-8,<html><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:%23f8fafc;font-family:system-ui,-apple-system,sans-serif;color:%230f172a;'><div style='max-width:460px;padding:28px;border-radius:20px;background:%23fff;border:1px solid %23e2e8f0;text-align:center;box-shadow:0 10px 25px rgba(15,23,42,0.08)'><h2 style='margin:0 0 8px;font-size:18px;color:%23141f52'>Download Complete</h2><p style='margin:0 0 12px;font-size:13px;color:%23475569'>Saved <strong>{}</strong> to your Downloads/GenAlphaOMR folder.</p><p style='margin:0;font-size:11px;color:%2364748b;word-break:break-all'>{}</p></div></body></html>",
+                            file_name.replace('&', "&amp;").replace('<', "&lt;"),
+                            resolved_path.replace('&', "&amp;").replace('<', "&lt;")
+                        );
+                        if let Ok(done_url) = tauri::Url::parse(&status_html) {
+                            let _ = browser_win.navigate(done_url);
+                        }
+                    }
+                }
                 true
             }
             _ => true,
@@ -337,7 +504,8 @@ pub fn run() {
             get_app_runtime_info,
             save_download_file,
             open_in_app_browser,
-            open_external_url
+            open_external_url,
+            download_and_install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running GenAlpha OMR application");

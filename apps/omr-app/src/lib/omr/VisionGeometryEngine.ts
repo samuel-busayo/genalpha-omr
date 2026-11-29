@@ -32,6 +32,7 @@ export interface SheetCorners {
 export type BubbleReadState = "filled" | "empty" | "double_filled" | "smudged" | "unreadable";
 export type ConfidenceCategory = "high" | "medium" | "low" | "problem";
 export type HeatmapColor = "green" | "amber" | "red";
+export type OmrEnhanceMode = "auto" | "no_shadow" | "high_contrast" | "original";
 
 export interface ConfidenceAssessment {
     category: ConfidenceCategory;
@@ -57,7 +58,7 @@ export interface FiducialDetectionResult {
     corners: SheetCorners | null;
     perspectiveScore: number;
     confidence: number;
-    detectionMethod?: "fiducials" | "boundary_assisted";
+    detectionMethod?: "fiducials" | "boundary_assisted" | "manual";
 }
 
 export interface ScannedBubbleScore {
@@ -313,7 +314,7 @@ export function measureLaplacianSharpness(
     const mean = sum / count;
     const variance = Math.max(0, sqSum / count - mean * mean);
     return {
-        isSharp: variance >= 32,
+        isSharp: variance >= 22,
         sharpnessScore: Number(variance.toFixed(1)),
     };
 }
@@ -726,9 +727,18 @@ function isBlobSolidOrientedSquare(
     height: number,
     invScale: number
 ): boolean {
-    const cxFull = blob.cx * invScale;
-    const cyFull = blob.cy * invScale;
     const sideFull = Math.max(8, Math.sqrt(blob.area) * invScale);
+    // Keep refinement radius tight (~0.67 * sideFull after 1.4x factor) so nearby page borders cannot pull the centroid
+    const refined = refineCentroidHighRes(
+        luma,
+        width,
+        height,
+        blob.cx * invScale,
+        blob.cy * invScale,
+        sideFull * 0.48
+    );
+    const cxFull = refined.x;
+    const cyFull = refined.y;
 
     const sampleClamped = (px: number, py: number): number => {
         const ix = Math.max(0, Math.min(width - 1, Math.round(px)));
@@ -746,22 +756,27 @@ function isBlobSolidOrientedSquare(
             sampleClamped(cxFull, cyFull - cOff)) /
         5;
 
-    // Outer white margin halo along the 4 diagonal directions (~0.85 * side from center)
-    const haloOff = sideFull * 0.85;
+    // Sample 8-direction surrounding halo (~0.80 * side from center) and use 75th percentile
+    // so an adjacent page frame or dark desk edge on 2 sides never lowers the local paper baseline
+    const haloOff = sideFull * 0.8;
     const haloSamples = [
         sampleClamped(cxFull + (-u.x - v.x) * haloOff, cyFull + (-u.y - v.y) * haloOff),
         sampleClamped(cxFull + (u.x - v.x) * haloOff, cyFull + (u.y - v.y) * haloOff),
         sampleClamped(cxFull + (u.x + v.x) * haloOff, cyFull + (u.y + v.y) * haloOff),
         sampleClamped(cxFull + (-u.x + v.x) * haloOff, cyFull + (-u.y + v.y) * haloOff),
+        sampleClamped(cxFull - u.x * haloOff * 1.1, cyFull - u.y * haloOff * 1.1),
+        sampleClamped(cxFull + u.x * haloOff * 1.1, cyFull + u.y * haloOff * 1.1),
+        sampleClamped(cxFull - v.x * haloOff * 1.1, cyFull - v.y * haloOff * 1.1),
+        sampleClamped(cxFull + v.x * haloOff * 1.1, cyFull + v.y * haloOff * 1.1),
     ].sort((a, b) => a - b);
-    const haloLuma = haloSamples[2]!;
+    const haloLuma = haloSamples[6]!;
     const contrast = haloLuma - centerLuma;
-    if (contrast < 25) return false;
+    if (contrast < 20) return false;
 
-    const cutoff = centerLuma + contrast * 0.5;
-    // Diagonal corners at ±0.42*side stay inside [-0.5s,+0.5s] of a square
-    // while sitting at 1.053*r (> r), outside any circular bubble fill
-    const diagOff = sideFull * 0.42;
+    const cutoff = centerLuma + contrast * 0.56;
+    // Diagonal corners at ±0.415*side stay strictly inside [-0.5s,+0.5s] of a printed square
+    // while landing strictly OUTSIDE (sqrt(2)*0.415*sqrt(pi) = 1.04*r > r) any equal-area circular bubble
+    const diagOff = sideFull * 0.415;
     const diagCorners = [
         sampleClamped(cxFull + (-u.x - v.x) * diagOff, cyFull + (-u.y - v.y) * diagOff),
         sampleClamped(cxFull + (u.x - v.x) * diagOff, cyFull + (u.y - v.y) * diagOff),
@@ -773,7 +788,11 @@ function isBlobSolidOrientedSquare(
     for (const val of diagCorners) {
         if (val <= cutoff) darkCorners++;
     }
-    return darkCorners >= 3;
+    if (darkCorners >= 3) return true;
+    // On low-res captures (e.g. 460px wide) where a 6mm fiducial is only ~11-15px across,
+    // JPEG quantization can soften 1-2 corners; a solid square still keeps fillRatio >= 0.86
+    // (an inscribed circle cannot exceed pi/4 = 0.785).
+    return sideFull <= 16 && blob.fillRatio >= 0.86 && darkCorners >= 2;
 }
 
 function pickBestQuadFromBlobs(
@@ -786,45 +805,68 @@ function pickBestQuadFromBlobs(
     invScale: number
 ): [CandidateBlob, CandidateBlob, CandidateBlob, CandidateBlob] | null {
     if (blobs.length < 4) return null;
-    const pickNearestCornerCandidates = (
+    const pickCornerPool = (
         tx: number,
         ty: number,
         qxMin: number,
         qxMax: number,
         qyMin: number,
         qyMax: number
-    ) =>
-        blobs
-            .filter((b) => b.cx >= qxMin && b.cx <= qxMax && b.cy >= qyMin && b.cy <= qyMax)
+    ) => {
+        const inQuad = blobs.filter(
+            (b) => b.cx >= qxMin && b.cx <= qxMax && b.cy >= qyMin && b.cy <= qyMax
+        );
+        const byNearest = [...inQuad]
             .sort((a, b) => Math.hypot(a.cx - tx, a.cy - ty) - Math.hypot(b.cx - tx, b.cy - ty))
+            .slice(0, 8);
+        // Also keep compact high-fill squares in case desk clutter sits closer to the raw image corner
+        const bySolidSquare = [...inQuad]
+            .filter((b) => b.fillRatio >= 0.72)
+            .sort(
+                (a, b) =>
+                    Math.hypot(a.cx - tx, a.cy - ty) -
+                    a.fillRatio * 65 -
+                    (Math.hypot(b.cx - tx, b.cy - ty) - b.fillRatio * 65)
+            )
             .slice(0, 6);
+        const merged: CandidateBlob[] = [];
+        const seen = new Set<CandidateBlob>();
+        for (const item of [...byNearest, ...bySolidSquare]) {
+            if (!seen.has(item)) {
+                seen.add(item);
+                merged.push(item);
+            }
+            if (merged.length >= 12) break;
+        }
+        return merged;
+    };
 
-    const tlPool = pickNearestCornerCandidates(0, 0, 0, W * 0.55, 0, H * 0.55);
-    const trPool = pickNearestCornerCandidates(W, 0, W * 0.45, W, 0, H * 0.55);
-    const blPool = pickNearestCornerCandidates(0, H, 0, W * 0.55, H * 0.45, H);
-    const brPool = pickNearestCornerCandidates(W, H, W * 0.45, W, H * 0.45, H);
+    const tlPool = pickCornerPool(0, 0, 0, W * 0.55, 0, H * 0.55);
+    const trPool = pickCornerPool(W, 0, W * 0.45, W, 0, H * 0.55);
+    const blPool = pickCornerPool(0, H, 0, W * 0.55, H * 0.45, H);
+    const brPool = pickCornerPool(W, H, W * 0.45, W, H * 0.45, H);
 
     if (!tlPool.length || !trPool.length || !blPool.length || !brPool.length) {
         return null;
     }
 
-    const A4_FIDUCIAL_RATIO = 190 / 277; // ~0.686
+    const A4_FIDUCIAL_RATIO = 186 / 273; // ~0.681
 
     let bestScore = -1;
     let bestQuad: [CandidateBlob, CandidateBlob, CandidateBlob, CandidateBlob] | null = null;
 
     for (const tl of tlPool) {
         for (const tr of trPool) {
-            if (tr === tl || tr.cx <= tl.cx + W * 0.25) continue;
+            if (tr === tl || tr.cx <= tl.cx + W * 0.22) continue;
             for (const bl of blPool) {
-                if (bl === tl || bl === tr || bl.cy <= tl.cy + H * 0.25) continue;
+                if (bl === tl || bl === tr || bl.cy <= tl.cy + H * 0.22) continue;
                 for (const br of brPool) {
                     if (
                         br === tl ||
                         br === tr ||
                         br === bl ||
-                        br.cx <= bl.cx + W * 0.25 ||
-                        br.cy <= tr.cy + H * 0.25
+                        br.cx <= bl.cx + W * 0.22 ||
+                        br.cy <= tr.cy + H * 0.22
                     ) {
                         continue;
                     }
@@ -832,15 +874,31 @@ function pickBestQuadFromBlobs(
                     const areas = [tl.area, tr.area, bl.area, br.area];
                     const minArea = Math.min(...areas);
                     const maxArea = Math.max(...areas);
-                    const areaConsistency = minArea / Math.max(1, maxArea);
-                    if (areaConsistency < 0.62) continue;
+                    const overallAreaRatio = minArea / Math.max(1, maxArea);
+                    // Allow strong perspective tilt (top fiducials smaller than bottom) while rejecting stray specks
+                    if (overallAreaRatio < 0.24) continue;
 
-                    // Printed fiducial squares share high, consistent rectangular fill ratios;
-                    // reject smaller circular answer bubbles mimicking an occluded corner square.
+                    const topPairAreaRatio =
+                        Math.min(tl.area, tr.area) / Math.max(1, tl.area, tr.area);
+                    const botPairAreaRatio =
+                        Math.min(bl.area, br.area) / Math.max(1, bl.area, br.area);
+                    const leftPairAreaRatio =
+                        Math.min(tl.area, bl.area) / Math.max(1, tl.area, bl.area);
+                    const rightPairAreaRatio =
+                        Math.min(tr.area, br.area) / Math.max(1, tr.area, br.area);
+                    // At least one opposite-edge axis (top/bottom or left/right) must have well-matched pair areas
+                    // (under pitch tilt TL~TR and BL~BR stay >=0.80, whereas replacing 1 missing corner with a bubble drops both axes)
+                    const pairConsistency = Math.max(
+                        Math.min(topPairAreaRatio, botPairAreaRatio),
+                        Math.min(leftPairAreaRatio, rightPairAreaRatio)
+                    );
+                    if (pairConsistency < 0.68) continue;
+
+                    // Printed fiducial squares stay solidly filled even under 15-20 deg rotation
                     const fills = [tl.fillRatio, tr.fillRatio, bl.fillRatio, br.fillRatio];
                     const minFill = Math.min(...fills);
                     const maxFill = Math.max(...fills);
-                    if (minFill < 0.68 || minFill < maxFill * 0.84) {
+                    if (minFill < 0.56 || minFill < maxFill * 0.68) {
                         continue;
                     }
 
@@ -857,7 +915,7 @@ function pickBestQuadFromBlobs(
                             tl.cx * bl.cy
                         );
                     const coverage = quadArea / (W * H);
-                    if (coverage < 0.16) continue;
+                    if (coverage < 0.12) continue;
 
                     const topW = Math.hypot(tr.cx - tl.cx, tr.cy - tl.cy);
                     const botW = Math.hypot(br.cx - bl.cx, br.cy - bl.cy);
@@ -869,26 +927,48 @@ function pickBestQuadFromBlobs(
                         0.5 *
                         (Math.min(topW, botW) / Math.max(1, topW, botW) +
                             Math.min(leftH, rightH) / Math.max(1, leftH, rightH));
-                    if (parallelScore < 0.72) continue;
+                    if (parallelScore < 0.62) continue;
+
+                    // Projective area consistency: foreshortened top edge naturally shrinks top fiducial area by ~(topW/botW)^2.2
+                    const expectedTbRatio = Math.pow(topW / Math.max(1, botW), 2.2);
+                    const actualTbRatio =
+                        ((tl.area + tr.area) * 0.5) / Math.max(1, (bl.area + br.area) * 0.5);
+                    const projTbConsistency =
+                        Math.min(actualTbRatio, expectedTbRatio) /
+                        Math.max(1e-4, actualTbRatio, expectedTbRatio);
+
+                    const expectedLrRatio = Math.pow(leftH / Math.max(1, rightH), 2.2);
+                    const actualLrRatio =
+                        ((tl.area + bl.area) * 0.5) / Math.max(1, (tr.area + br.area) * 0.5);
+                    const projLrConsistency =
+                        Math.min(actualLrRatio, expectedLrRatio) /
+                        Math.max(1e-4, actualLrRatio, expectedLrRatio);
+
+                    if (projTbConsistency < 0.36 || projLrConsistency < 0.36) continue;
+                    const areaConsistency =
+                        0.5 * pairConsistency + 0.5 * Math.min(projTbConsistency, projLrConsistency);
 
                     const diag1 = Math.hypot(br.cx - tl.cx, br.cy - tl.cy);
                     const diag2 = Math.hypot(bl.cx - tr.cx, bl.cy - tr.cy);
                     const diagScore = Math.min(diag1, diag2) / Math.max(1, diag1, diag2);
 
                     const aspect = avgW / Math.max(1, avgH);
-                    const portraitFit = 1 - Math.min(1, Math.abs(aspect - A4_FIDUCIAL_RATIO) / 0.55);
-                    const landscapeFit = 1 - Math.min(1, Math.abs(aspect - 1 / A4_FIDUCIAL_RATIO) / 0.55);
+                    const portraitFit = 1 - Math.min(1, Math.abs(aspect - A4_FIDUCIAL_RATIO) / 0.58);
+                    const landscapeFit = 1 - Math.min(1, Math.abs(aspect - 1 / A4_FIDUCIAL_RATIO) / 0.58);
                     const aspectFit = Math.max(portraitFit, landscapeFit);
-                    if (aspectFit < 0.25) continue;
+                    if (aspectFit < 0.22) continue;
 
-                    // Reject quads where any selected corner is circular (such as a large shaded bubble)
-                    const uVec = { x: (tr.cx - tl.cx) / Math.max(1, topW), y: (tr.cy - tl.cy) / Math.max(1, topW) };
-                    const vVec = { x: (bl.cx - tl.cx) / Math.max(1, leftH), y: (bl.cy - tl.cy) / Math.max(1, leftH) };
+                    // Reject quads where any selected corner is circular (such as a large shaded bubble),
+                    // using each corner's own local sheet edge directions so perspective shear never skews BR/TR diagonals
+                    const uTop = { x: (tr.cx - tl.cx) / Math.max(1, topW), y: (tr.cy - tl.cy) / Math.max(1, topW) };
+                    const uBot = { x: (br.cx - bl.cx) / Math.max(1, botW), y: (br.cy - bl.cy) / Math.max(1, botW) };
+                    const vLeft = { x: (bl.cx - tl.cx) / Math.max(1, leftH), y: (bl.cy - tl.cy) / Math.max(1, leftH) };
+                    const vRight = { x: (br.cx - tr.cx) / Math.max(1, rightH), y: (br.cy - tr.cy) / Math.max(1, rightH) };
                     if (
-                        !isBlobSolidOrientedSquare(tl, uVec, vVec, luma, fullWidth, fullHeight, invScale) ||
-                        !isBlobSolidOrientedSquare(tr, uVec, vVec, luma, fullWidth, fullHeight, invScale) ||
-                        !isBlobSolidOrientedSquare(br, uVec, vVec, luma, fullWidth, fullHeight, invScale) ||
-                        !isBlobSolidOrientedSquare(bl, uVec, vVec, luma, fullWidth, fullHeight, invScale)
+                        !isBlobSolidOrientedSquare(tl, uTop, vLeft, luma, fullWidth, fullHeight, invScale) ||
+                        !isBlobSolidOrientedSquare(tr, uTop, vRight, luma, fullWidth, fullHeight, invScale) ||
+                        !isBlobSolidOrientedSquare(br, uBot, vRight, luma, fullWidth, fullHeight, invScale) ||
+                        !isBlobSolidOrientedSquare(bl, uBot, vLeft, luma, fullWidth, fullHeight, invScale)
                     ) {
                         continue;
                     }
@@ -897,12 +977,12 @@ function pickBestQuadFromBlobs(
                         (tl.fillRatio + tr.fillRatio + bl.fillRatio + br.fillRatio) / 4;
 
                     const totalScore =
-                        coverage * 2.2 +
-                        areaConsistency * 1.4 +
-                        parallelScore * 1.5 +
+                        coverage * 2.3 +
+                        areaConsistency * 1.45 +
+                        parallelScore * 1.35 +
                         diagScore * 1.0 +
-                        aspectFit * 1.3 +
-                        fillMean * 0.6;
+                        aspectFit * 1.35 +
+                        fillMean * 0.75;
 
                     if (totalScore > bestScore) {
                         bestScore = totalScore;
@@ -948,7 +1028,7 @@ export function detectSheetFiducials(
         const estRadius =
             Math.max(...bestQuad.map((b) => Math.max(b.maxX - b.minX, b.maxY - b.minY))) *
             invScale *
-            0.65;
+            0.52;
 
         const refined: SheetCorners = {
             topLeft: refineCentroidHighRes(luma, width, height, bestQuad[0].cx * invScale, bestQuad[0].cy * invScale, estRadius),
@@ -1353,7 +1433,8 @@ function smoothChannelWithLumaRef(
 export function removeShadowsAndCorrectIllumination(
     warpedRgba: Uint8ClampedArray,
     width: number,
-    height: number
+    height: number,
+    mode: OmrEnhanceMode = "auto"
 ): {
     correctedLuma: Uint8Array;
     correctedInkLuma: Uint8Array;
@@ -1361,7 +1442,38 @@ export function removeShadowsAndCorrectIllumination(
     shadowCorrected: boolean;
 } {
     const rawLuma = rgbaToLuma(warpedRgba, width, height);
-    const blockSize = Math.max(16, Math.round(Math.min(width, height) / 72)); // ~18px (3mm at 6px/mm)
+    const total = width * height;
+
+    if (mode === "original") {
+        const correctedLuma = new Uint8Array(rawLuma);
+        const correctedInkLuma = new Uint8Array(total);
+        const correctedRgba = new Uint8ClampedArray(warpedRgba);
+        for (let i = 0; i < total; i++) {
+            const p = i * 4;
+            const r = warpedRgba[p]!;
+            const g = warpedRgba[p + 1]!;
+            const b = warpedRgba[p + 2]!;
+            const minC = Math.min(r, g, b);
+            const chroma = Math.max(r, g, b) - minC;
+            const lum = rawLuma[i]!;
+            if (chroma > 24) {
+                const w = Math.min(1, (chroma - 24) / 36);
+                const colored = Math.min(lum, Math.round(minC * 0.85 + lum * 0.15));
+                correctedInkLuma[i] = Math.round(lum * (1 - w) + colored * w);
+            } else {
+                correctedInkLuma[i] = lum;
+            }
+        }
+        return {
+            correctedLuma,
+            correctedInkLuma,
+            correctedRgba,
+            shadowCorrected: false,
+        };
+    }
+
+    // Keep blockSize >= 18px (~3mm) even in no_shadow mode so shaded bubbles (~25px dia) never become the local background
+    const blockSize = Math.max(18, Math.round(Math.min(width, height) / 72)); // ~18px (3mm at 6px/mm)
     const gw = Math.max(2, Math.ceil(width / blockSize));
     const gh = Math.max(2, Math.ceil(height / blockSize));
     const grid = new Float32Array(gw * gh);
@@ -1435,6 +1547,7 @@ export function removeShadowsAndCorrectIllumination(
 
     // 2. Bridge narrow dark printed stripes & apply edge-preserving bilateral smooth
     // Compute bridged-luma scalar grid matching original luma path exactly
+    const bridgeGap = mode === "no_shadow" ? 36 : 45;
     const bridged = new Float32Array(grid);
     for (let gy = 0; gy < gh; gy++) {
         for (let gx = 0; gx < gw; gx++) {
@@ -1444,7 +1557,7 @@ export function removeShadowsAndCorrectIllumination(
             const u = gy > 1 ? grid[(gy - 2) * gw + gx]! : 0;
             const d = gy + 2 < gh ? grid[(gy + 2) * gw + gx]! : 0;
             const oppBright = Math.max(Math.min(l, r), Math.min(u, d));
-            if (oppBright - c > 45) {
+            if (oppBright - c > bridgeGap) {
                 bridged[gy * gw + gx] = oppBright;
             }
         }
@@ -1479,11 +1592,10 @@ export function removeShadowsAndCorrectIllumination(
     const smoothG = smoothChannelWithLumaRef(gridG, grid, bridged, gw, gh);
     const smoothB = smoothChannelWithLumaRef(gridB, grid, bridged, gw, gh);
 
-    const total = width * height;
     const correctedLuma = new Uint8Array(total);
     const correctedInkLuma = new Uint8Array(total);
     const correctedRgba = new Uint8ClampedArray(total * 4);
-    const targetPaper = 248;
+    const targetPaper = mode === "auto" ? 248 : 252;
 
     // 3. Divide out spatial shadow field + subtle crispness boost + colored-ink sensitivity
     for (let y = 0; y < height; y++) {
@@ -1529,13 +1641,30 @@ export function removeShadowsAndCorrectIllumination(
 
             const idx = pixRow + x;
             const normalized = Math.min(255, Math.round((rawLuma[idx]! * targetPaper) / bg));
-            // Flatten bright paper variation above 232 while preserving mid-gray hint letters (>178) cleanly
-            const enhanced =
-                normalized >= 232
-                    ? Math.min(255, 240 + Math.round(((normalized - 232) / 23) * 15))
-                    : normalized < 155
-                        ? Math.max(0, Math.round(normalized * 0.9))
-                        : normalized;
+            let enhanced: number;
+            if (mode === "high_contrast") {
+                enhanced =
+                    normalized >= 218
+                        ? Math.min(255, 248 + Math.round(((normalized - 218) / 37) * 7))
+                        : normalized <= 178
+                            ? Math.max(0, Math.round((normalized - 32) * 1.05))
+                            : normalized;
+            } else if (mode === "no_shadow") {
+                enhanced =
+                    normalized >= 220
+                        ? Math.min(255, 246 + Math.round(((normalized - 220) / 35) * 9))
+                        : normalized < 165
+                            ? Math.max(0, Math.round(normalized * 0.86))
+                            : normalized;
+            } else {
+                // Default "auto": flatten bright paper variation above 232 while preserving mid-gray hint letters (>178)
+                enhanced =
+                    normalized >= 232
+                        ? Math.min(255, 240 + Math.round(((normalized - 232) / 23) * 15))
+                        : normalized < 155
+                            ? Math.max(0, Math.round(normalized * 0.9))
+                            : normalized;
+            }
 
             correctedLuma[idx] = enhanced;
             const p = idx * 4;
@@ -1565,7 +1694,7 @@ export function removeShadowsAndCorrectIllumination(
         correctedLuma,
         correctedInkLuma,
         correctedRgba,
-        shadowCorrected: maxBg - minBg > 24 || minBg < 210,
+        shadowCorrected: maxBg - minBg > 24 || minBg < 210 || mode !== "auto",
     };
 }
 
@@ -1780,7 +1909,86 @@ export function warpRegionMmFromSource(
 }
 
 /**
- * Canonical header QR box coordinates (exact match to omr-sheet-pdf.ts top-right manifest box).
+ * Canonical crop around the v2 31x31mm Unified Center Master QR (x=89.5..120.5, y=infoY+1.8..infoY+32.8),
+ * preserving clean white quiet zones while excluding the dark caption bar underneath.
+ */
+export function extractUnifiedQrCropFromCanonical(
+    warpedRgba: Uint8ClampedArray,
+    infoYMm = 52.9,
+    rotate180 = false
+): ImageCropBuffer {
+    const baseX = 86.8;
+    const baseY = infoYMm + 0.3;
+    const wMm = 36.4;
+    const hMm = 33.3;
+    const xMm = rotate180 ? A4_WIDTH_MM - (baseX + wMm) : baseX;
+    const yMm = rotate180 ? A4_HEIGHT_MM - (baseY + hMm) : baseY;
+    return cropCanonicalRegionMm(warpedRgba, xMm, yMm, wMm, hMm, rotate180);
+}
+
+/**
+ * Direct-from-source high-resolution crops around the v2 31x31mm Unified Center Master QR,
+ * sweeping candidate header heights cleanly for single-pass Exam + Student QR decoding.
+ */
+export function extractUnifiedQrCropsFromSource(
+    srcRgba: Uint8ClampedArray,
+    srcWidth: number,
+    srcHeight: number,
+    mmToSrcH: Float64Array,
+    candidateInfoYs: number[],
+    rotate180 = false
+): ImageCropBuffer[] {
+    return candidateInfoYs.map((infoY) => {
+        const baseX = 86.8;
+        const baseY = infoY + 0.3;
+        const wMm = 36.4;
+        const hMm = 33.3;
+        const xMm = rotate180 ? A4_WIDTH_MM - (baseX + wMm) : baseX;
+        const yMm = rotate180 ? A4_HEIGHT_MM - (baseY + hMm) : baseY;
+        return warpRegionMmFromSource(srcRgba, srcWidth, srcHeight, mmToSrcH, {
+            xMm,
+            yMm,
+            wMm,
+            hMm,
+            pxPerMm: 11,
+            rotate180,
+            quietZonePx: 24,
+            normalizeContrast: true,
+        });
+    });
+}
+
+/**
+ * Wide upper-sheet crop (x=18..192, y=14..104mm) used as a last-resort fallback sweep
+ * if a QR code was printed outside expected header/info Y coordinates.
+ */
+export function extractUpperSheetWideCropFromSource(
+    srcRgba: Uint8ClampedArray,
+    srcWidth: number,
+    srcHeight: number,
+    mmToSrcH: Float64Array,
+    rotate180 = false
+): ImageCropBuffer {
+    const baseX = 18;
+    const baseY = 14;
+    const wMm = 174;
+    const hMm = 90;
+    const xMm = rotate180 ? A4_WIDTH_MM - (baseX + wMm) : baseX;
+    const yMm = rotate180 ? A4_HEIGHT_MM - (baseY + hMm) : baseY;
+    return warpRegionMmFromSource(srcRgba, srcWidth, srcHeight, mmToSrcH, {
+        xMm,
+        yMm,
+        wMm,
+        hMm,
+        pxPerMm: 5,
+        rotate180,
+        quietZonePx: 16,
+        normalizeContrast: true,
+    });
+}
+
+/**
+ * Canonical header QR box coordinates (exact match to legacy v1 omr-sheet-pdf.ts top-right manifest box).
  */
 export function extractQrCropsFromCanonical(warpedRgba: Uint8ClampedArray): {
     normal: ImageCropBuffer;

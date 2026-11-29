@@ -27,6 +27,7 @@ import {
     setCachedPortalData,
 } from "../../lib/portalCache";
 import { InAppDocumentViewer, type InAppPdfPreviewPayload } from "../InAppDocumentViewer";
+import { triggerAppUpdateCheck } from "../UpdateChecker";
 import { UnifiedShellLayout, type ShellNavItem } from "../portal/UnifiedShellLayout";
 import { CurriculumSubjectsPanel } from "./CurriculumSubjectsPanel";
 import { ExamStudioPanel } from "./ExamStudioPanel";
@@ -1740,6 +1741,28 @@ export function AdminDashboard({
                             Save School Info &amp; Branding
                         </button>
                     </form>
+
+                    <div className="rounded-3xl bg-white border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-w-3xl">
+                        <div className="space-y-1">
+                            <p className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                                Application Version
+                            </p>
+                            <p className="text-sm font-black text-slate-900">
+                                GenAlpha OMR v0.1.3
+                            </p>
+                            <p className="text-xs text-slate-500 font-medium">
+                                Check for newer desktop or Android releases directly without signing out.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => triggerAppUpdateCheck()}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-xs font-black text-slate-800 shrink-0"
+                        >
+                            <Download className="h-3.5 w-3.5 text-primary" />
+                            Check for Updates
+                        </button>
+                    </div>
                 </div>
             )}
 

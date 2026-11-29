@@ -480,7 +480,7 @@ export function WelcomeGateway({
             <footer className="max-w-3xl w-full mx-auto pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-400 shrink-0">
                 <span className="flex items-center gap-1.5 font-medium">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                    GenAlpha OMR v0.1.2
+                    GenAlpha OMR v0.1.3
                 </span>
                 <button
                     type="button"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     Camera,
+    Crop,
     Flashlight,
     FlashlightOff,
     ImagePlus,
@@ -20,6 +21,7 @@ import type {
     LiveFrameProbeResult,
     ProcessedOmrSheetResult,
 } from "../lib/omr/OmrVisionPipeline";
+import type { OmrEnhanceMode, SheetCorners } from "../lib/omr/VisionGeometryEngine";
 import type {
     VisionWorkerRequest,
     VisionWorkerResponse,
@@ -34,6 +36,7 @@ import {
     pickPreferredCameraId,
     saveCameraPreference,
 } from "../lib/cameraDevices";
+import { CropSourceFrame, OmrCornerCropModal } from "./OmrCornerCropModal";
 
 interface ScannerCameraProps {
     expectedExam: ExpectedExamHint;
@@ -61,6 +64,8 @@ type WorkerCallPayload =
         height: number;
         expectedExam?: ExpectedExamHint;
         forceProcess?: boolean;
+        manualCorners?: SheetCorners;
+        enhanceMode?: OmrEnhanceMode;
     };
 
 export function ScannerCamera({
@@ -121,6 +126,14 @@ export function ScannerCamera({
     const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
     const [zoomValue, setZoomValue] = useState(1);
     const [autoMode, setAutoMode] = useState(autoCaptureEnabled);
+    const [cropMode, setCropMode] = useState(false);
+    const [cropModal, setCropModal] = useState<{
+        frame: CropSourceFrame;
+        initialCorners?: SheetCorners | null;
+        subtitle?: string;
+    } | null>(null);
+    const cropModalOpenRef = useRef(false);
+    cropModalOpenRef.current = Boolean(cropModal);
     const [focusCapabilities, setFocusCapabilities] = useState<{
         hasContinuousAf: boolean;
         hasContinuousAe: boolean;
@@ -300,8 +313,16 @@ export function ScannerCamera({
     const submitFrameToVisionWorker = useCallback(
         async (
             frame: { buffer: Uint8ClampedArray; width: number; height: number },
-            forceProcess: boolean
+            forceProcess: boolean,
+            opts?: {
+                manualCorners?: SheetCorners;
+                enhanceMode?: OmrEnhanceMode;
+                allowCropRescue?: boolean;
+            }
         ) => {
+            const rescueCopy = opts?.allowCropRescue
+                ? new Uint8ClampedArray(frame.buffer)
+                : null;
             const res = await callWorker(
                 {
                     type: "PROCESS_SHEET",
@@ -310,6 +331,8 @@ export function ScannerCamera({
                     height: frame.height,
                     expectedExam,
                     forceProcess,
+                    ...(opts?.manualCorners ? { manualCorners: opts.manualCorners } : {}),
+                    ...(opts?.enhanceMode ? { enhanceMode: opts.enhanceMode } : {}),
                 },
                 [frame.buffer.buffer as ArrayBuffer]
             );
@@ -322,10 +345,42 @@ export function ScannerCamera({
 
             if (!res.payload.ok) {
                 stableFramesRef.current = 0;
-                setStatusBanner(res.payload.reason);
+                if (rescueCopy) {
+                    setCropModal({
+                        frame: {
+                            rgba: rescueCopy,
+                            width: frame.width,
+                            height: frame.height,
+                        },
+                        initialCorners: res.payload.corners,
+                        subtitle:
+                            "Auto-lock missed a corner — place each green circle on the 4 black corner boxes.",
+                    });
+                } else {
+                    setStatusBanner(res.payload.reason);
+                }
                 return;
             }
 
+            if (
+                rescueCopy &&
+                !opts?.manualCorners &&
+                res.payload.sheetMismatchKind === "MISSING_SHEET_CODE"
+            ) {
+                setCropModal({
+                    frame: {
+                        rgba: rescueCopy,
+                        width: frame.width,
+                        height: frame.height,
+                    },
+                    initialCorners: res.payload.corners,
+                    subtitle:
+                        "Sheet QR code was unclear — verify the 4 corner boxes or try No Shadow / High Contrast.",
+                });
+                return;
+            }
+
+            setCropModal(null);
             if (res.payload.qrExamMismatch) {
                 playWrongSheetBuzz();
             } else {
@@ -337,19 +392,23 @@ export function ScannerCamera({
     );
 
     const captureAndProcessFrame = useCallback(
-        async (forceProcess = false) => {
+        async (forceProcess = false, openCropFirst = false) => {
             const video = videoRef.current;
             if (!video || video.readyState < 2 || processingLockRef.current) return;
 
             processingLockRef.current = true;
             setIsProcessing(true);
-            setStatusBanner("Reading answer sheet...");
+            setStatusBanner(
+                openCropFirst || (forceProcess && cropMode)
+                    ? "Capturing frame for crop..."
+                    : "Reading answer sheet..."
+            );
 
             let stillBitmap: ImageBitmap | null = null;
             try {
                 const vw = video.videoWidth;
                 const vh = video.videoHeight;
-                if (forceProcess) {
+                if (forceProcess || openCropFirst) {
                     stillBitmap = await captureHighResStillIfAvailable(vw, vh);
                 }
 
@@ -357,7 +416,46 @@ export function ScannerCamera({
                     ? extractScaledRgba(stillBitmap, stillBitmap.width, stillBitmap.height, 2200)
                     : extractScaledRgba(video, vw, vh, 2400);
 
-                await submitFrameToVisionWorker(frame, forceProcess);
+                if (openCropFirst || (forceProcess && cropMode)) {
+                    let scaledInitialCorners: SheetCorners | null = null;
+                    if (probeState?.corners && vw > 0 && vh > 0) {
+                        const sx = frame.width / vw;
+                        const sy = frame.height / vh;
+                        scaledInitialCorners = {
+                            topLeft: {
+                                x: probeState.corners.topLeft.x * sx,
+                                y: probeState.corners.topLeft.y * sy,
+                            },
+                            topRight: {
+                                x: probeState.corners.topRight.x * sx,
+                                y: probeState.corners.topRight.y * sy,
+                            },
+                            bottomRight: {
+                                x: probeState.corners.bottomRight.x * sx,
+                                y: probeState.corners.bottomRight.y * sy,
+                            },
+                            bottomLeft: {
+                                x: probeState.corners.bottomLeft.x * sx,
+                                y: probeState.corners.bottomLeft.y * sy,
+                            },
+                        };
+                    }
+                    setCropModal({
+                        frame: {
+                            rgba: frame.buffer,
+                            width: frame.width,
+                            height: frame.height,
+                        },
+                        initialCorners: scaledInitialCorners,
+                        subtitle:
+                            "Place each green circle on the 4 black corner boxes, pick an enhancement filter, and tap Dewarp & Grade.",
+                    });
+                    return;
+                }
+
+                await submitFrameToVisionWorker(frame, forceProcess, {
+                    allowCropRescue: forceProcess,
+                });
             } catch (err: any) {
                 setStatusBanner(err?.message || "Failed to analyze OMR frame.");
             } finally {
@@ -370,9 +468,39 @@ export function ScannerCamera({
         },
         [
             captureHighResStillIfAvailable,
+            cropMode,
             extractScaledRgba,
+            probeState,
             submitFrameToVisionWorker,
         ]
+    );
+
+    const handleConfirmManualCrop = useCallback(
+        async (res: {
+            frame: CropSourceFrame;
+            corners: SheetCorners;
+            enhanceMode: OmrEnhanceMode;
+        }) => {
+            if (processingLockRef.current) return;
+            processingLockRef.current = true;
+            setIsProcessing(true);
+            try {
+                const copy = new Uint8ClampedArray(res.frame.rgba);
+                await submitFrameToVisionWorker(
+                    { buffer: copy, width: res.frame.width, height: res.frame.height },
+                    true,
+                    {
+                        manualCorners: res.corners,
+                        enhanceMode: res.enhanceMode,
+                        allowCropRescue: false,
+                    }
+                );
+            } finally {
+                processingLockRef.current = false;
+                setIsProcessing(false);
+            }
+        },
+        [submitFrameToVisionWorker]
     );
 
     // Worker initialization lifecycle (kept alive across camera switches)
@@ -625,7 +753,13 @@ export function ScannerCamera({
 
         probeTimerRef.current = window.setInterval(async () => {
             const video = videoRef.current;
-            if (!video || video.readyState < 2 || processingLockRef.current || isProbing) {
+            if (
+                !video ||
+                video.readyState < 2 ||
+                processingLockRef.current ||
+                cropModalOpenRef.current ||
+                isProbing
+            ) {
                 return;
             }
 
@@ -706,11 +840,13 @@ export function ScannerCamera({
                 } else if (mappedProbe.readyForAutoCapture) {
                     stableFramesRef.current += 1;
                     setStatusBanner(
-                        autoMode
-                            ? `Sheet ready (${Math.min(3, stableFramesRef.current)}/3) — capturing...`
-                            : "Sheet looks clear — click Scan & Grade"
+                        autoMode && !cropMode
+                            ? `Sheet ready (${Math.min(2, stableFramesRef.current)}/2) — capturing...`
+                            : cropMode
+                                ? "Sheet locked — click Capture & Crop"
+                                : "Sheet looks clear — click Scan & Grade"
                     );
-                    if (autoMode && stableFramesRef.current >= 3) {
+                    if (autoMode && !cropMode && stableFramesRef.current >= 2) {
                         stableFramesRef.current = 0;
                         await captureAndProcessFrame(false);
                     }
@@ -737,6 +873,7 @@ export function ScannerCamera({
         cameraError,
         cameraReady,
         captureAndProcessFrame,
+        cropMode,
         drawOverlayCorners,
         torchSupported,
     ]);
@@ -934,17 +1071,30 @@ export function ScannerCamera({
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => setCropMode((v) => !v)}
+                        title="Toggle CamScanner-style manual 4-corner crop & filter step before grading"
+                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${cropMode
+                            ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/50"
+                            : "bg-white/10 text-slate-300 border-white/15"
+                            }`}
+                    >
+                        <Crop className="h-3 w-3" />
+                        <span>Crop {cropMode ? "ON" : "OFF"}</span>
+                    </button>
+
                     <button
                         type="button"
                         onClick={() => setAutoMode((v) => !v)}
-                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${autoMode
+                        className={`h-8 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 border ${autoMode && !cropMode
                             ? "bg-emerald-600/20 text-emerald-300 border-emerald-500/40"
                             : "bg-white/10 text-slate-300 border-white/15"
                             }`}
                     >
                         <Sparkles className="h-3 w-3" />
-                        Auto {autoMode ? "ON" : "OFF"}
+                        Auto {autoMode && !cropMode ? "ON" : "OFF"}
                     </button>
 
                     {torchSupported && (
@@ -1247,6 +1397,17 @@ export function ScannerCamera({
                     <button
                         type="button"
                         disabled={isProcessing || !cameraReady}
+                        onClick={() => captureAndProcessFrame(true, true)}
+                        title="Capture photo and adjust 4 corners + enhancement filters"
+                        className="h-10 sm:h-11 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-xs font-black flex items-center gap-1.5 disabled:opacity-45 shrink-0"
+                    >
+                        <Crop className="h-4 w-4" />
+                        <span className="hidden sm:inline">Crop</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={isProcessing || !cameraReady}
                         onClick={() => captureAndProcessFrame(true)}
                         className={`flex-1 max-w-[260px] h-10 sm:h-11 rounded-2xl text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45 shadow-lg active:scale-95 transition-all ${probeState?.readyForAutoCapture
                             ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/60"
@@ -1257,9 +1418,11 @@ export function ScannerCamera({
                         <span>
                             {isProcessing
                                 ? "Grading Sheet..."
-                                : isDesktop
-                                    ? "Scan & Grade (Space)"
-                                    : "Scan & Grade"}
+                                : cropMode
+                                    ? "Capture & Crop"
+                                    : isDesktop
+                                        ? "Scan & Grade (Space)"
+                                        : "Scan & Grade"}
                         </span>
                     </button>
                 </div>
@@ -1267,13 +1430,33 @@ export function ScannerCamera({
         </div>
     );
 
+    const cropOverlay = cropModal ? (
+        <OmrCornerCropModal
+            initialFrame={cropModal.frame}
+            initialCorners={cropModal.initialCorners}
+            title={`Crop & Adjust • ${expectedExam.examCode}`}
+            subtitle={cropModal.subtitle}
+            busy={isProcessing}
+            onConfirm={handleConfirmManualCrop}
+            onCancel={() => setCropModal(null)}
+        />
+    ) : null;
+
     if (isDesktopModal && !isMaximized) {
         return (
-            <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-                {scannerDialog}
-            </div>
+            <>
+                <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+                    {scannerDialog}
+                </div>
+                {cropOverlay}
+            </>
         );
     }
 
-    return scannerDialog;
+    return (
+        <>
+            {scannerDialog}
+            {cropOverlay}
+        </>
+    );
 }

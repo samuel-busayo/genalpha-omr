@@ -3,6 +3,7 @@ import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 import wasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
 import {
     OmrSheetQrMetadata,
+    computeShortExamFingerprint,
     decodeCode128Scanline,
     decodeOmrSheetQrPayload,
     isValidStudentSheetBarcode,
@@ -14,6 +15,7 @@ import {
     LightingReport,
     OMR_CANONICAL_HEIGHT_PX,
     OMR_CANONICAL_WIDTH_PX,
+    OmrEnhanceMode,
     ScannedQuestionReading,
     SheetCorners,
     computeBarcodeMidbandLuma,
@@ -25,8 +27,12 @@ import {
     extractSheetBubblesFromWarpedLuma,
     extractStudentBarcodeCrop,
     extractStudentBarcodeCropFromSource,
+    extractUnifiedQrCropFromCanonical,
+    extractUnifiedQrCropsFromSource,
+    extractUpperSheetWideCropFromSource,
     lightingAnalyzer,
     measureLaplacianSharpness,
+    perspectiveCorrectionService,
     removeShadowsAndCorrectIllumination,
     resolveLayoutSpec,
     rgbaToLuma,
@@ -124,7 +130,10 @@ function decodeQrWithJsQr(crop: ImageCropBuffer): OmrSheetQrMetadata | null {
     return null;
 }
 
-async function decodeQrWithZxing(crop: ImageCropBuffer): Promise<OmrSheetQrMetadata | null> {
+async function decodeQrWithZxing(
+    crop: ImageCropBuffer,
+    allowDownscale = false
+): Promise<OmrSheetQrMetadata | null> {
     try {
         await ensureZxingReady();
         const img = cropToImageData(crop);
@@ -134,7 +143,7 @@ async function decodeQrWithZxing(crop: ImageCropBuffer): Promise<OmrSheetQrMetad
             tryRotate: true,
             tryInvert: true,
             tryDenoise: true,
-            tryDownscale: false,
+            tryDownscale: allowDownscale,
             maxNumberOfSymbols: 1,
         });
         for (const r of results) {
@@ -270,6 +279,10 @@ export interface ProcessOmrFrameInput {
     expectedExam?: ExpectedExamHint;
     /** Skip soft-blur / lighting early abort when user triggers explicit capture */
     forceProcess?: boolean;
+    /** User-adjusted 4 fiducial corners (from CamScanner-style crop modal) bypassing auto corner lock */
+    manualCorners?: SheetCorners;
+    /** Document illumination / contrast preset applied to the dewarped sheet */
+    enhanceMode?: OmrEnhanceMode;
     /** Only run fast corner & quality detection without warping/bubble extraction (for live preview overlay) */
     previewProbeOnly?: boolean;
 }
@@ -307,6 +320,8 @@ export interface ProcessedOmrSheetResult {
     problemCount: number;
     shadowRemoved?: boolean;
     boundaryAssisted?: boolean;
+    manualCropped?: boolean;
+    enhanceMode?: OmrEnhanceMode;
     reviewPreview: {
         data: Uint8ClampedArray;
         width: number;
@@ -394,6 +409,10 @@ export function validateScannedSheetAgainstExam(params: {
     // 3. Dedicated Exam ID mismatch (catches previous/recreated exams even if examCode was reused)
     const activeQrExamId =
         qrPayload?.examId?.trim() || candidateQrPayload?.examId?.trim() || null;
+    const activeQrExamIdHash =
+        qrPayload?.examIdHash?.trim().toUpperCase() ||
+        candidateQrPayload?.examIdHash?.trim().toUpperCase() ||
+        null;
     const expectedExamId = expectedExam.examId?.trim() || null;
     if (expectedExamId && activeQrExamId && activeQrExamId !== expectedExamId) {
         return {
@@ -401,6 +420,16 @@ export function validateScannedSheetAgainstExam(params: {
             detectedSheetCode: activeQrExamCode || detectedBarcode,
             mismatchReason: `Wrong or Previous OMR-Sheet! This sheet was printed for a previous or different exam record, not the current "${expectedCode}" exam.`,
         };
+    }
+    if (expectedExamId && activeQrExamIdHash) {
+        const expectedHash = computeShortExamFingerprint(expectedExamId);
+        if (expectedHash && activeQrExamIdHash !== expectedHash) {
+            return {
+                mismatchKind: "PREVIOUS_EXAM_SHEET",
+                detectedSheetCode: activeQrExamCode || detectedBarcode,
+                mismatchReason: `Wrong or Previous OMR-Sheet! This sheet was printed for a previous or different exam record, not the current "${expectedCode}" exam.`,
+            };
+        }
     }
 
     // 4. Missing / unreadable dedicated OMR sheet code
@@ -447,8 +476,10 @@ export function validateScannedSheetAgainstExam(params: {
         candidateQrPayload?.kind === "candidate" ||
         Boolean(detectedBarcode);
     const sheetExplicitlyManual =
-        (qrPayload?.kind === "manifest" && qrPayload.markingMode === "MANUAL") ||
-        (candidateQrPayload?.kind === "manifest" && candidateQrPayload.markingMode === "MANUAL");
+        ((qrPayload?.kind === "manifest" || qrPayload?.kind === "unified") &&
+            qrPayload.markingMode === "MANUAL") ||
+        ((candidateQrPayload?.kind === "manifest" || candidateQrPayload?.kind === "unified") &&
+            candidateQrPayload.markingMode === "MANUAL");
 
     if (expectedMode === "AUTOMATIC" && sheetExplicitlyManual && !sheetIsAutomatic) {
         return {
@@ -468,9 +499,9 @@ export function validateScannedSheetAgainstExam(params: {
 
     // 7. Question count / Option count mismatch (catches outdated draft prints of the exam)
     const manifestMeta =
-        qrPayload?.kind === "manifest"
+        qrPayload?.kind === "unified" || qrPayload?.kind === "manifest"
             ? qrPayload
-            : candidateQrPayload?.kind === "manifest"
+            : candidateQrPayload?.kind === "unified" || candidateQrPayload?.kind === "manifest"
                 ? candidateQrPayload
                 : qrPayload;
 
@@ -516,8 +547,8 @@ export function probeLiveCameraFrame(
 
     const readyForAutoCapture = Boolean(
         fiducials.corners &&
-        fiducials.perspectiveScore >= 0.72 &&
-        fiducials.confidence >= 0.52 &&
+        fiducials.perspectiveScore >= 0.65 &&
+        fiducials.confidence >= 0.48 &&
         lighting.isAcceptable &&
         blur.isSharp
     );
@@ -535,21 +566,32 @@ export function probeLiveCameraFrame(
 
 /**
  * Full offline OMR sheet pipeline:
- * 1. Lighting + sharpness QA
- * 2. 4-fiducial contour lock + planar homography warp -> 1260x1782 canonical A4
- * 3. Header QR decode (with 180-deg flip auto-recovery)
- * 4. Student Code-128 barcode decode (ZXing + TS scanline fallback + QR barcode backup)
- * 5. Adaptive bubble core dark extraction via @repo/omr-core exact millimeter grid
+ * 1. Lighting + sharpness QA (bypassed when forceProcess or manualCorners are provided)
+ * 2. 4-fiducial contour lock (or user-adjusted manual corners) + planar homography warp -> 1260x1782 canonical A4
+ * 3. Illumination / shadow enhancement preset (auto | no_shadow | high_contrast | original)
+ * 4. Unified v2 center GA3 QR decode FIRST -> legacy GA2/GA1 fallback -> 180-deg flip recovery -> wide upper sweep
+ * 5. Legacy Code-128 student barcode fallback if needed
+ * 6. Adaptive bubble core dark extraction via @repo/omr-core exact millimeter grid
  */
 export async function processOmrSheetFrame(
     input: ProcessOmrFrameInput
 ): Promise<OmrVisionProcessOutput> {
-    const { rgba, width, height, expectedExam, forceProcess = false } = input;
+    const {
+        rgba,
+        width,
+        height,
+        expectedExam,
+        forceProcess = false,
+        manualCorners,
+        enhanceMode = "auto",
+    } = input;
     const srcLuma = rgbaToLuma(rgba, width, height);
     const lighting = lightingAnalyzer.analyzeFromLuma(srcLuma, width, height);
     const blur = measureLaplacianSharpness(srcLuma, width, height);
 
-    if (!forceProcess && !lighting.isAcceptable) {
+    const skipQualityAbort = forceProcess || Boolean(manualCorners);
+
+    if (!skipQualityAbort && !lighting.isAcceptable) {
         return {
             ok: false,
             stage: "lighting",
@@ -564,7 +606,7 @@ export async function processOmrSheetFrame(
         };
     }
 
-    if (!forceProcess && !blur.isSharp) {
+    if (!skipQualityAbort && !blur.isSharp) {
         return {
             ok: false,
             stage: "blur",
@@ -576,13 +618,21 @@ export async function processOmrSheetFrame(
         };
     }
 
-    const fiducials = detectSheetFiducials(srcLuma, width, height);
+    const fiducials = manualCorners
+        ? {
+              corners: manualCorners,
+              perspectiveScore: perspectiveCorrectionService.calculatePerspectiveScore(manualCorners),
+              confidence: 1,
+              detectionMethod: "manual" as const,
+          }
+        : detectSheetFiducials(srcLuma, width, height);
+
     if (!fiducials.corners) {
         return {
             ok: false,
             stage: "fiducials",
             reason:
-                "Could not lock all 4 corner alignment squares. Ensure all 4 black squares at the A4 corners are clearly visible.",
+                "Could not lock all 4 corner alignment squares. Ensure all 4 black squares at the A4 corners are visible, or use Crop & Adjust to place the 4 corners manually.",
             lighting,
             blur,
             corners: null,
@@ -594,13 +644,15 @@ export async function processOmrSheetFrame(
     const illumination = removeShadowsAndCorrectIllumination(
         warpedRgba,
         OMR_CANONICAL_WIDTH_PX,
-        OMR_CANONICAL_HEIGHT_PX
+        OMR_CANONICAL_HEIGHT_PX,
+        enhanceMode
     );
     let mmToSrcH = solveSheetMmToSourceHomography(fiducials.corners);
 
     async function tryDecodeQrFromCandidates(
         crops: ImageCropBuffer[],
-        maxZxingFallbacks = 3
+        maxZxingFallbacks = 3,
+        allowDownscale = false
     ) {
         // Pass 1: Fast pure-JS jsQR across every crop first (~2ms/crop)
         for (const crop of crops) {
@@ -610,7 +662,7 @@ export async function processOmrSheetFrame(
         // Pass 2: Heavy ZXing WASM only on up to maxZxingFallbacks key crops when jsQR missed
         const zxingLimit = Math.min(maxZxingFallbacks, crops.length);
         for (let i = 0; i < zxingLimit; i++) {
-            const parsed = await decodeQrWithZxing(crops[i]!);
+            const parsed = await decodeQrWithZxing(crops[i]!, allowDownscale);
             if (parsed) return parsed;
         }
         return null;
@@ -629,108 +681,215 @@ export async function processOmrSheetFrame(
         return list;
     }
 
+    function buildUnifiedInfoYs(knownY?: number): number[] {
+        const list: number[] = [];
+        for (const y of [knownY, 52.9, 56.5, 60.5, 49.0, 64.5]) {
+            if (typeof y === "number" && !list.some((c) => Math.abs(c - y) < 1.8)) {
+                list.push(y);
+            }
+        }
+        return list;
+    }
+
+    const apply180Flip = () => {
+        rotateRgba180InPlace(warpedRgba, OMR_CANONICAL_WIDTH_PX, OMR_CANONICAL_HEIGHT_PX);
+        rotateRgba180InPlace(
+            illumination.correctedRgba,
+            OMR_CANONICAL_WIDTH_PX,
+            OMR_CANONICAL_HEIGHT_PX
+        );
+        rotateLuma180InPlace(illumination.correctedLuma);
+        rotateLuma180InPlace(illumination.correctedInkLuma);
+        mmToSrcH = solveSheetMmToSourceHomography({
+            topLeft: fiducials.corners!.bottomRight,
+            topRight: fiducials.corners!.bottomLeft,
+            bottomRight: fiducials.corners!.topLeft,
+            bottomLeft: fiducials.corners!.topRight,
+        });
+    };
+
     let isUpsideDownFixed = false;
-    const qrCropsCanonical = extractQrCropsFromCanonical(illumination.correctedRgba);
-    const headerQrCropsNormal = [
-        ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, false),
-        qrCropsCanonical.normal,
+    let qrPayload: OmrSheetQrMetadata | null = null;
+    let candidateQrPayload: OmrSheetQrMetadata | null = null;
+
+    // 1. PRIORITY FAST-PATH: v2 Unified 31mm Center Master QR (`GA3*...`)
+    const unifiedYs = buildUnifiedInfoYs(expectedExam?.infoYMm);
+    const unifiedCropsNormal = [
+        extractUnifiedQrCropFromCanonical(illumination.correctedRgba, unifiedYs[0], false),
+        ...extractUnifiedQrCropsFromSource(rgba, width, height, mmToSrcH, unifiedYs, false),
     ];
-    const headerQrFoundByJsQr = headerQrCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
+    const unifiedFast = unifiedCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
+    if (unifiedFast) {
+        qrPayload = unifiedFast;
+    }
 
-    const initialHintInfoYs = buildCandidateInfoYs(
-        headerQrFoundByJsQr?.infoYMm ?? expectedExam?.infoYMm,
-        typeof headerQrFoundByJsQr?.infoYMm === "number"
-    );
-    let candidateQrPayload = await tryDecodeQrFromCandidates([
-        ...extractCandidateQrCropsFromSource(rgba, width, height, mmToSrcH, initialHintInfoYs, false),
-        extractCandidateQrCropFromCanonical(illumination.correctedRgba, initialHintInfoYs[0], false),
-    ], headerQrFoundByJsQr ? 1 : 2);
-
-    // If header jsQR missed, try ZXing on high-res source + shadow-cleaned canonical crop (capped to 1 if GA2 already decoded)
-    let qrPayload =
-        headerQrFoundByJsQr ||
-        (await tryDecodeQrFromCandidates(headerQrCropsNormal, candidateQrPayload ? 1 : 3));
-
-    if (!qrPayload && !candidateQrPayload) {
-        const upsideDownHeaderCrops = [
-            ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, true),
-            qrCropsCanonical.rotated180,
+    // 2. Legacy v1 fast-path & ZXing fallback when v2 unified jsQR did not hit
+    if (!qrPayload) {
+        const qrCropsCanonical = extractQrCropsFromCanonical(illumination.correctedRgba);
+        const headerQrCropsNormal = [
+            ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, false),
+            qrCropsCanonical.normal,
         ];
-        const upsideDownHeaderJsQr = upsideDownHeaderCrops.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
-        const upsideDownCandQr = !upsideDownHeaderJsQr
-            ? await tryDecodeQrFromCandidates(
-                [
-                    ...extractCandidateQrCropsFromSource(
-                        rgba,
-                        width,
-                        height,
-                        mmToSrcH,
-                        initialHintInfoYs,
-                        true
-                    ),
-                    extractCandidateQrCropFromCanonical(
-                        illumination.correctedRgba,
-                        initialHintInfoYs[0],
-                        true
-                    ),
-                ],
-                2
-            )
-            : null;
-        const upsideDownHeaderQr =
-            upsideDownHeaderJsQr ||
-            (await tryDecodeQrFromCandidates(upsideDownHeaderCrops, upsideDownCandQr ? 1 : 3));
+        const headerQrFoundByJsQr =
+            headerQrCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
 
-        if (upsideDownHeaderQr || upsideDownCandQr) {
-            rotateRgba180InPlace(
-                warpedRgba,
-                OMR_CANONICAL_WIDTH_PX,
-                OMR_CANONICAL_HEIGHT_PX
-            );
-            rotateRgba180InPlace(
+        const initialHintInfoYs = buildCandidateInfoYs(
+            headerQrFoundByJsQr?.infoYMm ?? expectedExam?.infoYMm,
+            typeof headerQrFoundByJsQr?.infoYMm === "number"
+        );
+        const candCropsNormal = [
+            ...extractCandidateQrCropsFromSource(
+                rgba,
+                width,
+                height,
+                mmToSrcH,
+                initialHintInfoYs,
+                false
+            ),
+            extractCandidateQrCropFromCanonical(
                 illumination.correctedRgba,
-                OMR_CANONICAL_WIDTH_PX,
-                OMR_CANONICAL_HEIGHT_PX
-            );
-            rotateLuma180InPlace(illumination.correctedLuma);
-            rotateLuma180InPlace(illumination.correctedInkLuma);
-            mmToSrcH = solveSheetMmToSourceHomography({
-                topLeft: fiducials.corners.bottomRight,
-                topRight: fiducials.corners.bottomLeft,
-                bottomRight: fiducials.corners.topLeft,
-                bottomLeft: fiducials.corners.topRight,
-            });
-            qrPayload = upsideDownHeaderQr;
-            candidateQrPayload = upsideDownCandQr;
-            isUpsideDownFixed = true;
+                initialHintInfoYs[0],
+                false
+            ),
+        ];
 
-            if (qrPayload && !candidateQrPayload) {
-                const postFlipYs = buildCandidateInfoYs(
-                    qrPayload.infoYMm ?? expectedExam?.infoYMm
+        // Try fast jsQR on legacy candidate square first
+        const candQrFoundByJsQr =
+            candCropsNormal.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
+
+        if (!headerQrFoundByJsQr && !candQrFoundByJsQr) {
+            // Try ZXing on top 2 v2 Unified Center QR crops BEFORE legacy crops
+            for (let i = 0; i < Math.min(2, unifiedCropsNormal.length); i++) {
+                const parsed = await decodeQrWithZxing(unifiedCropsNormal[i]!);
+                if (parsed) {
+                    qrPayload = parsed;
+                    break;
+                }
+            }
+        }
+
+        if (!qrPayload) {
+            candidateQrPayload =
+                candQrFoundByJsQr ||
+                (await tryDecodeQrFromCandidates(candCropsNormal, headerQrFoundByJsQr ? 1 : 2));
+            qrPayload =
+                headerQrFoundByJsQr ||
+                (await tryDecodeQrFromCandidates(
+                    headerQrCropsNormal,
+                    candidateQrPayload ? 1 : 3
+                ));
+        }
+
+        // 3. 180-degree upside-down auto-recovery (v2 Unified Center QR first, then legacy GA2/GA1)
+        if (!qrPayload && !candidateQrPayload) {
+            const unifiedCrops180 = [
+                extractUnifiedQrCropFromCanonical(illumination.correctedRgba, unifiedYs[0], true),
+                ...extractUnifiedQrCropsFromSource(rgba, width, height, mmToSrcH, unifiedYs, true),
+            ];
+            const upsideDownUnified = await tryDecodeQrFromCandidates(unifiedCrops180, 2);
+
+            if (upsideDownUnified) {
+                apply180Flip();
+                qrPayload = upsideDownUnified;
+                isUpsideDownFixed = true;
+            } else {
+                const upsideDownHeaderCrops = [
+                    ...extractQrCropsFromSource(rgba, width, height, mmToSrcH, true),
+                    qrCropsCanonical.rotated180,
+                ];
+                const upsideDownHeaderJsQr =
+                    upsideDownHeaderCrops.map((c) => decodeQrWithJsQr(c)).find(Boolean) || null;
+                const upsideDownCandQr = !upsideDownHeaderJsQr
+                    ? await tryDecodeQrFromCandidates(
+                          [
+                              ...extractCandidateQrCropsFromSource(
+                                  rgba,
+                                  width,
+                                  height,
+                                  mmToSrcH,
+                                  initialHintInfoYs,
+                                  true
+                              ),
+                              extractCandidateQrCropFromCanonical(
+                                  illumination.correctedRgba,
+                                  initialHintInfoYs[0],
+                                  true
+                              ),
+                          ],
+                          2
+                      )
+                    : null;
+                const upsideDownHeaderQr =
+                    upsideDownHeaderJsQr ||
+                    (await tryDecodeQrFromCandidates(
+                        upsideDownHeaderCrops,
+                        upsideDownCandQr ? 1 : 3
+                    ));
+
+                if (upsideDownHeaderQr || upsideDownCandQr) {
+                    apply180Flip();
+                    qrPayload = upsideDownHeaderQr;
+                    candidateQrPayload = upsideDownCandQr;
+                    isUpsideDownFixed = true;
+
+                    if (qrPayload && !candidateQrPayload && qrPayload.kind !== "unified") {
+                        const postFlipYs = buildCandidateInfoYs(
+                            qrPayload.infoYMm ?? expectedExam?.infoYMm
+                        );
+                        candidateQrPayload = await tryDecodeQrFromCandidates([
+                            ...extractCandidateQrCropsFromSource(
+                                rgba,
+                                width,
+                                height,
+                                mmToSrcH,
+                                postFlipYs,
+                                false
+                            ),
+                            extractCandidateQrCropFromCanonical(
+                                illumination.correctedRgba,
+                                postFlipYs[0],
+                                false
+                            ),
+                        ]);
+                    }
+                }
+            }
+        }
+
+        // 4. Last-resort wide upper-sheet sweep (handles unusually tall headers or shifted custom prints)
+        if (!qrPayload && !candidateQrPayload) {
+            const wideNormal = extractUpperSheetWideCropFromSource(
+                rgba,
+                width,
+                height,
+                mmToSrcH,
+                false
+            );
+            const wideNormalQr = await tryDecodeQrFromCandidates([wideNormal], 1, true);
+            if (wideNormalQr) {
+                qrPayload = wideNormalQr;
+            } else {
+                const wide180 = extractUpperSheetWideCropFromSource(
+                    rgba,
+                    width,
+                    height,
+                    mmToSrcH,
+                    true
                 );
-                candidateQrPayload = await tryDecodeQrFromCandidates([
-                    ...extractCandidateQrCropsFromSource(
-                        rgba,
-                        width,
-                        height,
-                        mmToSrcH,
-                        postFlipYs,
-                        false
-                    ),
-                    extractCandidateQrCropFromCanonical(
-                        illumination.correctedRgba,
-                        postFlipYs[0],
-                        false
-                    ),
-                ]);
+                const wide180Qr = await tryDecodeQrFromCandidates([wide180], 1, true);
+                if (wide180Qr) {
+                    apply180Flip();
+                    qrPayload = wide180Qr;
+                    isUpsideDownFixed = true;
+                }
             }
         }
     }
 
     const manifestMeta =
-        qrPayload?.kind === "manifest"
+        qrPayload?.kind === "unified" || qrPayload?.kind === "manifest"
             ? qrPayload
-            : candidateQrPayload?.kind === "manifest"
+            : candidateQrPayload?.kind === "unified" || candidateQrPayload?.kind === "manifest"
                 ? candidateQrPayload
                 : qrPayload;
 
@@ -739,8 +898,8 @@ export async function processOmrSheetFrame(
     const optionsCount = manifestMeta?.optionsCount || expectedExam?.optionsCount || 4;
     const markingMode = normalizeMarkingMode(
         qrPayload?.markingMode ||
-        candidateQrPayload?.markingMode ||
-        expectedExam?.markingMode
+            candidateQrPayload?.markingMode ||
+            expectedExam?.markingMode
     );
 
     const resolvedSpec = resolveLayoutSpec({
@@ -754,7 +913,8 @@ export async function processOmrSheetFrame(
         markingMode,
     });
 
-    const detectedStudentIdentifier = candidateQrPayload?.studentIdentifier || null;
+    const detectedStudentIdentifier =
+        candidateQrPayload?.studentIdentifier || qrPayload?.studentIdentifier || null;
     let detectedBarcode: string | null =
         candidateQrPayload?.studentBarcode || qrPayload?.studentBarcode || null;
 
@@ -833,6 +993,8 @@ export async function processOmrSheetFrame(
         problemCount: bubbles.problemCount,
         shadowRemoved: illumination.shadowCorrected || lighting.hasShadow,
         boundaryAssisted: fiducials.detectionMethod === "boundary_assisted",
+        manualCropped: fiducials.detectionMethod === "manual",
+        enhanceMode,
         reviewPreview,
         cleanPreview,
     };

@@ -84,13 +84,6 @@ export function formatStudentFullName(
 }
 
 export function formatOmrDuration(minutes?: number | null): string {
-    const mins = Math.max(1, Number(minutes) || 60);
-    if (mins >= 60) {
-        const hrs = Math.floor(mins / 60);
-        const rem = mins % 60;
-        return rem > 0
-            ? `${hrs}h ${rem}m (${mins} Mins)`
-            : `${mins} Mins (${hrs} ${hrs === 1 ? "Hr" : "Hrs"})`;
-    }
-    return `${mins} Mins`;
+    const mins = Math.max(1, Math.round(Number(minutes) || 60));
+    return `${mins} ${mins === 1 ? "Min" : "Mins"}`;
 }

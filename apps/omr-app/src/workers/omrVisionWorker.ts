@@ -5,6 +5,7 @@ import {
     probeLiveCameraFrame,
     processOmrSheetFrame,
 } from "../lib/omr/OmrVisionPipeline";
+import type { OmrEnhanceMode, SheetCorners } from "../lib/omr/VisionGeometryEngine";
 
 export type VisionWorkerRequest =
     | {
@@ -22,6 +23,8 @@ export type VisionWorkerRequest =
           height: number;
           expectedExam?: ExpectedExamHint;
           forceProcess?: boolean;
+          manualCorners?: SheetCorners;
+          enhanceMode?: OmrEnhanceMode;
       };
 
 export type VisionWorkerResponse =
@@ -64,6 +67,8 @@ self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
                 height: req.height,
                 expectedExam: req.expectedExam,
                 forceProcess: req.forceProcess,
+                manualCorners: req.manualCorners,
+                enhanceMode: req.enhanceMode,
             });
             const transferables: Transferable[] = [];
             if (payload.ok && payload.reviewPreview?.data?.buffer) {

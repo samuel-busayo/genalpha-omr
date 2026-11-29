@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
     ChevronDown,
     ChevronLeft,
+    Download,
     LogOut,
     Menu,
     Monitor,
@@ -334,6 +335,23 @@ export function UnifiedShellLayout({
                 <div style={{ borderColor: sidebarBorder }} className="p-3 border-t space-y-1">
                     <button
                         type="button"
+                        onClick={() => triggerAppUpdateCheck()}
+                        title={sidebarCollapsed ? "Check for Updates (v0.1.3)" : undefined}
+                        style={{ color: sidebarMutedInk }}
+                        className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "justify-between px-3"
+                            } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
+                    >
+                        <span className={`flex items-center ${sidebarCollapsed ? "" : "gap-3"} min-w-0`}>
+                            <Download className="h-[18px] w-[18px] shrink-0" />
+                            {!sidebarCollapsed && <span className="truncate">Check Updates</span>}
+                        </span>
+                        {!sidebarCollapsed && (
+                            <span className="text-[10px] font-black opacity-80">v0.1.3</span>
+                        )}
+                    </button>
+
+                    <button
+                        type="button"
                         onClick={cycleTheme}
                         title={sidebarCollapsed ? `Theme: ${themeMode}` : undefined}
                         style={{ color: sidebarMutedInk }}
@@ -425,10 +443,11 @@ export function UnifiedShellLayout({
                         <button
                             type="button"
                             onClick={() => triggerAppUpdateCheck()}
-                            title="App Version & Updates"
-                            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition"
+                            title="Check for App Updates (v0.1.3)"
+                            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2 sm:px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-slate-600 transition shrink-0"
                         >
-                            v0.1.2
+                            <Download className="h-3 w-3 text-primary" />
+                            <span>v0.1.3</span>
                         </button>
 
                         <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-4">
@@ -574,6 +593,21 @@ export function UnifiedShellLayout({
                     </div>
 
                     <div style={{ borderColor: sidebarBorder }} className="p-3 border-t space-y-1">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setMobileDrawerOpen(false);
+                                triggerAppUpdateCheck();
+                            }}
+                            style={{ color: sidebarMutedInk }}
+                            className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-[13px] font-semibold hover:bg-white/10"
+                        >
+                            <span className="flex items-center gap-3">
+                                <Download className="h-[18px] w-[18px]" />
+                                <span>Check Updates</span>
+                            </span>
+                            <span className="text-[10px] font-black opacity-80">v0.1.3</span>
+                        </button>
                         <button
                             type="button"
                             onClick={cycleTheme}

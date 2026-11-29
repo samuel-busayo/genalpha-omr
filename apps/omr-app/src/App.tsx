@@ -288,11 +288,11 @@ function App() {
             {appState === "loading" && (
                 <div className="h-full w-full flex flex-col items-center justify-center bg-white px-6 select-none">
                     <div className="flex flex-col items-center gap-5 text-center">
-                        <div className="h-20 w-20 rounded-3xl bg-white border border-slate-200 shadow-lg p-2.5 flex items-center justify-center omr-logo-reveal">
+                        <div className="h-20 w-20 rounded-3xl bg-black border border-slate-800 shadow-lg overflow-hidden flex items-center justify-center omr-logo-reveal">
                             <img
                                 src="/icon.png"
                                 alt="GenAlpha OMR"
-                                className="h-full w-full object-contain"
+                                className="h-full w-full object-cover"
                             />
                         </div>
                         <div className="space-y-2 omr-fade-up" style={{ animationDelay: "0.28s" }}>

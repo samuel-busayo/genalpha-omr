@@ -175,7 +175,7 @@ export function InAppDocumentViewer({ document, onClose }: InAppDocumentViewerPr
                     )}
 
                     {document.sheetPreview && !isDesktop ? (
-                        <div className="p-3 sm:p-5 space-y-4">
+                        <div className="p-2 sm:p-5 space-y-3 sm:space-y-4">
                             <div className="rounded-xl bg-white border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                                 <p className="text-xs text-slate-600">
                                     Tap <strong>Save PDF</strong> above to export this print-ready A4 OMR sheet directly to{" "}
@@ -274,7 +274,7 @@ export function InAppWebFallbackHost() {
                 <div className="flex items-center gap-2 shrink-0">
                     <button
                         type="button"
-                        onClick={() => openUrlInExternalBrowser(request.url).catch(() => {})}
+                        onClick={() => openUrlInExternalBrowser(request.url).catch(() => { })}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1.5 text-xs font-black transition"
                     >
                         <Globe className="h-3.5 w-3.5" /> Open External

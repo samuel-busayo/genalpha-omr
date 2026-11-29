@@ -87,22 +87,30 @@ export function buildStandardSheetGeometry(params: {
     optionsCount: number;
 }): OmrSheetGeometrySpec {
     const headerTopMm = 13.5;
-    const headerHeightMm = Math.max(31, Number(params.headerHeightMm) || 31);
-    const metaYMm = headerTopMm + headerHeightMm + 2.2;
-    const metaHeightMm = 7.4;
-    const infoYMm = metaYMm + metaHeightMm + 2.6;
-    const infoHeightMm = 38.5;
-    const gridBarYMm = infoYMm + infoHeightMm + 4.0;
-    const gridStartYPage1Mm = gridBarYMm + 10.2;
+    const headerHeightMm = Math.max(27, Number(params.headerHeightMm) || 27);
+    const metaYMm = headerTopMm + headerHeightMm + 2.0;
+    const metaHeightMm = 8.0;
+    const infoYMm = metaYMm + metaHeightMm + 2.4;
+    const infoHeightMm = 39.5;
+    const gridBarYMm = infoYMm + infoHeightMm + 3.2;
+    const gridStartYPage1Mm = gridBarYMm + 9.5;
     const availHeightPage1Mm = Math.max(20, OMR_FOOTER_LIMIT_Y_MM - gridStartYPage1Mm);
     const clampedQ = clampOmrQuestionCount(params.totalQuestions);
     const minRowPitchMm = computeEffectiveMinRowPitchMm(clampedQ, availHeightPage1Mm);
 
     const candX = 18;
-    const candW = 97;
+    const candW = 65.5;
     const bcBoxX = candX + 3.0;
     const bcBoxY = infoYMm + 18.2;
     const bcBoxW = candW - 6.0;
+
+    // v2 Unified 31mm Master QR centered horizontally at x=105mm (89.5..120.5mm)
+    const unifiedQrBoxMm = {
+        x: 89.5,
+        y: Number((infoYMm + 1.8).toFixed(2)),
+        w: 31.0,
+        h: 31.0,
+    };
 
     return {
         paperSize: "A4",
@@ -133,12 +141,9 @@ export function buildStandardSheetGeometry(params: {
             w: Number((bcBoxW - 9.0).toFixed(2)),
             h: 11.2,
         },
-        qrBoxMm: {
-            x: 149.6,
-            y: Number((headerTopMm + 2.5 + 7.8).toFixed(2)),
-            w: 15.5,
-            h: 15.5,
-        },
+        qrBoxMm: unifiedQrBoxMm,
+        unifiedQrBoxMm,
+        layoutVersion: 2,
     };
 }
 

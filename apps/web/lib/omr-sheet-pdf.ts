@@ -10,8 +10,7 @@ import {
     computeEffectiveMinRowPitchMm,
     computeOmrPdfGridLayout,
     computeOmrPdfPageCapacity,
-    encodeOmrCandidateQrPayload,
-    encodeOmrSheetQrPayload,
+    encodeOmrUnifiedQrPayload,
     normalizeMarkingMode,
 } from "@repo/omr-core";
 
@@ -120,7 +119,6 @@ async function loadLogoForPdf(logoUrl?: string): Promise<LoadedLogoImage | null>
     };
 
     try {
-        // Handle inline data URIs directly without invoking fetch()
         if (logoUrl.startsWith("data:")) {
             const img = await new Promise<HTMLImageElement>((resolve, reject) => {
                 const el = new Image();
@@ -159,7 +157,7 @@ function drawQrCodeGraphic(doc: jsPDF, x: number, y: number, size: number, paylo
     const qr = QRCode.create(payloadText, { errorCorrectionLevel: "M" });
     const count = qr.modules.size;
     const data = qr.modules.data;
-    const quietModules = 1;
+    const quietModules = 1.5;
     const cell = size / (count + quietModules * 2);
     const originX = x + quietModules * cell;
     const originY = y + quietModules * cell;
@@ -171,7 +169,6 @@ function drawQrCodeGraphic(doc: jsPDF, x: number, y: number, size: number, paylo
     for (let r = 0; r < count; r++) {
         for (let c = 0; c < count; c++) {
             if (data[r * count + c]) {
-                // Slight 0.03mm overlap avoids hairlines between adjacent PDF vector modules
                 doc.rect(originX + c * cell, originY + r * cell, cell + 0.03, cell + 0.03, "F");
             }
         }
@@ -179,16 +176,20 @@ function drawQrCodeGraphic(doc: jsPDF, x: number, y: number, size: number, paylo
 }
 
 function drawPageFrame(doc: jsPDF, primary: Rgb) {
+    // Decorative page frame with clean white corner knockouts so all 4 fiducials have crisp 360-deg halos
     doc.setDrawColor(...primary);
     doc.setLineWidth(0.45);
-    doc.rect(6, 6, 198, 285, "S");
+    doc.line(20, 6, 190, 6);
+    doc.line(20, 291, 190, 291);
+    doc.line(6, 20, 6, 277);
+    doc.line(204, 20, 204, 277);
 
-    // 4 solid black corner fiducial alignment blocks (A4: 210 x 297 mm)
+    // 4 solid 7x7mm black corner fiducial alignment blocks centered at canonical (12,12), (198,12), (12,285), (198,285)
     doc.setFillColor(0, 0, 0);
-    doc.rect(9, 9, 6, 6, "F");
-    doc.rect(195, 9, 6, 6, "F");
-    doc.rect(9, 282, 6, 6, "F");
-    doc.rect(195, 282, 6, 6, "F");
+    doc.rect(8.5, 8.5, 7, 7, "F");
+    doc.rect(194.5, 8.5, 7, 7, "F");
+    doc.rect(8.5, 281.5, 7, 7, "F");
+    doc.rect(194.5, 281.5, 7, 7, "F");
 }
 
 function drawFooter(
@@ -247,10 +248,10 @@ function drawAnswerGridBar(
     continuationLabel?: string
 ) {
     doc.setFillColor(...primary);
-    doc.rect(18, y, 174, 7.2, "F");
+    doc.rect(18, y, 174, 7.0, "F");
 
     doc.setFillColor(...secondary);
-    doc.rect(18, y + 6.4, 174, 0.9, "F");
+    doc.rect(18, y + 6.2, 174, 0.9, "F");
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8);
@@ -258,17 +259,17 @@ function drawAnswerGridBar(
     const title = continuationLabel
         ? `OMR ANSWER RESPONSE GRID (${continuationLabel})`
         : `OMR ANSWER RESPONSE GRID (${totalQuestions} QUESTIONS)`;
-    doc.text(title, 21, y + 4.6);
+    doc.text(title, 21, y + 4.5);
 
     const badgeText = isMultiSelect ? "MULTI-SELECT ALLOWED" : "SHADE ONE OPTION";
     doc.setFontSize(6.6);
     const badgeW = doc.getTextWidth(badgeText) + 5;
     doc.setFillColor(...secondary);
-    doc.roundedRect(189.5 - badgeW, y + 1.3, badgeW, 4.2, 0.8, 0.8, "F");
+    doc.roundedRect(189.5 - badgeW, y + 1.2, badgeW, 4.2, 0.8, 0.8, "F");
     doc.setTextColor(...secondaryFg);
-    doc.text(badgeText, 189.5 - badgeW / 2, y + 4.15, { align: "center" });
+    doc.text(badgeText, 189.5 - badgeW / 2, y + 4.0, { align: "center" });
 
-    return y + 10.2;
+    return y + 9.5;
 }
 
 function renderSingleExamSheetIntoDoc(
@@ -302,12 +303,12 @@ function renderSingleExamSheetIntoDoc(
     doc.setFillColor(...secondary);
     doc.rect(146, 10, 46, 2.2, "F");
 
-    // Pre-measure header height
+    // Pre-measure compact school header height (Exam Title moved into Metadata Strip for cleaner layout!)
     const textX = 41.5;
-    const maxTitleW = 102;
+    const maxTitleW = 101;
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(12.5);
-    const schoolNameLines = doc.splitTextToSize(schoolName.toUpperCase(), maxTitleW);
+    doc.setFontSize(11.5);
+    const schoolNameLines = doc.splitTextToSize(schoolName.toUpperCase(), maxTitleW).slice(0, 2);
 
     const contactParts = [
         schoolInfo.address,
@@ -316,25 +317,18 @@ function renderSingleExamSheetIntoDoc(
     ].filter(Boolean);
     const contactLine = contactParts.join("  •  ");
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.6);
-    const contactLines = contactLine ? doc.splitTextToSize(contactLine, maxTitleW) : [];
-
-    const examDetailStr = `${exam.title} — ${exam.subject?.name || "Subject"} (${exam.class?.name || "Class"
-        }${exam.classArm?.name ? ` ${exam.classArm.name}` : ""})`;
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.8);
-    const examLines = doc.splitTextToSize(examDetailStr, maxTitleW - 3);
+    doc.setFontSize(6.5);
+    const contactLines = contactLine ? doc.splitTextToSize(contactLine, maxTitleW).slice(0, 2) : [];
 
     const computedTextHeight =
-        11.7 +
-        schoolNameLines.length * 4.7 +
-        (schoolInfo.slogan ? 4.2 : 0) +
-        (contactLines.length > 0 ? contactLines.length * 3.1 + 1.0 : 0) +
-        examLines.length * 3.8 +
-        2.5;
+        10.5 +
+        schoolNameLines.length * 4.5 +
+        (schoolInfo.slogan ? 4.0 : 0) +
+        (contactLines.length > 0 ? contactLines.length * 3.0 + 1.0 : 0) +
+        2.0;
 
     const headerTop = 13.5;
-    const headerH = Math.min(48, Math.max(31, computedTextHeight));
+    const headerH = Math.min(42, Math.max(27, computedTextHeight));
     const sheetGeo = buildStandardSheetGeometry({
         headerHeightMm: headerH,
         totalQuestions,
@@ -349,7 +343,7 @@ function renderSingleExamSheetIntoDoc(
 
     // Logo frame
     const logoBoxX = 20.5;
-    const logoBoxY = headerTop + 2.5;
+    const logoBoxY = headerTop + (headerH - 18) / 2;
     const logoBoxS = 18;
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(...secondary);
@@ -390,12 +384,11 @@ function renderSingleExamSheetIntoDoc(
         });
     }
 
-    // Center-left institution & exam info
-    let cursorY = headerTop + 3.5;
-
+    // Center-left institution branding
+    let cursorY = headerTop + 3.2;
     const pillText = candidate
-        ? "GENALPHA OMR • AUTOMATIC BARCODE SHEET"
-        : "GENALPHA OPTICAL MARK RECOGNITION SHEET";
+        ? "GENALPHA OMR • AUTOMATIC SHEET"
+        : "GENALPHA OMR • MANUAL SHEET";
     doc.setFont("helvetica", "bold");
     doc.setFontSize(6.2);
     const pillW = doc.getTextWidth(pillText) + 4;
@@ -406,89 +399,91 @@ function renderSingleExamSheetIntoDoc(
     cursorY += 8.2;
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(12.5);
+    doc.setFontSize(11.5);
     doc.setTextColor(...primary);
     doc.text(schoolNameLines, textX, cursorY);
-    cursorY += schoolNameLines.length * 4.7;
+    cursorY += schoolNameLines.length * 4.5;
 
     if (schoolInfo.slogan) {
         doc.setFont("helvetica", "italic");
-        doc.setFontSize(7.4);
+        doc.setFontSize(7.2);
         doc.setTextColor(51, 65, 85);
-        doc.text(`"${schoolInfo.slogan}"`, textX, cursorY);
-        cursorY += 4.0;
+        const clippedSlogan =
+            schoolInfo.slogan.length > 62
+                ? `${schoolInfo.slogan.slice(0, 59)}...`
+                : schoolInfo.slogan;
+        doc.text(`"${clippedSlogan}"`, textX, cursorY);
+        cursorY += 3.9;
     }
 
     if (contactLines.length > 0) {
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(6.6);
+        doc.setFontSize(6.5);
         doc.setTextColor(71, 85, 105);
         doc.text(contactLines, textX, cursorY);
-        cursorY += contactLines.length * 3.1 + 0.8;
     }
 
-    const examStripH = examLines.length * 3.7 + 2.2;
-    doc.setFillColor(...mixWithWhite(secondary, 0.16));
-    doc.rect(textX, cursorY - 2.6, maxTitleW, examStripH, "F");
-    doc.setFillColor(...secondary);
-    doc.rect(textX, cursorY - 2.6, 1.1, examStripH, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.8);
-    doc.setTextColor(15, 23, 42);
-    doc.text(examLines, textX + 2.5, cursorY + 0.5);
-
-    // Header right: QR Exam Manifest box
-    const qrBoxX = 147;
-    const qrBoxY = headerTop + 2.5;
-    const qrBoxW = 42.5;
-    const qrBoxH = 26;
+    // Header right: Clean Exam Summary Card (NO tiny far-away QR — QR is now merged & centered below!)
+    const summaryX = 147;
+    const summaryY = headerTop + Math.max(1.8, (headerH - 23.0) / 2);
+    const summaryW = 42.5;
+    const summaryH = 23.0;
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(...primary);
     doc.setLineWidth(0.5);
-    doc.roundedRect(qrBoxX, qrBoxY, qrBoxW, qrBoxH, 1.2, 1.2, "FD");
+    doc.roundedRect(summaryX, summaryY, summaryW, summaryH, 1.4, 1.4, "FD");
 
     doc.setFillColor(...primary);
-    doc.rect(qrBoxX, qrBoxY, qrBoxW, 5.4, "F");
+    doc.rect(summaryX, summaryY, summaryW, 5.6, "F");
     doc.setFillColor(...secondary);
-    doc.rect(qrBoxX, qrBoxY + 5.1, qrBoxW, 0.7, "F");
+    doc.rect(summaryX, summaryY + 5.1, summaryW, 0.75, "F");
 
     doc.setFont("courier", "bold");
-    doc.setFontSize(7.2);
+    doc.setFontSize(7.8);
     doc.setTextColor(...primaryFg);
-    doc.text(exam.examCode, qrBoxX + qrBoxW / 2, qrBoxY + 3.8, { align: "center" });
+    doc.text(exam.examCode, summaryX + summaryW / 2, summaryY + 3.9, { align: "center" });
 
-    const qrPayload = encodeOmrSheetQrPayload({
-        examId: exam.id,
-        examCode: exam.examCode,
-        markingMode: candidate ? "AUTOMATIC" : normalizeMarkingMode(exam.markingMode),
-        totalQuestions,
-        optionsCount: options.length,
-        gridStartYPage1Mm: sheetGeo.gridStartYPage1Mm,
-        availHeightPage1Mm: sheetGeo.availHeightPage1Mm,
-        infoYMm: sheetGeo.infoYMm,
-        studentBarcode: candidate?.barcode,
+    const statCols: Array<[string, string]> = [
+        ["QUESTIONS", String(totalQuestions)],
+        ["OPTIONS", String(exam.optionsCount)],
+        ["MARKS", String(exam.totalMarks)],
+    ];
+    const statW = summaryW / 3;
+    statCols.forEach(([lbl, val], idx) => {
+        const cx = summaryX + statW * (idx + 0.5);
+        if (idx > 0) {
+            doc.setDrawColor(226, 232, 240);
+            doc.setLineWidth(0.25);
+            doc.line(summaryX + statW * idx, summaryY + 7.2, summaryX + statW * idx, summaryY + 16.5);
+        }
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(4.8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(lbl, cx, summaryY + 10.0, { align: "center" });
+        doc.setFont("courier", "bold");
+        doc.setFontSize(9.2);
+        doc.setTextColor(...primary);
+        doc.text(val, cx, summaryY + 15.0, { align: "center" });
     });
 
-    drawQrCodeGraphic(
-        doc,
-        qrBoxX + 1.8,
-        qrBoxY + 6.9,
-        16.8,
-        qrPayload
+    doc.setFillColor(...mixWithWhite(primary, 0.1));
+    doc.roundedRect(summaryX + 3.5, summaryY + 17.5, summaryW - 7.0, 4.2, 0.8, 0.8, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(5.3);
+    doc.setTextColor(...primary);
+    doc.text(
+        candidate ? "AUTO QR MARKING" : "MANUAL MARKING",
+        summaryX + summaryW / 2,
+        summaryY + 20.4,
+        { align: "center" }
     );
 
-    doc.setFont("courier", "bold");
-    doc.setFontSize(7.2);
-    doc.setTextColor(30, 41, 59);
-    doc.text(`QS: ${totalQuestions}`, qrBoxX + 21.0, qrBoxY + 11.5);
-    doc.setFont("courier", "normal");
-    doc.text(`OPTS: ${exam.optionsCount}`, qrBoxX + 21.0, qrBoxY + 16.0);
-    doc.text(`MARKS: ${exam.totalMarks}`, qrBoxX + 21.0, qrBoxY + 20.5);
-
-    // Row 1.5: Academic Session, Term, Subject & Time Allowed Metadata Strip
-    const metaY = headerTop + headerH + 2.2;
-    const metaH = 7.4;
+    // Row 1.5: 5-Column Metadata Strip (Exam Title moved here + Subject + Session + Term + Minutes-only Time Allowed)
+    const metaY = sheetGeo.metaYMm;
+    const metaH = 8.0;
     const durationLabel = formatOmrDuration(exam.durationMinutes);
+    const classLabel = `${exam.class?.name || ""}${exam.classArm?.name ? ` ${exam.classArm.name}` : ""}`.trim();
+    const examTitleMeta = classLabel ? `${exam.title} (${classLabel})` : exam.title;
     const subjectLabel = exam.subject?.name
         ? `${exam.subject.name}${exam.subject.code ? ` (${exam.subject.code})` : ""}`
         : "General Subject";
@@ -501,38 +496,40 @@ function renderSingleExamSheetIntoDoc(
     doc.setLineWidth(0.35);
     doc.rect(18, metaY, 174, metaH, "FD");
 
-    const metaCells: Array<[string, string]> = [
-        ["EXAM SUBJECT", subjectLabel],
-        ["ACADEMIC SESSION", sessionLabel],
-        ["TERM", termLabel],
-        ["TIME ALLOWED", durationLabel],
+    const metaColumns: Array<{ label: string; val: string; width: number }> = [
+        { label: "EXAM TITLE", val: examTitleMeta, width: 48 },
+        { label: "EXAM SUBJECT", val: subjectLabel, width: 40 },
+        { label: "ACADEMIC SESSION", val: sessionLabel, width: 30 },
+        { label: "TERM", val: termLabel, width: 28 },
+        { label: "TIME ALLOWED", val: durationLabel, width: 28 },
     ];
-    const metaColW = 174 / 4;
-    metaCells.forEach(([label, val], idx) => {
-        const cellX = 18 + idx * metaColW;
+    let metaCursorX = 18;
+    metaColumns.forEach((col, idx) => {
         if (idx > 0) {
             doc.setDrawColor(...mixWithWhite(primary, 0.35));
             doc.setLineWidth(0.25);
-            doc.line(cellX, metaY, cellX, metaY + metaH);
+            doc.line(metaCursorX, metaY, metaCursorX, metaY + metaH);
         }
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(5.3);
+        doc.setFontSize(5.1);
         doc.setTextColor(...primary);
-        doc.text(label, cellX + 2.4, metaY + 2.7);
+        doc.text(col.label, metaCursorX + 2.2, metaY + 2.9);
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(7.1);
+        doc.setFontSize(6.9);
         doc.setTextColor(15, 23, 42);
-        const clipped = doc.splitTextToSize(val, metaColW - 4.4)[0] || val;
-        doc.text(clipped, cellX + 2.4, metaY + 6.0);
+        const clipped = doc.splitTextToSize(col.val, col.width - 4.0)[0] || col.val;
+        doc.text(clipped, metaCursorX + 2.2, metaY + 6.4);
+        metaCursorX += col.width;
     });
 
-    // Row 2: Candidate Identification + Shading Instructions
-    const infoY = metaY + metaH + 2.6;
-    const infoH = 38.5;
+    // Row 2: 3-Column Balanced Scan Band (Candidate | UNIFIED CENTER 31mm MASTER QR | Shading Guide)
+    const infoY = sheetGeo.infoYMm;
+    const infoH = sheetGeo.infoHeightMm;
 
+    // Left Card: Candidate Identification (Sign prompt removed!)
     const candX = 18;
-    const candW = 97;
+    const candW = 65.5;
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(...primary);
     doc.setLineWidth(0.35);
@@ -544,143 +541,106 @@ function renderSingleExamSheetIntoDoc(
     doc.line(candX, infoY + 6.2, candX + candW, infoY + 6.2);
 
     doc.setFillColor(...secondary);
-    doc.circle(candX + 3.6, infoY + 3.1, 1.0, "F");
+    doc.circle(candX + 3.4, infoY + 3.1, 1.0, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.1);
+    doc.setFontSize(6.8);
     doc.setTextColor(...primary);
-    doc.text(
-        candidate
-            ? "CANDIDATE IDENTIFICATION (AUTOMATIC MODE)"
-            : "CANDIDATE IDENTIFICATION (MANUAL MODE)",
-        candX + 6.2,
-        infoY + 4.1
-    );
+    doc.text("CANDIDATE IDENTIFICATION", candX + 5.8, infoY + 4.1);
 
     if (candidate) {
-        // Pre-printed Student Name, Exam ID & High-Density Square Candidate QR Barcode
-        const leftMaxW = candW - 36.5;
+        const leftMaxW = candW - 6.0;
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.2);
+        doc.setFontSize(5.8);
         doc.setTextColor(100, 116, 139);
-        doc.text("CANDIDATE NAME:", candX + 3.0, infoY + 10.0);
+        doc.text("CANDIDATE NAME", candX + 3.0, infoY + 11.2);
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(8.6);
+        doc.setFontSize(8.5);
         doc.setTextColor(15, 23, 42);
         const nameLines = doc
             .splitTextToSize((candidate.fullName || "").toUpperCase(), leftMaxW)
             .slice(0, 2);
-        doc.text(nameLines, candX + 3.0, infoY + 13.8);
+        doc.text(nameLines, candX + 3.0, infoY + 15.2);
+
+        const afterNameY = infoY + 15.2 + nameLines.length * 3.8 + 1.2;
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.22);
+        doc.line(candX + 3.0, afterNameY, candX + candW - 3.0, afterNameY);
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.0);
+        doc.setFontSize(5.8);
         doc.setTextColor(100, 116, 139);
-        doc.text("EXAM ID:", candX + 3.0, infoY + 23.0);
+        doc.text("ADMISSION / EXAM ID", candX + 3.0, Math.max(infoY + 23.8, afterNameY + 4.0));
 
         doc.setFont("courier", "bold");
-        doc.setFontSize(8.2);
+        doc.setFontSize(8.8);
         doc.setTextColor(...primary);
-        doc.text(candidate.admissionNumber, candX + 15.8, infoY + 23.0);
+        doc.text(candidate.admissionNumber, candX + 3.0, Math.max(infoY + 28.0, afterNameY + 8.0));
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(5.8);
+        doc.setFontSize(5.6);
         doc.setTextColor(100, 116, 139);
-        doc.text("EXAM:", candX + 3.0, infoY + 27.6);
+        doc.text("SHEET CODE", candX + 3.0, infoY + 33.4);
         doc.setFont("courier", "bold");
-        doc.setFontSize(7.0);
-        doc.setTextColor(15, 23, 42);
-        doc.text(`${exam.examCode} • ${candidate.barcode}`, candX + 12.2, infoY + 27.6);
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(5.8);
-        doc.setTextColor(100, 116, 139);
-        doc.text("SIGN:", candX + 3.0, infoY + 35.0);
-        doc.setDrawColor(...primary);
-        doc.setLineWidth(0.3);
-        doc.line(candX + 12.5, infoY + 35.3, candX + candW - 35.0, infoY + 35.3);
-
-        // Large white quiet-zone tray with 25mm Square Candidate QR (ExamCode + Exam ID + Barcode)
-        const qrTrayX = candX + candW - 32.0;
-        const qrTrayY = infoY + 7.2;
-        const qrTrayW = 29.5;
-        const qrTrayH = 29.8;
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(...mixWithWhite(primary, 0.3));
-        doc.setLineWidth(0.28);
-        doc.roundedRect(qrTrayX, qrTrayY, qrTrayW, qrTrayH, 0.8, 0.8, "FD");
-
-        const candidateQrPayload = encodeOmrCandidateQrPayload({
-            examId: exam.id,
-            examCode: exam.examCode,
-            studentIdentifier: candidate.admissionNumber,
-            studentBarcode: candidate.barcode,
-        });
-        drawQrCodeGraphic(
-            doc,
-            qrTrayX + 2.25,
-            qrTrayY + 0.8,
-            25.0,
-            candidateQrPayload
-        );
-
-        doc.setFont("courier", "bold");
-        doc.setFontSize(5.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text("CANDIDATE EXAM QR", qrTrayX + qrTrayW / 2, qrTrayY + 28.4, {
-            align: "center",
-        });
+        doc.setFontSize(6.6);
+        doc.setTextColor(51, 65, 85);
+        doc.text(`${exam.examCode} • ${candidate.barcode}`, candX + 3.0, infoY + 36.8);
     } else {
-        const fieldLabels = [
-            "FULL NAME:",
-            "EXAM / ADM NO.:",
-            "SIGN & DATE:",
-        ];
+        const fieldLabels = ["FULL NAME:", "EXAM / ADM NO.:"];
         fieldLabels.forEach((label, idx) => {
-            const lineY = infoY + 13.5 + idx * 8.2;
+            const lineY = infoY + 15.5 + idx * 10.5;
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(6.2);
+            doc.setFontSize(6.4);
             doc.setTextColor(51, 65, 85);
             doc.text(label, candX + 3.0, lineY);
 
             doc.setDrawColor(...primary);
             doc.setLineWidth(0.32);
-            doc.line(candX + 23.0, lineY + 0.5, candX + candW - 34.2, lineY + 0.5);
+            doc.line(candX + 3.0, lineY + 4.6, candX + candW - 3.0, lineY + 4.6);
         });
 
         doc.setFont("courier", "bold");
-        doc.setFontSize(6.2);
+        doc.setFontSize(6.5);
         doc.setTextColor(...primary);
-        doc.text(`SHEET CODE: ${exam.examCode}`, candX + 3.0, infoY + 35.6);
-
-        // Dedicated 25mm Square Sheet Verification QR on Manual Mode sheets as well
-        const qrTrayX = candX + candW - 32.0;
-        const qrTrayY = infoY + 7.2;
-        const qrTrayW = 29.5;
-        const qrTrayH = 29.8;
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(...mixWithWhite(primary, 0.3));
-        doc.setLineWidth(0.28);
-        doc.roundedRect(qrTrayX, qrTrayY, qrTrayW, qrTrayH, 0.8, 0.8, "FD");
-
-        drawQrCodeGraphic(
-            doc,
-            qrTrayX + 2.25,
-            qrTrayY + 0.8,
-            25.0,
-            qrPayload
-        );
-
-        doc.setFont("courier", "bold");
-        doc.setFontSize(5.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text("OMR SHEET CODE", qrTrayX + qrTrayW / 2, qrTrayY + 28.4, {
-            align: "center",
-        });
+        doc.text(`SHEET CODE: ${exam.examCode}`, candX + 3.0, infoY + 36.6);
     }
 
-    // Shading Instructions box
-    const shadeX = 118;
-    const shadeW = 74;
+    // Center Hero Anchor: ONE UNIFIED 31mm MASTER QR (Exam Code + Exam Fingerprint + Grid Spec + Student ID + Barcode)
+    const qrCardX = 86.0;
+    const qrCardW = 38.0;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(...primary);
+    doc.setLineWidth(0.55);
+    doc.roundedRect(qrCardX, infoY, qrCardW, infoH, 1.4, 1.4, "FD");
+
+    const unifiedQrPayload = encodeOmrUnifiedQrPayload({
+        examId: exam.id,
+        examCode: exam.examCode,
+        markingMode: candidate ? "AUTOMATIC" : normalizeMarkingMode(exam.markingMode),
+        totalQuestions,
+        optionsCount: options.length,
+        gridStartYPage1Mm: sheetGeo.gridStartYPage1Mm,
+        studentBarcode: candidate?.barcode,
+        studentIdentifier: candidate?.admissionNumber,
+    });
+    const qrBox = sheetGeo.unifiedQrBoxMm || { x: 89.5, y: infoY + 1.8, w: 31.0, h: 31.0 };
+    drawQrCodeGraphic(doc, qrBox.x, qrBox.y, qrBox.w, unifiedQrPayload);
+
+    doc.setFillColor(...primary);
+    doc.roundedRect(qrCardX + 1.6, infoY + 33.4, qrCardW - 3.2, 4.9, 0.8, 0.8, "F");
+    doc.setFont("courier", "bold");
+    doc.setFontSize(5.5);
+    doc.setTextColor(...primaryFg);
+    doc.text(
+        candidate ? "UNIFIED EXAM & STUDENT QR" : "UNIFIED EXAM SHEET QR",
+        qrCardX + qrCardW / 2,
+        infoY + 36.55,
+        { align: "center" }
+    );
+
+    // Right Card: Shading Instructions + Visual Wrong vs Correct Shading Guide
+    const shadeX = 126.5;
+    const shadeW = 65.5;
     doc.setFillColor(...mixWithWhite(secondary, 0.11));
     doc.setDrawColor(...primary);
     doc.setLineWidth(0.35);
@@ -690,33 +650,32 @@ function renderSingleExamSheetIntoDoc(
     doc.rect(shadeX, infoY, 1.3, infoH, "F");
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.2);
+    doc.setFontSize(6.9);
     doc.setTextColor(...primary);
-    doc.text("SHADING INSTRUCTIONS:", shadeX + 3.4, infoY + 4.8);
+    doc.text("SHADING INSTRUCTIONS:", shadeX + 3.2, infoY + 4.8);
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.1);
+    doc.setFontSize(5.8);
     doc.setTextColor(51, 65, 85);
     const rules = [
-        "1. Use an HB Pencil or dark pen to shade circles completely.",
-        "2. Erase cleanly if you wish to change an answer.",
-        "3. Do NOT fold, tear, or mark the black corner squares.",
+        "1. Use HB Pencil or dark pen to shade fully.",
+        "2. Erase cleanly before changing an answer.",
+        "3. Keep the 4 corner boxes & center QR clean.",
     ];
     rules.forEach((rule, idx) => {
-        doc.text(rule, shadeX + 3.4, infoY + 8.8 + idx * 3.4);
+        doc.text(rule, shadeX + 3.2, infoY + 8.8 + idx * 3.5);
     });
 
-    // Visual Wrong vs Correct Shading Guide
-    const guideX = shadeX + 3.0;
-    const guideY = infoY + 20.0;
-    const guideW = shadeW - 5.2;
-    const guideH = 16.5;
+    const guideX = shadeX + 2.8;
+    const guideY = infoY + 20.4;
+    const guideW = shadeW - 4.8;
+    const guideH = 17.2;
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(...mixWithWhite(primary, 0.35));
     doc.setLineWidth(0.3);
     doc.roundedRect(guideX, guideY, guideW, guideH, 0.9, 0.9, "FD");
 
-    const correctColW = 20.5;
+    const correctColW = 17.5;
     const wrongColW = guideW - correctColW;
     doc.setFillColor(236, 253, 245);
     doc.rect(guideX + wrongColW, guideY + 0.2, correctColW - 0.2, guideH - 0.4, "F");
@@ -724,15 +683,15 @@ function renderSingleExamSheetIntoDoc(
     doc.line(guideX + wrongColW, guideY, guideX + wrongColW, guideY + guideH);
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.5);
+    doc.setFontSize(5.2);
     doc.setTextColor(190, 18, 60);
-    doc.text("X  WRONG SHADING", guideX + 2, guideY + 3.2);
+    doc.text("X  WRONG SHADING", guideX + 1.8, guideY + 3.2);
 
     const badExamples = ["Tick", "Cross", "Partial", "Messy"] as const;
     const slotW = wrongColW / 4;
     const cxStart = guideX + slotW / 2;
-    const cy = guideY + 8.4;
-    const br = 2.4;
+    const cy = guideY + 8.8;
+    const br = 2.2;
 
     badExamples.forEach((label, idx) => {
         const cx = cxStart + idx * slotW;
@@ -743,34 +702,33 @@ function renderSingleExamSheetIntoDoc(
 
         doc.setDrawColor(15, 23, 42);
         doc.setFillColor(15, 23, 42);
-        doc.setLineWidth(0.5);
+        doc.setLineWidth(0.48);
 
         if (label === "Tick") {
-            doc.line(cx - 1.5, cy + 0.2, cx - 0.3, cy + 1.4);
-            doc.line(cx - 0.3, cy + 1.4, cx + 2.2, cy - 1.9);
+            doc.line(cx - 1.3, cy + 0.2, cx - 0.2, cy + 1.3);
+            doc.line(cx - 0.2, cy + 1.3, cx + 1.9, cy - 1.7);
         } else if (label === "Cross") {
-            doc.line(cx - 1.4, cy - 1.4, cx + 1.4, cy + 1.4);
-            doc.line(cx + 1.4, cy - 1.4, cx - 1.4, cy + 1.4);
+            doc.line(cx - 1.25, cy - 1.25, cx + 1.25, cy + 1.25);
+            doc.line(cx + 1.25, cy - 1.25, cx - 1.25, cy + 1.25);
         } else if (label === "Partial") {
-            doc.circle(cx, cy, 0.95, "F");
+            doc.circle(cx, cy, 0.9, "F");
         } else if (label === "Messy") {
-            doc.setLineWidth(0.42);
-            doc.line(cx - 2.9, cy - 1.0, cx + 2.4, cy - 1.6);
-            doc.line(cx + 2.4, cy - 1.6, cx - 2.0, cy + 0.6);
-            doc.line(cx - 2.0, cy + 0.6, cx + 2.9, cy + 0.2);
-            doc.line(cx + 2.9, cy + 0.2, cx - 1.9, cy + 2.2);
-            doc.line(cx - 1.9, cy + 2.2, cx + 2.4, cy + 1.7);
+            doc.setLineWidth(0.4);
+            doc.line(cx - 2.4, cy - 0.9, cx + 2.1, cy - 1.4);
+            doc.line(cx + 2.1, cy - 1.4, cx - 1.7, cy + 0.5);
+            doc.line(cx - 1.7, cy + 0.5, cx + 2.4, cy + 0.2);
+            doc.line(cx + 2.4, cy + 0.2, cx - 1.6, cy + 1.9);
         }
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(5.3);
+        doc.setFontSize(5.0);
         doc.setTextColor(71, 85, 105);
-        doc.text(label, cx, guideY + 14.3, { align: "center" });
+        doc.text(label, cx, guideY + 14.9, { align: "center" });
     });
 
     const corrCenterX = guideX + wrongColW + correctColW / 2;
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.5);
+    doc.setFontSize(5.2);
     doc.setTextColor(4, 120, 87);
     doc.text("OK  CORRECT", corrCenterX, guideY + 3.2, { align: "center" });
 
@@ -780,14 +738,14 @@ function renderSingleExamSheetIntoDoc(
     doc.circle(corrCenterX, cy, br, "FD");
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.4);
+    doc.setFontSize(5.1);
     doc.setTextColor(6, 95, 70);
-    doc.text("Solid Fill", corrCenterX, guideY + 14.3, { align: "center" });
+    doc.text("Solid Fill", corrCenterX, guideY + 14.9, { align: "center" });
 
-    // OMR Bubble Grid + Adaptive Pagination
+    // OMR Bubble Grid (Plain White Background — NO striped rows!)
     const gridStartYPage1 = drawAnswerGridBar(
         doc,
-        infoY + infoH + 4,
+        infoY + infoH + 3.2,
         totalQuestions,
         exam.scoringType === "MULTI_SELECT",
         primary,
@@ -801,7 +759,7 @@ function renderSingleExamSheetIntoDoc(
     const effectiveMinPitch = computeEffectiveMinRowPitchMm(totalQuestions, availHPage1);
     const page1Cap = computeOmrPdfPageCapacity(availHPage1, effectiveMinPitch);
 
-    const contStartY = 30.5;
+    const contStartY = 30.0;
     const availHCont = Math.max(20, footerLimitY - contStartY);
     const contCap = computeOmrPdfPageCapacity(availHCont, effectiveMinPitch);
 
@@ -857,6 +815,7 @@ function renderSingleExamSheetIntoDoc(
             const cellX = 18 + colIndex * (colWidth + colGap);
             const cellY = startY + rowIndex * rowPitch;
 
+            // Plain white background with crisp divider line (no stripes for optimal OMR contrast)
             doc.setDrawColor(...mixWithWhite(primary, 0.22));
             doc.setLineWidth(0.2);
             doc.line(cellX, cellY + rowPitch - 0.3, cellX + colWidth, cellY + rowPitch - 0.3);

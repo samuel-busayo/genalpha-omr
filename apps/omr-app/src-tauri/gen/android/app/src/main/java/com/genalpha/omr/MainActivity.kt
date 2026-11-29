@@ -6,11 +6,14 @@ import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.text.TextUtils
 import android.util.Base64
@@ -35,16 +38,22 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : TauriActivity() {
   private var activeBrowserDialog: Dialog? = null
+  private var tauriWebView: WebView? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -54,6 +63,7 @@ class MainActivity : TauriActivity() {
   @SuppressLint("JavascriptInterface")
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    tauriWebView = webView
     webView.addJavascriptInterface(GenAlphaAndroidBridge(), "GenAlphaNative")
   }
 
@@ -79,6 +89,97 @@ class MainActivity : TauriActivity() {
         Toast.makeText(this, "Could not open external browser: ${ex.message}", Toast.LENGTH_LONG).show()
       }
     }
+  }
+
+  private fun openHttpFollowingRedirects(
+    initialUrl: String,
+    cookies: String? = null,
+    maxRedirects: Int = 8
+  ): Pair<HttpURLConnection, String> {
+    var currentUrl = initialUrl
+    var redirects = 0
+    while (true) {
+      val parsed = URL(currentUrl)
+      val conn = (parsed.openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        connectTimeout = 20000
+        readTimeout = 60000
+        setRequestProperty("User-Agent", "GenAlphaOMR-Android/1.0")
+        val cookieHeader = cookies?.takeIf { it.isNotBlank() }
+          ?: CookieManager.getInstance().getCookie(currentUrl)
+        if (!cookieHeader.isNullOrBlank()) {
+          setRequestProperty("Cookie", cookieHeader)
+        }
+      }
+      conn.connect()
+      val status = conn.responseCode
+      if (status in listOf(301, 302, 303, 307, 308)) {
+        val location = conn.getHeaderField("Location")
+        conn.disconnect()
+        if (location.isNullOrBlank() || redirects >= maxRedirects) {
+          throw IllegalStateException("Too many redirects while downloading file.")
+        }
+        currentUrl = URL(parsed, location).toString()
+        redirects += 1
+        continue
+      }
+      if (status >= 400) {
+        conn.disconnect()
+        throw IllegalStateException("Download failed (HTTP $status).")
+      }
+      return Pair(conn, currentUrl)
+    }
+  }
+
+  private fun copyFileToPublicDownloads(
+    sourceFile: File,
+    safeName: String,
+    mimeType: String?
+  ): String {
+    val safeMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+        put(MediaStore.Downloads.MIME_TYPE, safeMime)
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GenAlphaOMR")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+      val resolver = contentResolver
+      val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("Could not create Downloads MediaStore entry")
+
+      resolver.openOutputStream(uri)?.use { out ->
+        FileInputStream(sourceFile).use { input ->
+          input.copyTo(out, 32768)
+          out.flush()
+        }
+      }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(uri, values, null, null)
+      return "Downloads/GenAlphaOMR/$safeName"
+    }
+
+    @Suppress("DEPRECATION")
+    val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    val suiteDir = File(downloadsDir, "GenAlphaOMR")
+    if (!suiteDir.exists()) suiteDir.mkdirs()
+    var target = File(suiteDir, safeName)
+    var suffix = 1
+    while (target.exists() && suffix < 500) {
+      val base = safeName.substringBeforeLast('.')
+      val ext = if (safeName.contains('.')) ".${safeName.substringAfterLast('.')}" else ""
+      target = File(suiteDir, "$base ($suffix)$ext")
+      suffix += 1
+    }
+    FileInputStream(sourceFile).use { input ->
+      FileOutputStream(target).use { out ->
+        input.copyTo(out, 32768)
+        out.flush()
+      }
+    }
+    return target.absolutePath
   }
 
   private fun saveBytesToPublicDownloads(
@@ -129,6 +230,91 @@ class MainActivity : TauriActivity() {
     return target.absolutePath
   }
 
+  private fun launchApkInstaller(apkFile: File): Boolean {
+    return try {
+      val contentUri = FileProvider.getUriForFile(
+        this,
+        "${packageName}.fileprovider",
+        apkFile
+      )
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      startActivity(intent)
+      true
+    } catch (ex: Exception) {
+      runOnUiThread {
+        Toast.makeText(
+          this,
+          "APK downloaded to Downloads/GenAlphaOMR (${apkFile.name}). Tap it there if installer prompt was blocked.",
+          Toast.LENGTH_LONG
+        ).show()
+      }
+      false
+    }
+  }
+
+  private fun streamUrlDownload(
+    dlUrl: String,
+    suggestedFileName: String? = null,
+    contentDisposition: String? = null,
+    mimeType: String? = null,
+    cookies: String? = null,
+    onProgress: (receivedBytes: Long, totalBytes: Long) -> Unit
+  ): Triple<File, String, String> {
+    val (conn, finalUrl) = openHttpFollowingRedirects(dlUrl, cookies)
+    try {
+      val cdHeader = conn.getHeaderField("Content-Disposition") ?: contentDisposition
+      val resolvedMime = conn.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
+        ?: mimeType
+        ?: if (finalUrl.endsWith(".apk", ignoreCase = true)) "application/vnd.android.package-archive" else "application/octet-stream"
+      val guessed = sanitizeFileName(
+        suggestedFileName?.takeIf { it.isNotBlank() }
+          ?: URLUtil.guessFileName(finalUrl, cdHeader, resolvedMime)
+      )
+      val updatesDir = File(filesDir, "updates").apply { mkdirs() }
+      val localFile = File(updatesDir, guessed)
+      val totalBytes = conn.contentLengthLong
+      var receivedBytes = 0L
+      var lastEmitTime = 0L
+
+      conn.inputStream.use { input ->
+        FileOutputStream(localFile).use { output ->
+          val buf = ByteArray(32768)
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            output.write(buf, 0, read)
+            receivedBytes += read
+            val now = System.currentTimeMillis()
+            if (now - lastEmitTime >= 150) {
+              lastEmitTime = now
+              onProgress(receivedBytes, totalBytes)
+            }
+          }
+          output.flush()
+        }
+      }
+      onProgress(receivedBytes, if (totalBytes > 0) totalBytes else receivedBytes)
+
+      val publicPath = copyFileToPublicDownloads(localFile, guessed, resolvedMime)
+      return Triple(localFile, publicPath, resolvedMime)
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  private fun emitJsUpdateEvent(payload: JSONObject) {
+    val webView = tauriWebView ?: return
+    val script = "window.dispatchEvent(new CustomEvent('omr:update-progress', { detail: ${payload.toString()} }));"
+    mainHandler.post {
+      try {
+        webView.evaluateJavascript(script, null)
+      } catch (_: Exception) {}
+    }
+  }
+
   @SuppressLint("SetJavaScriptEnabled")
   private fun launchInAppBrowserDialog(url: String, title: String) {
     runOnUiThread {
@@ -138,6 +324,10 @@ class MainActivity : TauriActivity() {
         val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
         dialog.window?.let { win ->
           WindowCompat.setDecorFitsSystemWindows(win, false)
+          win.setBackgroundDrawable(ColorDrawable(Color.WHITE))
+          @Suppress("DEPRECATION")
+          win.statusBarColor = Color.parseColor("#141F52")
+          WindowInsetsControllerCompat(win, win.decorView).isAppearanceLightStatusBars = false
           win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
@@ -226,6 +416,7 @@ class MainActivity : TauriActivity() {
         }
 
         val contentFrame = FrameLayout(this).apply {
+          setBackgroundColor(Color.WHITE)
           layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
@@ -251,6 +442,13 @@ class MainActivity : TauriActivity() {
           settings.loadWithOverviewMode = true
           settings.builtInZoomControls = true
           settings.displayZoomControls = false
+          @Suppress("DEPRECATION")
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            settings.forceDark = WebSettings.FORCE_DARK_OFF
+          }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            settings.isAlgorithmicDarkeningAllowed = false
+          }
           CookieManager.getInstance().setAcceptCookie(true)
           CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         }
@@ -269,9 +467,9 @@ class MainActivity : TauriActivity() {
           isIndeterminate = true
         }
         val loadingLabel = TextView(this).apply {
-          text = "Connecting to your portal..."
+          text = "Connecting..."
           setTextColor(Color.parseColor("#1E293B"))
-          textSize = 14f
+          textSize = 15f
           setTypeface(typeface, Typeface.BOLD)
           gravity = Gravity.CENTER
           setPadding(0, 24, 0, 8)
@@ -279,11 +477,11 @@ class MainActivity : TauriActivity() {
         val loadingSub = TextView(this).apply {
           text = url
           setTextColor(Color.parseColor("#64748B"))
-          textSize = 11f
+          textSize = 11.5f
           gravity = Gravity.CENTER
           setPadding(0, 0, 0, 28)
         }
-        val loadingExtBtn = Button(this).apply {
+        val loadingActionBtn = Button(this).apply {
           text = "Open in External Browser Instead"
           isAllCaps = false
           textSize = 12f
@@ -294,7 +492,7 @@ class MainActivity : TauriActivity() {
         loadingOverlay.addView(spinner)
         loadingOverlay.addView(loadingLabel)
         loadingOverlay.addView(loadingSub)
-        loadingOverlay.addView(loadingExtBtn)
+        loadingOverlay.addView(loadingActionBtn)
 
         val errorOverlay = LinearLayout(this).apply {
           orientation = LinearLayout.VERTICAL
@@ -315,7 +513,7 @@ class MainActivity : TauriActivity() {
           gravity = Gravity.CENTER
         }
         val errorMsg = TextView(this).apply {
-          text = "Check your connection or open the portal in your device browser."
+          text = "Check your connection or open the page in your device browser."
           setTextColor(Color.parseColor("#475569"))
           textSize = 13f
           gravity = Gravity.CENTER
@@ -341,8 +539,25 @@ class MainActivity : TauriActivity() {
         errorOverlay.addView(errorExtBtn)
 
         var currentUrl = url
-        loadingExtBtn.setOnClickListener {
-          openExternalUrl(currentUrl)
+        var hasCommittedPage = false
+        var downloadInProgress = false
+        var downloadedApkFile: File? = null
+
+        val stalledWatchdog = Runnable {
+          if (!hasCommittedPage && !downloadInProgress && errorOverlay.visibility != View.VISIBLE) {
+            loadingLabel.text = "Page is taking longer to display"
+            loadingSub.text = "Tap Open in External Browser if this link starts a background download."
+          }
+        }
+        mainHandler.postDelayed(stalledWatchdog, 9000)
+
+        loadingActionBtn.setOnClickListener {
+          val apkReady = downloadedApkFile
+          if (apkReady != null && apkReady.exists()) {
+            launchApkInstaller(apkReady)
+          } else {
+            openExternalUrl(currentUrl)
+          }
         }
         externalBtn.setOnClickListener {
           openExternalUrl(wv.url ?: currentUrl)
@@ -351,6 +566,13 @@ class MainActivity : TauriActivity() {
           openExternalUrl(currentUrl)
         }
         retryBtn.setOnClickListener {
+          hasCommittedPage = false
+          downloadInProgress = false
+          downloadedApkFile = null
+          spinner.visibility = View.VISIBLE
+          loadingLabel.text = "Connecting..."
+          loadingSub.text = currentUrl
+          loadingActionBtn.text = "Open in External Browser Instead"
           errorOverlay.visibility = View.GONE
           loadingOverlay.visibility = View.VISIBLE
           wv.loadUrl(currentUrl)
@@ -359,7 +581,10 @@ class MainActivity : TauriActivity() {
           dialog.dismiss()
         }
         reloadBtn.setOnClickListener {
+          hasCommittedPage = false
+          downloadInProgress = false
           errorOverlay.visibility = View.GONE
+          loadingOverlay.visibility = View.VISIBLE
           wv.reload()
         }
 
@@ -367,13 +592,13 @@ class MainActivity : TauriActivity() {
           override fun onProgressChanged(view: WebView?, newProgress: Int) {
             progress.progress = newProgress
             progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
-            if (newProgress >= 85 && errorOverlay.visibility != View.VISIBLE) {
+            if (!downloadInProgress && hasCommittedPage && newProgress >= 95 && errorOverlay.visibility != View.VISIBLE) {
               loadingOverlay.visibility = View.GONE
             }
           }
 
           override fun onReceivedTitle(view: WebView?, pageTitle: String?) {
-            if (!pageTitle.isNullOrBlank()) {
+            if (!pageTitle.isNullOrBlank() && pageTitle != "about:blank") {
               titleView.text = pageTitle
             }
           }
@@ -388,24 +613,29 @@ class MainActivity : TauriActivity() {
               } catch (_: Exception) {}
               return true
             }
+            hasCommittedPage = false
             currentUrl = reqUrl
             urlView.text = reqUrl
             return false
           }
 
           override fun onPageCommitVisible(view: WebView?, committedUrl: String?) {
-            if (errorOverlay.visibility != View.VISIBLE) {
-              loadingOverlay.visibility = View.GONE
+            if (!downloadInProgress && !committedUrl.isNullOrBlank() && committedUrl != "about:blank") {
+              hasCommittedPage = true
+              if (errorOverlay.visibility != View.VISIBLE) {
+                loadingOverlay.visibility = View.GONE
+              }
             }
           }
 
           override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-            if (!loadedUrl.isNullOrBlank()) {
+            if (!downloadInProgress && !loadedUrl.isNullOrBlank() && loadedUrl != "about:blank") {
+              hasCommittedPage = true
               currentUrl = loadedUrl
               urlView.text = loadedUrl
-            }
-            if (errorOverlay.visibility != View.VISIBLE) {
-              loadingOverlay.visibility = View.GONE
+              if (errorOverlay.visibility != View.VISIBLE) {
+                loadingOverlay.visibility = View.GONE
+              }
             }
           }
 
@@ -414,7 +644,7 @@ class MainActivity : TauriActivity() {
             request: WebResourceRequest?,
             error: WebResourceError?
           ) {
-            if (request?.isForMainFrame == true) {
+            if (request?.isForMainFrame == true && !downloadInProgress) {
               loadingOverlay.visibility = View.GONE
               errorOverlay.visibility = View.VISIBLE
               val desc = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Connection error"
@@ -427,7 +657,7 @@ class MainActivity : TauriActivity() {
             request: WebResourceRequest?,
             errorResponse: WebResourceResponse?
           ) {
-            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 200) >= 500) {
+            if (request?.isForMainFrame == true && !downloadInProgress && (errorResponse?.statusCode ?: 200) >= 400) {
               loadingOverlay.visibility = View.GONE
               errorOverlay.visibility = View.VISIBLE
               errorMsg.text = "Server returned HTTP ${errorResponse?.statusCode}. Please try again or open externally."
@@ -447,38 +677,73 @@ class MainActivity : TauriActivity() {
         }
 
         wv.setDownloadListener { dlUrl, _, contentDisposition, mimeType, _ ->
+          downloadInProgress = true
+          mainHandler.removeCallbacks(stalledWatchdog)
+          loadingOverlay.visibility = View.VISIBLE
+          errorOverlay.visibility = View.GONE
+          spinner.visibility = View.VISIBLE
+          loadingLabel.text = "Downloading file..."
+          loadingSub.text = dlUrl
+
           if (dlUrl.startsWith("data:")) {
             try {
               val b64 = dlUrl.substringAfter("base64,", "")
               val bytes = Base64.decode(b64, Base64.DEFAULT)
               val guessed = URLUtil.guessFileName("download", contentDisposition, mimeType)
               val saved = saveBytesToPublicDownloads(guessed, mimeType, bytes)
+              spinner.visibility = View.GONE
+              loadingLabel.text = "Download Complete"
+              loadingSub.text = "Saved to $saved"
               Toast.makeText(this, "Saved in app to $saved", Toast.LENGTH_LONG).show()
             } catch (ex: Exception) {
-              Toast.makeText(this, "Download failed: ${ex.message}", Toast.LENGTH_LONG).show()
+              spinner.visibility = View.GONE
+              loadingLabel.text = "Download Failed"
+              loadingSub.text = ex.message ?: "Could not save file."
             }
             return@setDownloadListener
           }
 
           Thread {
             try {
-              val conn = (URL(dlUrl).openConnection() as HttpURLConnection).apply {
-                val cookies = CookieManager.getInstance().getCookie(dlUrl)
-                if (!cookies.isNullOrBlank()) setRequestProperty("Cookie", cookies)
-                connectTimeout = 15000
-                readTimeout = 30000
-              }
-              conn.connect()
-              val bytes = conn.inputStream.use { it.readBytes() }
-              val cdHeader = conn.getHeaderField("Content-Disposition") ?: contentDisposition
-              val resolvedMime = conn.contentType ?: mimeType
-              val guessed = URLUtil.guessFileName(dlUrl, cdHeader, resolvedMime)
-              val saved = saveBytesToPublicDownloads(guessed, resolvedMime, bytes)
+              val (localFile, savedPath, resolvedMime) = streamUrlDownload(
+                dlUrl = dlUrl,
+                contentDisposition = contentDisposition,
+                mimeType = mimeType,
+                onProgress = { received, total ->
+                  val pct = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else -1
+                  val mbRecv = String.format("%.1f", received / 1048576.0)
+                  val statusText = if (pct >= 0) {
+                    val mbTotal = String.format("%.1f", total / 1048576.0)
+                    "$pct% ($mbRecv / $mbTotal MB)"
+                  } else {
+                    "$mbRecv MB downloaded..."
+                  }
+                  runOnUiThread {
+                    loadingLabel.text = "Downloading Update / File..."
+                    loadingSub.text = statusText
+                  }
+                }
+              )
+
+              val isApk = localFile.name.endsWith(".apk", ignoreCase = true) ||
+                resolvedMime.contains("android.package-archive", ignoreCase = true)
+
               runOnUiThread {
-                Toast.makeText(this, "Saved in app to $saved", Toast.LENGTH_LONG).show()
+                spinner.visibility = View.GONE
+                loadingLabel.text = if (isApk) "Update Ready to Install" else "Download Complete"
+                loadingSub.text = "Saved to $savedPath"
+                if (isApk) {
+                  downloadedApkFile = localFile
+                  loadingActionBtn.text = "Install Update Now"
+                  launchApkInstaller(localFile)
+                }
+                Toast.makeText(this, "Saved to $savedPath", Toast.LENGTH_LONG).show()
               }
             } catch (ex: Exception) {
               runOnUiThread {
+                spinner.visibility = View.GONE
+                loadingLabel.text = "Download Error"
+                loadingSub.text = ex.message ?: "Could not download file."
                 Toast.makeText(this, "Download error: ${ex.message}", Toast.LENGTH_LONG).show()
               }
             }
@@ -486,6 +751,7 @@ class MainActivity : TauriActivity() {
         }
 
         dialog.setOnDismissListener {
+          mainHandler.removeCallbacks(stalledWatchdog)
           try {
             wv.destroy()
           } catch (_: Exception) {}
@@ -522,6 +788,59 @@ class MainActivity : TauriActivity() {
       if (url.startsWith("http://") || url.startsWith("https://")) {
         openExternalUrl(url)
       }
+    }
+
+    @JavascriptInterface
+    fun downloadAndInstallUpdate(url: String, filename: String) {
+      if (!url.startsWith("http://") && !url.startsWith("https://")) {
+        emitJsUpdateEvent(JSONObject().apply {
+          put("stage", "error")
+          put("error", "Invalid update download URL.")
+        })
+        return
+      }
+
+      emitJsUpdateEvent(JSONObject().apply {
+        put("stage", "downloading")
+        put("percent", 0)
+        put("receivedBytes", 0)
+        put("totalBytes", 0)
+      })
+
+      Thread {
+        try {
+          val (localFile, savedPath, _) = streamUrlDownload(
+            dlUrl = url,
+            suggestedFileName = filename,
+            mimeType = "application/vnd.android.package-archive",
+            onProgress = { received, total ->
+              val pct = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else 0
+              emitJsUpdateEvent(JSONObject().apply {
+                put("stage", "downloading")
+                put("percent", pct)
+                put("receivedBytes", received)
+                put("totalBytes", total)
+              })
+            }
+          )
+
+          emitJsUpdateEvent(JSONObject().apply {
+            put("stage", "ready")
+            put("percent", 100)
+            put("filePath", savedPath)
+            put("fileName", localFile.name)
+          })
+
+          runOnUiThread {
+            launchApkInstaller(localFile)
+          }
+        } catch (ex: Exception) {
+          emitJsUpdateEvent(JSONObject().apply {
+            put("stage", "error")
+            put("error", ex.message ?: "Failed to download APK update.")
+          })
+        }
+      }.start()
     }
 
     @JavascriptInterface

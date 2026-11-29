@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
     AlertTriangle,
     CheckCircle2,
+    Crop,
     Eye,
     EyeOff,
     QrCode,
@@ -34,6 +35,7 @@ interface ScanReviewModalProps {
     }) => Promise<void>;
     onRetake: () => void;
     retakeLabel?: string;
+    onAdjustCorners?: () => void;
     onCancel: () => void;
 }
 
@@ -44,6 +46,7 @@ export function ScanReviewModal({
     onConfirmSave,
     onRetake,
     retakeLabel = "Retake",
+    onAdjustCorners,
     onCancel,
 }: ScanReviewModalProps) {
     const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -365,6 +368,20 @@ export function ScanReviewModal({
                                     {scanResult.boundaryAssisted && (
                                         <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 text-[10px] font-bold">
                                             Edge Assisted
+                                        </span>
+                                    )}
+                                    {scanResult.manualCropped && (
+                                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                            Manual Crop
+                                        </span>
+                                    )}
+                                    {scanResult.enhanceMode && scanResult.enhanceMode !== "auto" && (
+                                        <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[10px] font-bold">
+                                            {scanResult.enhanceMode === "no_shadow"
+                                                ? "No Shadow"
+                                                : scanResult.enhanceMode === "high_contrast"
+                                                    ? "High Contrast"
+                                                    : "Original"}
                                         </span>
                                     )}
                                 </>
@@ -820,16 +837,27 @@ export function ScanReviewModal({
                 </div>
 
                 {/* Sticky Footer Actions */}
-                <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+                <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
                     {wrongSheetError ? (
                         <>
-                            <button
-                                type="button"
-                                onClick={onCancel}
-                                className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
-                            >
-                                <X className="h-4 w-4" /> Close
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={onCancel}
+                                    className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
+                                >
+                                    <X className="h-4 w-4" /> Close
+                                </button>
+                                {onAdjustCorners && (
+                                    <button
+                                        type="button"
+                                        onClick={onAdjustCorners}
+                                        className="h-11 px-4 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-black flex items-center gap-1.5"
+                                    >
+                                        <Crop className="h-4 w-4" /> Adjust Corners
+                                    </button>
+                                )}
+                            </div>
 
                             <button
                                 type="button"
@@ -841,13 +869,24 @@ export function ScanReviewModal({
                         </>
                     ) : (
                         <>
-                            <button
-                                type="button"
-                                onClick={onRetake}
-                                className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
-                            >
-                                <RotateCcw className="h-4 w-4" /> {retakeLabel}
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={onRetake}
+                                    className="h-11 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold flex items-center gap-1.5"
+                                >
+                                    <RotateCcw className="h-4 w-4" /> {retakeLabel}
+                                </button>
+                                {onAdjustCorners && (
+                                    <button
+                                        type="button"
+                                        onClick={onAdjustCorners}
+                                        className="h-11 px-3.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-black flex items-center gap-1.5"
+                                    >
+                                        <Crop className="h-4 w-4" /> Adjust Corners
+                                    </button>
+                                )}
+                            </div>
 
                             <button
                                 type="button"

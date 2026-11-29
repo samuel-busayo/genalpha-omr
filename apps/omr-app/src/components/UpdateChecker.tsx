@@ -1,6 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { openUrlInAppBrowser } from "../lib/inAppBrowser";
+import {
+    isTauriEnvironment,
+    openUrlInAppBrowser,
+    openUrlInExternalBrowser,
+} from "../lib/inAppBrowser";
 import {
     ENDPOINTS,
     IS_DEV_BUILD,
@@ -52,7 +57,15 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.1.2");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.1.3");
+    const [downloadState, setDownloadState] = useState<{
+        stage: "idle" | "downloading" | "ready" | "error";
+        percent: number;
+        receivedBytes: number;
+        totalBytes: number;
+        filePath?: string;
+        error?: string;
+    }>({ stage: "idle", percent: 0, receivedBytes: 0, totalBytes: 0 });
     const [runtimePlatform, setRuntimePlatform] = useState<AppPlatform>(() => {
         if (typeof navigator === "undefined") return "android";
         const ua = navigator.userAgent || "";
@@ -171,6 +184,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     // Listen for explicit user-triggered "Check Updates" clicks
     useEffect(() => {
         const handleTrigger = () => {
+            setDownloadState({ stage: "idle", percent: 0, receivedBytes: 0, totalBytes: 0 });
             performUpdateCheck();
         };
         window.addEventListener(OMR_CHECK_UPDATES_EVENT, handleTrigger);
@@ -178,6 +192,47 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             window.removeEventListener(OMR_CHECK_UPDATES_EVENT, handleTrigger);
         };
     }, [performUpdateCheck]);
+
+    // Subscribe to native download progress from both Android bridge and Tauri desktop events
+    useEffect(() => {
+        const applyProgress = (detail: any) => {
+            if (!detail) return;
+            const stage = detail.stage === "ready" || detail.stage === "error" || detail.stage === "downloading"
+                ? detail.stage
+                : "downloading";
+            setDownloadState({
+                stage,
+                percent: Number(detail.percent) || 0,
+                receivedBytes: Number(detail.receivedBytes) || 0,
+                totalBytes: Number(detail.totalBytes) || 0,
+                filePath: detail.filePath || undefined,
+                error: detail.error || undefined,
+            });
+            if (stage === "ready" || stage === "error") {
+                setIsDownloading(false);
+            }
+        };
+
+        const domHandler = (ev: Event) => {
+            applyProgress((ev as CustomEvent).detail);
+        };
+        window.addEventListener("omr:update-progress", domHandler);
+
+        let unlistenTauri: (() => void) | undefined;
+        if (isTauriEnvironment()) {
+            import("@tauri-apps/api/event")
+                .then(({ listen }) => listen("omr://update-progress", (e) => applyProgress(e.payload)))
+                .then((fn) => {
+                    unlistenTauri = fn;
+                })
+                .catch(() => {});
+        }
+
+        return () => {
+            window.removeEventListener("omr:update-progress", domHandler);
+            if (unlistenTauri) unlistenTauri();
+        };
+    }, []);
 
     if (!isOpen) return null;
 
@@ -218,16 +273,69 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             : "android";
     const downloadUrl = versionInfo ? resolveTargetDownloadUrl(activeTarget) : "";
 
+    const suggestedUpdateFilename = versionInfo
+        ? activeTarget === "windows-exe"
+            ? `omrtech-windows-${versionInfo.version}-x64-setup.exe`
+            : activeTarget === "windows-msi"
+                ? `omrtech-windows-${versionInfo.version}-x64.msi`
+                : `omrtech-android-${versionInfo.version}.apk`
+        : "GenAlpha-OMR-Update";
+
     const handleDownload = async () => {
         if (!downloadUrl) return;
         setIsDownloading(true);
+        setDownloadState({ stage: "downloading", percent: 0, receivedBytes: 0, totalBytes: 0 });
 
         try {
+            if (activeTarget === "ios") {
+                await openUrlInExternalBrowser(downloadUrl);
+                setDownloadState({ stage: "ready", percent: 100, receivedBytes: 0, totalBytes: 0 });
+                setIsDownloading(false);
+                return;
+            }
+
+            if (typeof window !== "undefined" && window.GenAlphaNative?.downloadAndInstallUpdate) {
+                window.GenAlphaNative.downloadAndInstallUpdate(downloadUrl, suggestedUpdateFilename);
+                return;
+            }
+
+            if (isTauriEnvironment()) {
+                const savedPath = await invoke<string>("download_and_install_update", {
+                    url: downloadUrl,
+                    filename: suggestedUpdateFilename,
+                });
+                setDownloadState((prev) => ({
+                    ...prev,
+                    stage: "ready",
+                    percent: 100,
+                    filePath: savedPath || prev.filePath,
+                }));
+                setIsDownloading(false);
+                return;
+            }
+
             await openUrlInAppBrowser(downloadUrl, "GenAlpha OMR Update");
-        } catch (openErr) {
-            console.warn("[OMR] In-app update download failed:", openErr);
-        } finally {
-            setTimeout(() => setIsDownloading(false), 1800);
+            setDownloadState({ stage: "idle", percent: 0, receivedBytes: 0, totalBytes: 0 });
+            setIsDownloading(false);
+        } catch (openErr: any) {
+            console.warn("[OMR] Direct update download failed:", openErr);
+            setDownloadState({
+                stage: "error",
+                percent: 0,
+                receivedBytes: 0,
+                totalBytes: 0,
+                error: openErr?.message || "Direct installer download failed. Try Open in Browser below.",
+            });
+            setIsDownloading(false);
+        }
+    };
+
+    const handleOpenInBrowserFallback = async () => {
+        if (!downloadUrl) return;
+        try {
+            await openUrlInExternalBrowser(downloadUrl);
+        } catch {
+            await openUrlInAppBrowser(downloadUrl, "GenAlpha OMR Update").catch(() => {});
         }
     };
 
@@ -465,6 +573,54 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                 </div>
                             )}
 
+                            {downloadState.stage === "downloading" && (
+                                <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-2">
+                                    <div className="flex items-center justify-between text-[11px] font-bold text-indigo-900">
+                                        <span>Downloading installer directly...</span>
+                                        <span>
+                                            {downloadState.percent > 0
+                                                ? `${downloadState.percent}%`
+                                                : downloadState.receivedBytes > 0
+                                                    ? `${(downloadState.receivedBytes / 1048576).toFixed(1)} MB`
+                                                    : "Starting..."}
+                                        </span>
+                                    </div>
+                                    <div className="h-2 w-full rounded-full bg-indigo-100 overflow-hidden">
+                                        <div
+                                            className="h-full bg-indigo-600 transition-all duration-150"
+                                            style={{
+                                                width: `${Math.max(4, downloadState.percent || 12)}%`,
+                                            }}
+                                        />
+                                    </div>
+                                    {downloadState.totalBytes > 0 && (
+                                        <p className="text-[10px] font-semibold text-indigo-700">
+                                            {(downloadState.receivedBytes / 1048576).toFixed(1)} MB /{" "}
+                                            {(downloadState.totalBytes / 1048576).toFixed(1)} MB
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
+                            {downloadState.stage === "ready" && (
+                                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-900 space-y-1">
+                                    <p className="font-black text-emerald-950">
+                                        Update Downloaded &amp; Installer Launched
+                                    </p>
+                                    {downloadState.filePath && (
+                                        <p className="font-mono text-[10px] break-all text-emerald-800">
+                                            Saved to: {downloadState.filePath}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
+                            {downloadState.stage === "error" && downloadState.error && (
+                                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+                                    {downloadState.error}
+                                </div>
+                            )}
+
                             <div className="flex items-center gap-2.5 pt-1">
                                 <button
                                     type="button"
@@ -501,7 +657,11 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                                     d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
                                                 />
                                             </svg>
-                                            <span>Opening Installer...</span>
+                                            <span>
+                                                {downloadState.percent > 0
+                                                    ? `Downloading ${downloadState.percent}%...`
+                                                    : "Downloading Installer..."}
+                                            </span>
                                         </>
                                     ) : (
                                         <>
@@ -523,6 +683,14 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                     )}
                                 </button>
                             </div>
+
+                            <button
+                                type="button"
+                                onClick={handleOpenInBrowserFallback}
+                                className="w-full text-center text-[11px] font-bold text-slate-500 hover:text-primary py-1 transition-colors"
+                            >
+                                Prefer external browser? Download via Chrome / Edge
+                            </button>
                         </div>
                     )}
                 </div>

@@ -2,9 +2,10 @@ import { normalizeMarkingMode } from "./barcode.js";
 import type { MarkingMode } from "./types.js";
 
 export interface OmrSheetQrMetadata {
-    version: 1;
-    kind?: "manifest" | "candidate";
+    version: 1 | 2;
+    kind?: "manifest" | "candidate" | "unified";
     examId?: string;
+    examIdHash?: string;
     examCode: string;
     markingMode: MarkingMode;
     totalQuestions?: number;
@@ -17,8 +18,82 @@ export interface OmrSheetQrMetadata {
 }
 
 /**
- * Encodes machine-readable sheet calibration metadata into a compact ASCII string
- * written to the Page 1 top-right QR matrix (and Manual Mode sheet verification QR).
+ * Computes a deterministic 6-character uppercase hex fingerprint from an exam ID
+ * (pure JS FNV-1a so it runs identically in browsers, Tauri WebView, and Node).
+ */
+export function computeShortExamFingerprint(examId?: string | null): string {
+    const clean = (examId || "").trim();
+    if (!clean) return "";
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < clean.length; i++) {
+        hash ^= clean.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).toUpperCase().padStart(8, "0").slice(0, 6);
+}
+
+function toQrAlphanumericField(raw?: string | null): string {
+    return (raw || "")
+        .trim()
+        .toUpperCase()
+        .replace(/[^0-9A-Z $%+\-./:]/g, "-");
+}
+
+function buildExamCodePrefix(examCode: string): string {
+    return (
+        (examCode || "OMR")
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "")
+            .slice(0, 6) || "OMR"
+    );
+}
+
+/**
+ * Encodes ALL exam + calibration + student identity fields into ONE compact pure-Alphanumeric
+ * QR payload (`GA3*...`) for the large 31mm center QR code on v2 OMR sheets.
+ *
+ * Uses QR Alphanumeric mode (5.5 bits/char) so:
+ * - Manual mode (~36 chars) fits QR Version 2-M (25x25 modules = ~1.11mm/module)
+ * - Automatic mode (~57 chars) fits QR Version 3-M (29x29 modules = ~0.97mm/module)
+ */
+export function encodeOmrUnifiedQrPayload(meta: {
+    examId?: string;
+    examCode: string;
+    markingMode: MarkingMode | string;
+    totalQuestions?: number;
+    optionsCount?: number;
+    gridStartYPage1Mm?: number;
+    studentBarcode?: string;
+    studentIdentifier?: string;
+}): string {
+    const mode = normalizeMarkingMode(meta.markingMode);
+    const modeTag = mode === "AUTOMATIC" ? "A" : "M";
+    const examCode = toQrAlphanumericField(meta.examCode || "OMR");
+    const totalQ = Math.max(1, Math.round(meta.totalQuestions || 50));
+    const opts = meta.optionsCount === 5 ? 5 : 4;
+    const gridStartTenths = Math.round((meta.gridStartYPage1Mm ?? 105.1) * 10);
+    const examHash = computeShortExamFingerprint(meta.examId);
+
+    const base = `GA3*${examCode}*${modeTag}*${totalQ}*${opts}*${gridStartTenths}*${examHash}`;
+    if (mode !== "AUTOMATIC") {
+        return base;
+    }
+
+    const rawBc = toQrAlphanumericField(meta.studentBarcode);
+    const expectedPrefix = `GA-${buildExamCodePrefix(examCode)}-`;
+    // Compress standard `GA-<PREFIX>-<8HEX>` down to `<8HEX>` to stay inside QR Version 3-M (<=64 chars)
+    const compactBc =
+        rawBc.startsWith(expectedPrefix) && /^[0-9A-F]{8}$/.test(rawBc.slice(expectedPrefix.length))
+            ? rawBc.slice(expectedPrefix.length)
+            : rawBc;
+    const studentId = toQrAlphanumericField(meta.studentIdentifier);
+
+    if (!compactBc && !studentId) return base;
+    return `${base}*${compactBc}*${studentId}`;
+}
+
+/**
+ * Legacy encoder: top-right manifest `GA1|...` payload (kept for backward compatibility / tests).
  */
 export function encodeOmrSheetQrPayload(meta: Omit<OmrSheetQrMetadata, "version">): string {
     const modeTag = normalizeMarkingMode(meta.markingMode) === "AUTOMATIC" ? "A" : "M";
@@ -36,8 +111,7 @@ export function encodeOmrSheetQrPayload(meta: Omit<OmrSheetQrMetadata, "version"
 }
 
 /**
- * Encodes a compact high-legibility candidate identity payload (`GA2|...`) for the large
- * square QR printed inside the Candidate Identification box on Automatic Marking sheets.
+ * Legacy encoder: candidate square `GA2|...` payload (kept for backward compatibility / tests).
  */
 export function encodeOmrCandidateQrPayload(meta: {
     examId?: string;
@@ -54,11 +128,53 @@ export function encodeOmrCandidateQrPayload(meta: {
 }
 
 /**
- * Parses header manifest `GA1|...`, candidate square `GA2|...`, or legacy `EXAM:BARCODE` QR strings.
+ * Parses v2 unified `GA3*...`, legacy header `GA1|...`, legacy candidate `GA2|...`,
+ * or `EXAM:BARCODE` QR strings.
  */
 export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null {
     const trimmed = (raw || "").trim();
     if (!trimmed) return null;
+
+    if (trimmed.startsWith("GA3*")) {
+        const parts = trimmed.split("*");
+        if (parts.length < 7) return null;
+        const examCode = parts[1]?.trim().toUpperCase() || "";
+        if (!examCode) return null;
+
+        const markingMode: MarkingMode = parts[2] === "A" ? "AUTOMATIC" : "MANUAL";
+        const totalQuestions = Number(parts[3]) || undefined;
+        const optionsCount = Number(parts[4]) || undefined;
+        const gridStartTenths = Number(parts[5]);
+        const gridStartYPage1Mm = Number.isFinite(gridStartTenths)
+            ? gridStartTenths / 10
+            : undefined;
+        const availHeightPage1Mm =
+            typeof gridStartYPage1Mm === "number"
+                ? Number(Math.max(20, 278.5 - gridStartYPage1Mm).toFixed(2))
+                : undefined;
+        const examIdHash = parts[6]?.trim().toUpperCase() || undefined;
+        const rawBc = parts[7]?.trim().toUpperCase() || "";
+        const studentBarcode = rawBc
+            ? /^[0-9A-F]{8}$/.test(rawBc)
+                ? `GA-${buildExamCodePrefix(examCode)}-${rawBc}`
+                : rawBc
+            : undefined;
+        const studentIdentifier = parts[8]?.trim() || undefined;
+
+        return {
+            version: 2,
+            kind: "unified",
+            examCode,
+            ...(examIdHash ? { examIdHash } : {}),
+            markingMode,
+            totalQuestions,
+            optionsCount,
+            gridStartYPage1Mm,
+            availHeightPage1Mm,
+            ...(studentBarcode ? { studentBarcode } : {}),
+            ...(studentIdentifier ? { studentIdentifier } : {}),
+        };
+    }
 
     if (trimmed.startsWith("GA2|")) {
         const parts = trimmed.split("|");
@@ -139,4 +255,3 @@ export function decodeOmrSheetQrPayload(raw: string): OmrSheetQrMetadata | null 
         markingMode: "MANUAL",
     };
 }
-

@@ -111,12 +111,12 @@ export function Login({
                         .then(async (fresh) => {
                             if (!active || !fresh.success || !fresh.config) return;
                             const merged = mergeSchoolConfig(config, fresh.config);
-                            await saveSchoolConfig(merged).catch(() => {});
+                            await saveSchoolConfig(merged).catch(() => { });
                             if (!active) return;
                             setSchoolConfig(merged);
                             onSchoolConfigUpdated?.(merged);
                         })
-                        .catch(() => {});
+                        .catch(() => { });
                 }
             } else if (prefillSubdomain) {
                 setSubdomainInput(prefillSubdomain);
@@ -209,7 +209,7 @@ export function Login({
         if (result.success && result.user) {
             if (schoolConfig.isMultiCampus && campusId) {
                 const remembered = { ...schoolConfig, campusId };
-                await saveSchoolConfig(remembered).catch(() => {});
+                await saveSchoolConfig(remembered).catch(() => { });
                 setSchoolConfig(remembered);
             }
             setStatusMessage(null);
@@ -219,7 +219,7 @@ export function Login({
                 const fresh = await fetchSchoolMetadata(schoolConfig.subdomain);
                 if (fresh.success && fresh.config) {
                     const merged = mergeSchoolConfig(schoolConfig, fresh.config);
-                    await saveSchoolConfig(merged).catch(() => {});
+                    await saveSchoolConfig(merged).catch(() => { });
                     setSchoolConfig(merged);
                     setCampusId(merged.campusId || "");
                 }
@@ -236,8 +236,8 @@ export function Login({
         personaHint === "OWNER"
             ? "School Owner / Admin / Director Sign In"
             : personaHint === "EXAMINER"
-              ? "Examiner Sign In"
-              : "Unified Portal & App Sign In";
+                ? "Examiner Sign In"
+                : "Unified Portal & App Sign In";
 
     return (
         <div className="h-screen w-full bg-white overflow-hidden flex font-sans">
@@ -255,19 +255,14 @@ export function Login({
                                 />
                             </div>
                         ) : (
-                            <div className="flex items-center gap-2.5">
-                                <img
-                                    src="/icon.png"
-                                    alt="GenAlpha OMR"
-                                    className="h-11 w-11 rounded-xl object-contain shadow-md"
-                                />
+                            <div className="flex items-center justify-center">
                                 <img
                                     src="/brand-logo.png"
                                     alt="GenAlpha OMR"
                                     onError={(e) => {
-                                        e.currentTarget.style.display = "none";
+                                        e.currentTarget.src = "/icon.png";
                                     }}
-                                    className="h-7 w-auto object-contain"
+                                    className="h-14 w-auto object-contain rounded-xl shadow-md"
                                 />
                             </div>
                         )}

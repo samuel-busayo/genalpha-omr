@@ -60,17 +60,17 @@ export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
                 typeof raw?.isDesktop === "boolean"
                     ? raw.isDesktop
                     : normalizedPlatform === "windows" ||
-                      normalizedPlatform === "macos" ||
-                      normalizedPlatform === "linux";
+                    normalizedPlatform === "macos" ||
+                    normalizedPlatform === "linux";
 
             return {
-                version: raw?.version || "0.1.2",
+                version: raw?.version || "0.1.3",
                 platform: normalizedPlatform,
                 isDesktop,
             };
         } catch {
             return {
-                version: "0.1.2",
+                version: "0.1.3",
                 platform: fallback.platform,
                 isDesktop: fallback.isDesktop,
             };

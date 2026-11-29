@@ -34,6 +34,8 @@ export interface OmrSheetGeometrySpec {
     };
     barcodeBoxMm: RectMm;
     qrBoxMm: RectMm;
+    unifiedQrBoxMm?: RectMm;
+    layoutVersion?: number;
 }
 
 export interface OmrGradeRuleInput {

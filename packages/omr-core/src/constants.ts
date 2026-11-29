@@ -10,7 +10,7 @@ export const MAX_OMR_QUESTIONS = 100;
 export const A4_WIDTH_MM = 210;
 export const A4_HEIGHT_MM = 297;
 
-export const OMR_FIDUCIAL_SIZE_MM = 6;
+export const OMR_FIDUCIAL_SIZE_MM = 7;
 
 export interface Point2D {
     x: number;
