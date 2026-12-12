@@ -64,13 +64,13 @@ export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
                     normalizedPlatform === "linux";
 
             return {
-                version: raw?.version || "0.1.5",
+                version: raw?.version || "0.1.6",
                 platform: normalizedPlatform,
                 isDesktop,
             };
         } catch {
             return {
-                version: "0.1.5",
+                version: "0.1.6",
                 platform: fallback.platform,
                 isDesktop: fallback.isDesktop,
             };

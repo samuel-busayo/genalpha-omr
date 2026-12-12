@@ -23,7 +23,15 @@ export function triggerAppUpdateCheck() {
 }
 
 type UpdateTarget = "android" | "ios" | "windows-exe" | "windows-msi";
-type DownloadStage = "idle" | "downloading" | "reconnecting" | "paused" | "ready" | "error";
+export type DownloadStage =
+    | "idle"
+    | "downloading"
+    | "reconnecting"
+    | "paused"
+    | "verifying"
+    | "installing"
+    | "ready"
+    | "error";
 
 interface VersionArtifact {
     target: string;
@@ -58,6 +66,7 @@ interface DownloadState {
     filePath?: string;
     fileName?: string;
     url?: string;
+    message?: string;
     error?: string;
 }
 
@@ -104,14 +113,19 @@ function normalizeProgressPayload(detail: any): DownloadState | null {
     const rawStage = String(detail.stage || "downloading");
     const stage: DownloadStage =
         rawStage === "idle" ||
-        rawStage === "downloading" ||
-        rawStage === "reconnecting" ||
-        rawStage === "paused" ||
-        rawStage === "ready" ||
-        rawStage === "error"
+            rawStage === "downloading" ||
+            rawStage === "reconnecting" ||
+            rawStage === "paused" ||
+            rawStage === "verifying" ||
+            rawStage === "installing" ||
+            rawStage === "ready" ||
+            rawStage === "error"
             ? rawStage
             : "downloading";
-    const receivedBytes = Math.max(0, Number(detail.receivedBytes) || 0);
+    const receivedBytes = Math.max(
+        0,
+        Number(detail.receivedBytes ?? detail.downloadedBytes) || 0
+    );
     const totalBytes = Math.max(0, Number(detail.totalBytes) || 0);
     const rawPct = Number(detail.percent);
     const percent = Number.isFinite(rawPct)
@@ -132,10 +146,14 @@ function normalizeProgressPayload(detail: any): DownloadState | null {
         totalBytes,
         speedBps: Math.max(0, Number(detail.speedBps) || 0),
         etaSeconds,
-        resumable: Boolean(detail.resumable ?? (receivedBytes > 0 && stage !== "ready")),
+        resumable: Boolean(
+            detail.resumable ??
+            (receivedBytes > 0 && stage !== "ready" && stage !== "installing" && stage !== "verifying")
+        ),
         filePath: detail.filePath || undefined,
         fileName: detail.fileName || undefined,
         url: detail.url || undefined,
+        message: detail.message || undefined,
         error: detail.error || undefined,
     };
 }
@@ -145,7 +163,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.1.5");
+    const [currentVersion, setCurrentVersion] = useState<string>("0.1.6");
     const [downloadState, setDownloadState] = useState<DownloadState>(INITIAL_DOWNLOAD_STATE);
     const [runtimePlatform, setRuntimePlatform] = useState<AppPlatform>(() => {
         if (typeof navigator === "undefined") return "android";
@@ -168,7 +186,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     downloadStageRef.current = downloadState.stage;
 
     const isActivelyDownloading =
-        downloadState.stage === "downloading" || downloadState.stage === "reconnecting";
+        downloadState.stage === "downloading" ||
+        downloadState.stage === "reconnecting" ||
+        downloadState.stage === "verifying" ||
+        downloadState.stage === "installing";
 
     // Read installed app version and OS platform cleanly once on mount
     useEffect(() => {
@@ -195,10 +216,16 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const performUpdateCheck = useCallback(async () => {
         setIsOpen(true);
 
-        // If a download is already active/paused/ready for an update, keep it visible without failing offline
         const activeStage = downloadStageRef.current;
         if (!navigator.onLine && !isOnline) {
-            if (activeStage === "downloading" || activeStage === "reconnecting" || activeStage === "paused" || activeStage === "ready") {
+            if (
+                activeStage === "downloading" ||
+                activeStage === "reconnecting" ||
+                activeStage === "verifying" ||
+                activeStage === "installing" ||
+                activeStage === "paused" ||
+                activeStage === "ready"
+            ) {
                 return;
             }
             setStatus("error");
@@ -208,14 +235,19 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             return;
         }
 
-        if (activeStage !== "downloading" && activeStage !== "reconnecting") {
+        if (
+            activeStage !== "downloading" &&
+            activeStage !== "reconnecting" &&
+            activeStage !== "verifying" &&
+            activeStage !== "installing"
+        ) {
             setStatus("checking");
         }
         setErrorMessage("");
 
         try {
             const runtime = await getAppRuntimeInfo();
-            const current = runtime.version || currentVersion || "0.1.5";
+            const current = runtime.version || currentVersion || "0.1.6";
             setCurrentVersion(current);
             setRuntimePlatform(runtime.platform);
 
@@ -232,11 +264,13 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             ]);
 
             const fetchWithTimeout = async (url: string): Promise<VersionInfo> => {
-                const res = await tauriFetch(url, {
+                const sep = url.includes("?") ? "&" : "?";
+                const bustedUrl = `${url}${sep}t=${Date.now()}`;
+                const res = await tauriFetch(bustedUrl, {
                     method: "GET",
                     connectTimeout: 5000,
                 } as any).catch(() =>
-                    fetch(url, {
+                    fetch(bustedUrl, {
                         cache: "no-store",
                     })
                 );
@@ -292,7 +326,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         };
     }, [performUpdateCheck]);
 
-    // Subscribe to native download progress from both Android ForegroundService and Tauri desktop updater
+    // Subscribe to native download progress from Android ForegroundService & Tauri desktop updater
     useEffect(() => {
         const applyProgress = (detail: any) => {
             const parsed = normalizeProgressPayload(detail);
@@ -312,7 +346,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 .then((fn) => {
                     unlistenTauri = fn;
                 })
-                .catch(() => {});
+                .catch(() => { });
         }
 
         return () => {
@@ -369,7 +403,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 : `omrtech-android-${versionInfo.version}.apk`
         : "GenAlpha-OMR-Update";
 
-    // Sync saved/resumable/active download state from native disk/service when target changes or app resumes
+    // Sync saved/resumable/active download state from native disk/service
     const syncNativeDownloadState = useCallback(async () => {
         if (!versionInfo || activeTarget === "ios") return;
         try {
@@ -394,7 +428,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 if (parsed) setDownloadState(parsed);
             }
         } catch {
-            // Non-fatal: bridge unavailable in pure web preview
+            // Non-fatal in pure browser dev mode
         }
     }, [activeTarget, downloadUrl, suggestedUpdateFilename, versionInfo]);
 
@@ -402,11 +436,20 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         syncNativeDownloadState();
     }, [syncNativeDownloadState, isOpen]);
 
-    // Also re-sync immediately when user returns from screen lock or backgrounded app
+    // 400ms fallback polling while actively downloading/verifying (myportal pattern) so returning from lock screen never freezes
+    useEffect(() => {
+        if (!isActivelyDownloading) return;
+        const timer = setInterval(() => {
+            void syncNativeDownloadState();
+        }, 400);
+        return () => clearInterval(timer);
+    }, [isActivelyDownloading, syncNativeDownloadState]);
+
+    // Re-sync immediately when returning from screen lock or background
     useEffect(() => {
         const onVisible = () => {
             if (document.visibilityState === "visible") {
-                syncNativeDownloadState();
+                void syncNativeDownloadState();
             }
         };
         document.addEventListener("visibilitychange", onVisible);
@@ -420,7 +463,6 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const handleStartOrResumeDownload = async () => {
         if (!downloadUrl) return;
 
-        // If already 100% downloaded on disk, launch installer directly without re-downloading!
         if (downloadState.stage === "ready") {
             await handleInstallReadyUpdate();
             return;
@@ -430,6 +472,9 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             ...prev,
             stage: "downloading",
             error: undefined,
+            message: isWindowsRuntime
+                ? "Connecting to GenAlpha OMR release server..."
+                : "Downloading GenAlpha OMR APK...",
             fileName: suggestedUpdateFilename,
             url: downloadUrl,
         }));
@@ -523,7 +568,6 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                     filename: targetName,
                 });
                 if (!ok) {
-                    // File was moved/deleted externally — re-download cleanly
                     setDownloadState(INITIAL_DOWNLOAD_STATE);
                     await invoke<string>("download_and_install_update", {
                         url: downloadUrl,
@@ -544,7 +588,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         try {
             await openUrlInExternalBrowser(downloadUrl);
         } catch {
-            await openUrlInAppBrowser(downloadUrl, "GenAlpha OMR Update").catch(() => {});
+            await openUrlInAppBrowser(downloadUrl, "GenAlpha OMR Update").catch(() => { });
         }
     };
 
@@ -553,6 +597,8 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         const showFloatingPill =
             downloadState.stage === "downloading" ||
             downloadState.stage === "reconnecting" ||
+            downloadState.stage === "verifying" ||
+            downloadState.stage === "installing" ||
             downloadState.stage === "paused" ||
             downloadState.stage === "ready";
         if (!showFloatingPill) return null;
@@ -568,6 +614,16 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                     <>
                         <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
                         <span>Update Ready — Tap to Install</span>
+                    </>
+                ) : downloadState.stage === "installing" ? (
+                    <>
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
+                        <span>Installing &amp; Restarting...</span>
+                    </>
+                ) : downloadState.stage === "verifying" ? (
+                    <>
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-300 animate-pulse" />
+                        <span>Verifying Package (99%)...</span>
                     </>
                 ) : downloadState.stage === "paused" ? (
                     <>
@@ -598,11 +654,11 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const platformChoices: Array<{ id: UpdateTarget; label: string }> = isWindowsRuntime
         ? [
             { id: "windows-exe", label: "Windows (.EXE Setup)" },
-            { id: "windows-msi", label: "Windows (.MSI Installer)" },
+            { id: "windows-msi", label: "Windows (.MSI)" },
         ]
         : [
             { id: "android", label: "Android (.APK)" },
-            { id: "ios", label: "iOS (iPhone / iPad)" },
+            { id: "ios", label: "iOS" },
         ];
 
     const hasSavedPartial =
@@ -616,148 +672,103 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
     const downloadButtonLabel =
         downloadState.stage === "ready"
-            ? "Install Update Now"
+            ? isWindowsRuntime
+                ? "Install & Restart Now"
+                : "Install Update Now"
             : hasSavedPartial
-                ? `Resume Download (${downloadState.percent}%)`
-                : activeTarget === "windows-exe"
-                    ? "Download Windows .EXE"
-                    : activeTarget === "windows-msi"
-                        ? "Download Windows .MSI"
-                        : activeTarget === "ios"
-                            ? "Download iOS Update"
-                            : "Download Android APK";
+                ? `Resume Download & Install (${downloadState.percent}%)`
+                : activeTarget === "ios"
+                    ? "Download iOS Update"
+                    : "Download & Install Update";
 
     const speedLabel = formatDownloadSpeed(downloadState.speedBps);
     const etaLabel = formatDownloadEta(downloadState.etaSeconds);
+    const statusHeadline =
+        downloadState.message ||
+        (downloadState.stage === "paused"
+            ? "Download Paused (Progress Saved)"
+            : downloadState.stage === "reconnecting"
+                ? "Waiting for Network — Auto-Resuming..."
+                : downloadState.stage === "verifying"
+                    ? "Verifying downloaded installer package..."
+                    : downloadState.stage === "installing"
+                        ? "Installing update & restarting GenAlpha OMR..."
+                        : "Downloading GenAlpha OMR installer...");
 
     return (
-        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden ring-1 ring-black/5">
-                {/* Header Banner */}
-                <div className="bg-primary px-6 py-4 flex items-center justify-between text-white">
-                    <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 bg-white/15 rounded-2xl flex items-center justify-center backdrop-blur-sm border border-white/20 shrink-0">
-                            <svg
-                                className="h-5 w-5 text-emerald-300"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                            >
-                                <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2.5}
-                                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                                />
-                            </svg>
-                        </div>
-                        <div>
-                            <p className="font-black text-xs uppercase tracking-wider text-slate-200">
-                                {isWindowsRuntime ? "Desktop Updates" : "App Updates"}
-                            </p>
-                            <p className="text-white font-black text-sm tracking-tight">
-                                Current Version: v{currentVersion}
-                            </p>
-                        </div>
+        <div className="fixed inset-0 z-[9999] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+                {/* Crisp myportal-matched Header */}
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-white">
+                    <div>
+                        <h3 className="text-base font-black text-slate-900 tracking-tight">
+                            GenAlpha OMR Updates
+                        </h3>
+                        <p className="text-xs font-medium text-slate-500">
+                            Installed v{currentVersion}
+                        </p>
                     </div>
                     <button
                         type="button"
                         onClick={() => setIsOpen(false)}
-                        className="h-8 w-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors"
-                        title={isActivelyDownloading ? "Minimize (continues downloading in background)" : "Close"}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+                        title={
+                            isActivelyDownloading
+                                ? "Minimize (continues downloading in background)"
+                                : "Close"
+                        }
                     >
-                        <svg
-                            className="h-4 w-4"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                        >
-                            <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                strokeWidth={2.5}
-                                d="M6 18L18 6M6 6l12 12"
-                            />
-                        </svg>
+                        {isActivelyDownloading ? "Background" : "Close"}
                     </button>
                 </div>
 
                 {/* Body Content */}
-                <div className="p-6 space-y-5">
+                <div className="p-5 space-y-4 text-sm">
                     {status === "checking" && (
-                        <div className="py-8 text-center space-y-3">
-                            <div className="h-12 w-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center mx-auto">
-                                <svg
-                                    className="h-6 w-6 animate-spin text-indigo-600"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                >
-                                    <circle
-                                        className="opacity-25"
-                                        cx="12"
-                                        cy="12"
-                                        r="10"
-                                        stroke="currentColor"
-                                        strokeWidth="4"
-                                    />
-                                    <path
-                                        className="opacity-75"
-                                        fill="currentColor"
-                                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                                    />
-                                </svg>
-                            </div>
-                            <div className="space-y-1">
-                                <p className="text-sm font-black text-slate-900 uppercase tracking-wider">
-                                    Checking for Updates...
-                                </p>
-                                <p className="text-xs font-medium text-slate-600">
-                                    Checking if a newer version of GenAlpha OMR is available.
-                                </p>
-                            </div>
+                        <div className="py-6 text-center space-y-2">
+                            <svg
+                                className="h-6 w-6 animate-spin text-blue-600 mx-auto"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                            >
+                                <circle
+                                    className="opacity-25"
+                                    cx="12"
+                                    cy="12"
+                                    r="10"
+                                    stroke="currentColor"
+                                    strokeWidth="4"
+                                />
+                                <path
+                                    className="opacity-75"
+                                    fill="currentColor"
+                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                                />
+                            </svg>
+                            <p className="text-xs font-semibold text-slate-600">
+                                Checking GenAlpha OMR release manifest...
+                            </p>
                         </div>
                     )}
 
                     {status === "up-to-date" && (
-                        <div className="space-y-5">
-                            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-start gap-3.5">
-                                <div className="h-10 w-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                                    <svg
-                                        className="h-5 w-5"
-                                        fill="none"
-                                        viewBox="0 0 24 24"
-                                        stroke="currentColor"
-                                    >
-                                        <path
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            strokeWidth={2.5}
-                                            d="M5 13l4 4L19 7"
-                                        />
-                                    </svg>
-                                </div>
-                                <div className="space-y-1">
-                                    <p className="text-sm font-black text-emerald-950">
-                                        You&apos;re Up to Date!
-                                    </p>
-                                    <p className="text-xs font-medium text-emerald-800 leading-relaxed">
-                                        You are using the latest version of GenAlpha OMR (<strong>v{currentVersion}</strong>).
-                                    </p>
-                                </div>
+                        <div className="space-y-4">
+                            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900 text-xs font-semibold leading-relaxed">
+                                You are running the latest version of GenAlpha OMR (
+                                <strong>v{currentVersion}</strong>).
                             </div>
-
-                            <div className="flex items-center justify-end gap-2.5">
+                            <div className="flex items-center justify-end gap-2">
                                 <button
                                     type="button"
                                     onClick={performUpdateCheck}
-                                    className="h-10 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs uppercase tracking-wider transition-colors"
+                                    className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs"
                                 >
                                     Check Again
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setIsOpen(false)}
-                                    className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs uppercase tracking-wider transition-colors"
+                                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
                                 >
                                     Done
                                 </button>
@@ -766,26 +777,22 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                     )}
 
                     {status === "error" && (
-                        <div className="space-y-5">
-                            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
-                                <p className="text-sm font-black">Update Check Failed</p>
-                                <p className="text-xs font-medium text-rose-800 leading-relaxed">
-                                    {errorMessage}
-                                </p>
+                        <div className="space-y-4">
+                            <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-rose-800 text-xs font-semibold leading-relaxed">
+                                {errorMessage}
                             </div>
-
-                            <div className="flex items-center justify-end gap-2.5">
+                            <div className="flex items-center justify-end gap-2">
                                 <button
                                     type="button"
                                     onClick={() => setIsOpen(false)}
-                                    className="h-10 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs uppercase tracking-wider transition-colors"
+                                    className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs"
                                 >
                                     Close
                                 </button>
                                 <button
                                     type="button"
                                     onClick={performUpdateCheck}
-                                    className="h-10 px-5 rounded-xl bg-primary hover:bg-primary/90 text-white font-black text-xs uppercase tracking-wider transition-colors"
+                                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs"
                                 >
                                     Retry Check
                                 </button>
@@ -795,37 +802,38 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
                     {status === "available" && versionInfo && (
                         <div className="space-y-4">
-                            <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
-                                <div>
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
-                                        New Version Ready{activeArtifactSizeLabel ? ` • ${activeArtifactSizeLabel}` : ""}
-                                    </span>
-                                    <span className="text-base font-black text-slate-900">
-                                        v{currentVersion} →{" "}
-                                        <span className="text-indigo-700">v{versionInfo.version}</span>
-                                    </span>
+                            <div className="rounded-xl bg-blue-50 border border-blue-200 p-4">
+                                <div className="flex items-center justify-between gap-2">
+                                    <p className="font-bold text-blue-950 text-sm">
+                                        New Release v{versionInfo.version} Available
+                                    </p>
+                                    {activeArtifactSizeLabel && (
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white text-blue-800 border border-blue-200">
+                                            {activeArtifactSizeLabel}
+                                        </span>
+                                    )}
                                 </div>
-                                <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-black text-[10px] uppercase tracking-wider">
-                                    Recommended
-                                </span>
+                                {versionInfo.releaseNotes && (
+                                    <p className="text-xs text-blue-900/80 mt-1.5 leading-relaxed max-h-24 overflow-y-auto">
+                                        {versionInfo.releaseNotes}
+                                    </p>
+                                )}
                             </div>
 
-                            <div className="space-y-1.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                                    {isWindowsRuntime
-                                        ? "Select Windows Installer Format"
-                                        : "Select Mobile Platform"}
+                            <div className="flex items-center gap-2 text-xs">
+                                <span className="text-slate-500 font-medium shrink-0">
+                                    {isWindowsRuntime ? "Installer format:" : "Platform:"}
                                 </span>
-                                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                     {platformChoices.map((p) => (
                                         <button
                                             key={p.id}
                                             type="button"
                                             disabled={isActivelyDownloading}
                                             onClick={() => setSelectedTarget(p.id)}
-                                            className={`flex-1 h-8 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all disabled:opacity-60 ${activeTarget === p.id
-                                                ? "bg-white text-slate-900 shadow-sm"
-                                                : "text-slate-600 hover:text-slate-900"
+                                            className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all disabled:opacity-60 cursor-pointer ${activeTarget === p.id
+                                                    ? "bg-slate-900 text-white border-slate-900"
+                                                    : "border-slate-300 text-slate-600 hover:text-slate-900 bg-white"
                                                 }`}
                                         >
                                             {p.label}
@@ -834,114 +842,70 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                 </div>
                             </div>
 
-                            {versionInfo.releaseNotes && (
-                                <div className="space-y-1">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                                        What&apos;s New
-                                    </span>
-                                    <p className="text-xs text-slate-700 font-medium leading-relaxed bg-slate-50 p-3 rounded-2xl border border-slate-200 max-h-24 overflow-y-auto">
-                                        {versionInfo.releaseNotes}
-                                    </p>
-                                </div>
-                            )}
-
-                            {/* Active / Reconnecting / Paused Progress Card */}
+                            {/* Active / Verifying / Installing / Paused Progress */}
                             {(downloadState.stage === "downloading" ||
                                 downloadState.stage === "reconnecting" ||
+                                downloadState.stage === "verifying" ||
+                                downloadState.stage === "installing" ||
                                 downloadState.stage === "paused") && (
-                                <div
-                                    className={`p-3.5 rounded-2xl border space-y-2.5 ${
-                                        downloadState.stage === "paused"
-                                            ? "bg-amber-50 border-amber-200"
-                                            : downloadState.stage === "reconnecting"
-                                                ? "bg-amber-50/80 border-amber-200"
-                                                : "bg-indigo-50 border-indigo-200"
-                                    }`}
-                                >
-                                    <div className="flex items-center justify-between text-[11px] font-black">
-                                        <span
-                                            className={
-                                                downloadState.stage === "downloading"
-                                                    ? "text-indigo-950"
-                                                    : "text-amber-950"
-                                            }
-                                        >
-                                            {downloadState.stage === "paused"
-                                                ? "Download Paused (Progress Saved)"
-                                                : downloadState.stage === "reconnecting"
-                                                    ? "Waiting for Network — Auto-Resuming..."
-                                                    : "Fast Multi-Stream Download..."}
-                                        </span>
-                                        <span
-                                            className={
-                                                downloadState.stage === "downloading"
-                                                    ? "text-indigo-800"
-                                                    : "text-amber-800"
-                                            }
-                                        >
-                                            {downloadState.percent > 0
-                                                ? `${downloadState.percent}%`
-                                                : downloadState.receivedBytes > 0
-                                                    ? formatBytesMb(downloadState.receivedBytes)
-                                                    : "Connecting..."}
-                                        </span>
-                                    </div>
-
-                                    <div className="h-2 w-full rounded-full bg-white/80 overflow-hidden border border-black/5">
-                                        <div
-                                            className={`h-full transition-all duration-200 ${
-                                                downloadState.stage === "downloading"
-                                                    ? "bg-indigo-600"
-                                                    : "bg-amber-500"
-                                            }`}
-                                            style={{
-                                                width: `${Math.max(4, downloadState.percent || 8)}%`,
-                                            }}
-                                        />
-                                    </div>
-
-                                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-700">
-                                        <span>
-                                            {downloadState.totalBytes > 0
-                                                ? `${formatBytesMb(downloadState.receivedBytes)} / ${formatBytesMb(downloadState.totalBytes)}`
-                                                : downloadState.receivedBytes > 0
-                                                    ? `${formatBytesMb(downloadState.receivedBytes)} saved`
-                                                    : "Preparing parallel streams..."}
-                                        </span>
-                                        <span>
-                                            {[speedLabel, etaLabel].filter(Boolean).join(" • ")}
-                                        </span>
-                                    </div>
-
-                                    <p className="text-[10px] font-medium text-slate-600 leading-snug">
-                                        Continues safely if you minimize the app or lock your screen, and resumes automatically if your network drops.
-                                    </p>
-
-                                    {isActivelyDownloading && (
-                                        <div className="flex items-center gap-2 pt-0.5">
-                                            <button
-                                                type="button"
-                                                onClick={handlePauseDownload}
-                                                className="flex-1 h-8 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 font-bold text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
-                                            >
-                                                Pause
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleCancelDownload}
-                                                className="h-8 px-3 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 font-bold text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
-                                            >
-                                                Cancel
-                                            </button>
+                                    <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200 p-3">
+                                        <div className="flex items-center justify-between gap-2 text-xs text-slate-700 font-semibold">
+                                            <span className="truncate">{statusHeadline}</span>
+                                            <span className="shrink-0 font-bold text-slate-900">
+                                                {downloadState.percent}% ({formatBytesMb(downloadState.receivedBytes)})
+                                            </span>
                                         </div>
-                                    )}
-                                </div>
-                            )}
+                                        <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                                            <div
+                                                className={`h-full transition-all duration-150 ${downloadState.stage === "paused" ||
+                                                        downloadState.stage === "reconnecting"
+                                                        ? "bg-amber-500"
+                                                        : downloadState.stage === "installing" ||
+                                                            downloadState.stage === "verifying"
+                                                            ? "bg-emerald-600"
+                                                            : "bg-blue-600"
+                                                    }`}
+                                                style={{
+                                                    width: `${Math.max(4, downloadState.percent || 6)}%`,
+                                                }}
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium">
+                                            <span>
+                                                {downloadState.totalBytes > 0
+                                                    ? `${formatBytesMb(downloadState.receivedBytes)} / ${formatBytesMb(downloadState.totalBytes)}`
+                                                    : "Resumable multi-stream download"}
+                                            </span>
+                                            <span>
+                                                {[speedLabel, etaLabel].filter(Boolean).join(" • ")}
+                                            </span>
+                                        </div>
+                                        {(downloadState.stage === "downloading" ||
+                                            downloadState.stage === "reconnecting") && (
+                                                <div className="flex items-center gap-2 pt-0.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={handlePauseDownload}
+                                                        className="flex-1 h-8 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-[11px] cursor-pointer"
+                                                    >
+                                                        Pause
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleCancelDownload}
+                                                        className="h-8 px-3 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 font-bold text-[11px] cursor-pointer"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            )}
+                                    </div>
+                                )}
 
                             {downloadState.stage === "ready" && (
-                                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-900 space-y-1">
-                                    <p className="font-black text-emerald-950">
-                                        Update Downloaded &amp; Ready to Install
+                                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 space-y-1">
+                                    <p className="font-bold text-emerald-950">
+                                        Update Verified &amp; Ready to Install
                                     </p>
                                     {downloadState.filePath && (
                                         <p className="font-mono text-[10px] break-all text-emerald-800">
@@ -949,7 +913,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                                         </p>
                                     )}
                                     {downloadState.error && (
-                                        <p className="text-[10px] text-amber-800 pt-1">
+                                        <p className="text-[11px] text-amber-800 pt-1">
                                             {downloadState.error}
                                         </p>
                                     )}
@@ -957,100 +921,47 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                             )}
 
                             {downloadState.stage === "error" && downloadState.error && (
-                                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 space-y-1">
+                                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 space-y-1">
                                     <p>{downloadState.error}</p>
                                     {downloadState.receivedBytes > 0 && (
                                         <p className="text-[11px] font-bold text-rose-900">
-                                            {downloadState.percent}% ({formatBytesMb(downloadState.receivedBytes)}
-                                            {downloadState.totalBytes > 0
-                                                ? ` / ${formatBytesMb(downloadState.totalBytes)}`
-                                                : ""}
-                                            ) saved — tapping Resume picks up where it stopped.
+                                            {downloadState.percent}% ({formatBytesMb(downloadState.receivedBytes)}) saved — tapping Resume continues from where it stopped.
                                         </p>
                                     )}
                                 </div>
                             )}
 
-                            <div className="flex items-center gap-2 pt-1">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsOpen(false)}
-                                    className="h-11 px-3.5 rounded-2xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
-                                >
-                                    {isActivelyDownloading ? "Background" : "Later"}
-                                </button>
-
+                            <div className="flex items-center gap-2">
                                 {hasSavedPartial && (
                                     <button
                                         type="button"
                                         onClick={handleCancelDownload}
-                                        className="h-11 px-3 rounded-2xl border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                                        className="py-2.5 px-3 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-xs cursor-pointer"
                                         title="Discard partial download and start fresh"
                                     >
                                         Reset
                                     </button>
                                 )}
-
                                 <button
                                     type="button"
                                     onClick={handleStartOrResumeDownload}
                                     disabled={isActivelyDownloading}
-                                    className="flex-1 h-11 bg-primary hover:bg-primary/90 text-white rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-primary/25 transition-all disabled:opacity-60 cursor-pointer"
+                                    className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-55 text-white text-sm font-bold transition-colors cursor-pointer"
                                 >
-                                    {isActivelyDownloading ? (
-                                        <>
-                                            <svg
-                                                className="h-4 w-4 animate-spin text-white"
-                                                fill="none"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <circle
-                                                    className="opacity-25"
-                                                    cx="12"
-                                                    cy="12"
-                                                    r="10"
-                                                    stroke="currentColor"
-                                                    strokeWidth="4"
-                                                />
-                                                <path
-                                                    className="opacity-75"
-                                                    fill="currentColor"
-                                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                                                />
-                                            </svg>
-                                            <span>
-                                                {downloadState.stage === "reconnecting"
-                                                    ? `Reconnecting (${downloadState.percent}%)...`
-                                                    : downloadState.percent > 0
-                                                        ? `Downloading ${downloadState.percent}%...`
-                                                        : "Starting..."}
-                                            </span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <svg
-                                                className="h-4 w-4"
-                                                fill="none"
-                                                viewBox="0 0 24 24"
-                                                stroke="currentColor"
-                                            >
-                                                <path
-                                                    strokeLinecap="round"
-                                                    strokeLinejoin="round"
-                                                    strokeWidth={2.5}
-                                                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                                                />
-                                            </svg>
-                                            <span>{downloadButtonLabel}</span>
-                                        </>
-                                    )}
+                                    {downloadState.stage === "verifying"
+                                        ? "Verifying Package..."
+                                        : downloadState.stage === "installing"
+                                            ? "Installing & Restarting..."
+                                            : isActivelyDownloading
+                                                ? "Downloading & Installing..."
+                                                : downloadButtonLabel}
                                 </button>
                             </div>
 
                             <button
                                 type="button"
                                 onClick={handleOpenInBrowserFallback}
-                                className="w-full text-center text-[11px] font-bold text-slate-500 hover:text-primary py-1 transition-colors"
+                                className="w-full text-center text-[11px] font-semibold text-slate-500 hover:text-blue-700 py-0.5 transition-colors cursor-pointer"
                             >
                                 Prefer external browser? Download via Chrome / Edge
                             </button>

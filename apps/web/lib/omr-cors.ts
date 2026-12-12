@@ -18,10 +18,16 @@ export function withOmrCors<T extends NextResponse>(res: T): T {
     return res;
 }
 
-export function omrJson(data: unknown, init?: { status?: number }): NextResponse {
+export function omrJson(
+    data: unknown,
+    init?: { status?: number; headers?: Record<string, string> }
+): NextResponse {
     return NextResponse.json(data, {
         status: init?.status ?? 200,
-        headers: OMR_CORS_HEADERS,
+        headers: {
+            ...OMR_CORS_HEADERS,
+            ...(init?.headers || {}),
+        },
     });
 }
 

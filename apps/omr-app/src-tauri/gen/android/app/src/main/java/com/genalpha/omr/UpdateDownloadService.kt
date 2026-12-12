@@ -686,7 +686,7 @@ class UpdateDownloadService : Service() {
             lastSpeedTime.set(now)
           }
           val speed = currentSpeedBps.get()
-          val pct = if (totalBytes > 0) ((recv * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+          val pct = if (totalBytes > 0) ((recv * 100L) / totalBytes).toInt().coerceIn(0, 98) else 0
           val eta = if (totalBytes > 0 && speed > 0) ((totalBytes - recv).coerceAtLeast(0L) / speed) else -1L
           val stage = if (!isNetworkAvailable()) "reconnecting" else "downloading"
 
@@ -699,7 +699,12 @@ class UpdateDownloadService : Service() {
             etaSeconds = eta,
             fileName = safeName,
             url = url,
-            resumable = true
+            resumable = true,
+            message = if (stage == "reconnecting") {
+              "Waiting for network ($pct% saved)..."
+            } else {
+              "Downloading GenAlpha OMR APK..."
+            }
           )
 
           if (now - lastNotifTime >= 750L) {
@@ -835,6 +840,34 @@ class UpdateDownloadService : Service() {
         return
       }
 
+      // Verify downloaded APK ZIP/package header before finalizing
+      emitState(
+        stage = "verifying",
+        percent = 99,
+        receivedBytes = finalReceived,
+        totalBytes = if (totalBytes > 0) totalBytes else finalReceived,
+        fileName = safeName,
+        url = url,
+        resumable = false,
+        message = "Verifying downloaded APK package..."
+      )
+      if (!isValidApkFile(partFile)) {
+        deletePartialFiles(this, safeName)
+        emitState(
+          stage = "error",
+          percent = 0,
+          receivedBytes = 0,
+          totalBytes = 0,
+          fileName = safeName,
+          url = url,
+          resumable = false,
+          error = "Downloaded APK appears corrupted or incomplete. Please try again."
+        )
+        stopForegroundSafely(removeNotification = true)
+        stopSelf()
+        return
+      }
+
       // Atomically finalize .part -> .apk
       if (finalFile.exists()) finalFile.delete()
       if (!partFile.renameTo(finalFile)) {
@@ -881,7 +914,8 @@ class UpdateDownloadService : Service() {
       filePath = "Downloads/GenAlphaOMR/${finalFile.name}",
       fileName = finalFile.name,
       url = url,
-      resumable = false
+      resumable = false,
+      message = "Ready to install update"
     )
 
     postCompletionNotification(finalFile)
@@ -1239,6 +1273,7 @@ class UpdateDownloadService : Service() {
     fileName: String? = null,
     url: String? = null,
     resumable: Boolean = false,
+    message: String? = null,
     error: String? = null
   ) {
     val payload = JSONObject().apply {
@@ -1252,6 +1287,7 @@ class UpdateDownloadService : Service() {
       if (!fileName.isNullOrBlank()) put("fileName", fileName)
       if (!url.isNullOrBlank()) put("url", url)
       put("resumable", resumable)
+      if (!message.isNullOrBlank()) put("message", message)
       if (!error.isNullOrBlank()) put("error", error)
     }
     val jsonStr = payload.toString()
@@ -1361,7 +1397,7 @@ class UpdateDownloadService : Service() {
       val partFile = File(updatesDir, "$safeName.part")
       val metaFile = File(updatesDir, "$safeName.meta.json")
 
-      if (finalFile.exists() && finalFile.length() > 100_000L && !partFile.exists()) {
+      if (finalFile.exists() && isValidApkFile(finalFile) && !partFile.exists()) {
         val size = finalFile.length()
         return JSONObject().apply {
           put("stage", "ready")
@@ -1372,6 +1408,7 @@ class UpdateDownloadService : Service() {
           put("fileName", finalFile.name)
           put("url", url ?: "")
           put("resumable", false)
+          put("message", "Ready to install update")
         }.toString()
       }
 
@@ -1385,6 +1422,7 @@ class UpdateDownloadService : Service() {
           put("fileName", safeName)
           put("url", url ?: snap.url)
           put("resumable", true)
+          put("message", "Download paused at ${snap.percent}% (progress saved)")
         }.toString()
       }
 
@@ -1397,6 +1435,19 @@ class UpdateDownloadService : Service() {
         put("url", url ?: "")
         put("resumable", false)
       }.toString()
+    }
+
+    private fun isValidApkFile(file: File): Boolean {
+      if (!file.exists() || file.length() < 1_000_000L) return false
+      return try {
+        FileInputStream(file).use { input ->
+          val b0 = input.read()
+          val b1 = input.read()
+          b0 == 0x50 && b1 == 0x4B // 'P', 'K' (ZIP/APK signature)
+        }
+      } catch (_: Exception) {
+        false
+      }
     }
 
     fun launchApkInstallerByName(context: Context, filename: String): Boolean {

@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.1.5";
+const BUNDLED_OMR_VERSION = "0.1.6";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 15844701,
-  "windows-exe": 6609433,
-  "windows-msi": 7987200,
+  android: 15855545,
+  "windows-exe": 6615711,
+  "windows-msi": 7999488,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.5: Dramatically smaller & faster Android APK (ARM-only + compressed native libraries), 4-stream parallel HTTP Range downloader with Pause/Resume/Cancel & speed/ETA on Android and Windows, Android ForegroundService + WakeLock so downloads keep running when the screen locks or app minimizes, plus automatic network-drop resume without losing progress.";
+  "GenAlpha OMR v0.1.6: Duplicate & Edit Exams across classes/batches (with auto-created matching target subjects, answer key cloning, and instant OMR sheet reprint preview), tiered edit guardrails once graded scripts exist, plus seamless one-click Download & Install updates across Windows and Android.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

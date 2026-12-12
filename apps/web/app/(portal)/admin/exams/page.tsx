@@ -15,17 +15,25 @@ import {
     Search,
     FileCheck2,
     QrCode,
+    Copy,
+    Pencil,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
     getOmrExams,
     createOmrExam,
+    duplicateOmrExam,
+    updateOmrExamDetails,
     deleteOmrExam,
     toggleOmrExamPublishStatus,
 } from "@/app/actions/omr";
+import {
+    OmrExamFormModal,
+    type OmrExamEditableSource,
+    type OmrExamFormSubmitPayload,
+} from "@/components/omr/OmrExamFormModal";
 
 export default function AdminOmrExamsPage() {
     const router = useRouter();
@@ -40,26 +48,14 @@ export default function AdminOmrExamsPage() {
     const [role, setRole] = useState("ADMIN");
     const [search, setSearch] = useState("");
 
-    const [showCreateModal, setShowCreateModal] = useState(false);
-    const [title, setTitle] = useState("");
-    const [examCode, setExamCode] = useState("");
-    const [sessionId, setSessionId] = useState("");
-    const [termId, setTermId] = useState("");
-    const [termName, setTermName] = useState("First Term");
-    const [classId, setClassId] = useState("");
-    const [classArmId, setClassArmId] = useState("");
-    const [subjectId, setSubjectId] = useState("");
-    const [examinerId, setExaminerId] = useState("");
-    const [totalQuestions, setTotalQuestions] = useState(50);
-    const [optionsCount, setOptionsCount] = useState(4);
-    const [totalMarks, setTotalMarks] = useState(100);
-    const [passingScore, setPassingScore] = useState(50);
-    const [durationMinutes, setDurationMinutes] = useState(60);
-    const [negativeMarkValue, setNegativeMarkValue] = useState(0);
-    const [multipleBubbleRule, setMultipleBubbleRule] = useState("INVALIDATE");
-    const [markingMode, setMarkingMode] = useState<"MANUAL" | "AUTOMATIC">("MANUAL");
+    const [modalState, setModalState] = useState<{
+        open: boolean;
+        mode: "create" | "edit" | "duplicate";
+        sourceExam?: OmrExamEditableSource | null;
+    }>({ open: false, mode: "create", sourceExam: null });
     const [formError, setFormError] = useState<string | null>(null);
     const [toggleError, setToggleError] = useState<string | null>(null);
+    const [actionNotice, setActionNotice] = useState<string | null>(null);
 
     const loadData = async () => {
         setLoading(true);
@@ -69,25 +65,8 @@ export default function AdminOmrExamsPage() {
             setClasses(res.classes || []);
             setSubjects(res.subjects || []);
             setExaminers(res.examiners || []);
-            const loadedSessions = (res as any).sessions || [];
-            setSessions(loadedSessions);
+            setSessions((res as any).sessions || []);
             if (res.role) setRole(res.role);
-            if (res.classes?.[0] && !classId) {
-                setClassId(res.classes[0].id);
-            }
-            const defaultSess =
-                loadedSessions.find((s: any) => s.isActive) || loadedSessions[0] || null;
-            if (defaultSess && !sessionId) {
-                setSessionId(defaultSess.id);
-                const defaultTerm =
-                    defaultSess.terms?.find((t: any) => t.isActive) ||
-                    defaultSess.terms?.[0] ||
-                    null;
-                if (defaultTerm) {
-                    setTermId(defaultTerm.id);
-                    setTermName(defaultTerm.name);
-                }
-            }
         }
         setLoading(false);
     };
@@ -96,62 +75,114 @@ export default function AdminOmrExamsPage() {
         loadData();
     }, []);
 
-    const selectedClassObj = classes.find((c) => c.id === classId);
-    const availableArms = selectedClassObj?.arms || [];
-    const availableSubjects = subjects.filter((s) => !classId || s.classId === classId);
-    const selectedSessionObj = sessions.find((s) => s.id === sessionId) || null;
-    const availableTerms = selectedSessionObj?.terms || [];
-
-    useEffect(() => {
-        if (availableSubjects.length > 0 && !availableSubjects.some((s) => s.id === subjectId)) {
-            setSubjectId(availableSubjects[0].id);
-        }
-    }, [classId, subjects]);
-
-    useEffect(() => {
-        if (availableTerms.length > 0) {
-            if (!availableTerms.some((t: any) => t.id === termId)) {
-                const preferred =
-                    availableTerms.find((t: any) => t.isActive) || availableTerms[0];
-                setTermId(preferred.id);
-                setTermName(preferred.name);
-            }
-        } else {
-            setTermId("");
-        }
-    }, [sessionId, sessions]);
-
-    const handleCreate = (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleModalSubmit = (payload: OmrExamFormSubmitPayload) => {
         setFormError(null);
+        setActionNotice(null);
         startTransition(async () => {
-            const res = await createOmrExam({
-                title,
-                examCode,
-                sessionId: sessionId || undefined,
-                termId: termId || undefined,
-                termName: termName || undefined,
-                classId,
-                classArmId: classArmId || undefined,
-                subjectId,
-                examinerId: examinerId || undefined,
-                totalQuestions,
-                optionsCount,
-                totalMarks,
-                passingScore,
-                durationMinutes,
-                negativeMarkValue,
-                multipleBubbleRule,
-                markingMode,
-            });
-            if (!res.success) {
-                setFormError(res.error || "Failed to create OMR exam");
+            if (payload.mode === "create") {
+                if (!payload.subjectId) {
+                    setFormError("Please select a subject for the selected class.");
+                    return;
+                }
+                const res = await createOmrExam({
+                    title: payload.title,
+                    examCode: payload.examCode,
+                    sessionId: payload.sessionId,
+                    termId: payload.termId,
+                    termName: payload.termName,
+                    classId: payload.classId,
+                    classArmId: payload.classArmId,
+                    subjectId: payload.subjectId,
+                    examinerId: payload.examinerId,
+                    totalQuestions: payload.totalQuestions,
+                    optionsCount: payload.optionsCount,
+                    totalMarks: payload.totalMarks,
+                    passingScore: payload.passingScore,
+                    durationMinutes: payload.durationMinutes,
+                    negativeMarkValue: payload.negativeMarkValue,
+                    multipleBubbleRule: payload.multipleBubbleRule,
+                    markingMode: payload.markingMode,
+                });
+                if (!res.success) {
+                    setFormError(res.error || "Failed to create OMR exam.");
+                    return;
+                }
+                setModalState({ open: false, mode: "create", sourceExam: null });
+                if (res.examId) {
+                    router.push(`/admin/exams/${res.examId}`);
+                } else {
+                    await loadData();
+                }
                 return;
             }
-            setShowCreateModal(false);
-            if (res.examId) {
-                router.push(`/admin/exams/${res.examId}`);
-            } else {
+
+            if (payload.mode === "duplicate" && payload.sourceExamId) {
+                const res = await duplicateOmrExam(payload.sourceExamId, {
+                    title: payload.title,
+                    examCode: payload.examCode,
+                    sessionId: payload.sessionId,
+                    termId: payload.termId,
+                    termName: payload.termName,
+                    classId: payload.classId,
+                    classArmId: payload.classArmId,
+                    subjectId: payload.subjectId,
+                    autoCreateSubject: payload.autoCreateSubject,
+                    examinerId: payload.examinerId,
+                    totalQuestions: payload.totalQuestions,
+                    optionsCount: payload.optionsCount,
+                    totalMarks: payload.totalMarks,
+                    passingScore: payload.passingScore,
+                    durationMinutes: payload.durationMinutes,
+                    negativeMarkValue: payload.negativeMarkValue,
+                    multipleBubbleRule: payload.multipleBubbleRule,
+                    markingMode: payload.markingMode,
+                    copyAnswerKey: payload.copyAnswerKey,
+                    publishImmediately: payload.publishImmediately,
+                });
+                if (!res.success) {
+                    setFormError(res.error || "Failed to duplicate OMR exam.");
+                    return;
+                }
+                setModalState({ open: false, mode: "create", sourceExam: null });
+                if (res.examId) {
+                    router.push(`/admin/exams/${res.examId}?tab=sheet-preview`);
+                } else {
+                    await loadData();
+                }
+                return;
+            }
+
+            if (payload.mode === "edit" && payload.sourceExamId) {
+                const res = await updateOmrExamDetails(payload.sourceExamId, {
+                    title: payload.title,
+                    examCode: payload.examCode,
+                    sessionId: payload.sessionId,
+                    termId: payload.termId,
+                    termName: payload.termName,
+                    classId: payload.classId,
+                    classArmId: payload.classArmId || null,
+                    subjectId: payload.subjectId,
+                    autoCreateSubject: payload.autoCreateSubject,
+                    examinerId: payload.examinerId || null,
+                    totalQuestions: payload.totalQuestions,
+                    optionsCount: payload.optionsCount,
+                    totalMarks: payload.totalMarks,
+                    passingScore: payload.passingScore,
+                    durationMinutes: payload.durationMinutes,
+                    negativeMarkValue: payload.negativeMarkValue,
+                    multipleBubbleRule: payload.multipleBubbleRule,
+                    markingMode: payload.markingMode,
+                });
+                if (!res.success) {
+                    setFormError(res.error || "Failed to update exam details.");
+                    return;
+                }
+                setModalState({ open: false, mode: "create", sourceExam: null });
+                setActionNotice(
+                    res.reprintRecommended
+                        ? "Exam info updated & package refreshed. Remember to print updated OMR sheets for the revised class/code."
+                        : "Exam details updated cleanly."
+                );
                 await loadData();
             }
         });
@@ -205,12 +236,15 @@ export default function AdminOmrExamsPage() {
                         OMR Examinations
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                        Create exams, set correct answers and marking rules, print answer sheets, and publish exams for examiners.
+                        Create or duplicate exams across classes/batches, configure answer keys, print answer sheets, and publish for examiners.
                     </p>
                 </div>
                 {role !== "EXAMINER" && (
                     <Button
-                        onClick={() => setShowCreateModal(true)}
+                        onClick={() => {
+                            setFormError(null);
+                            setModalState({ open: true, mode: "create", sourceExam: null });
+                        }}
                         className="rounded-xl font-bold text-xs uppercase tracking-wider h-11 px-5 shrink-0"
                     >
                         <Plus className="h-4 w-4 mr-1.5" /> New OMR Exam
@@ -218,10 +252,21 @@ export default function AdminOmrExamsPage() {
                 )}
             </div>
 
+            {actionNotice && (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900 flex items-center justify-between gap-2">
+                    <span>{actionNotice}</span>
+                    <button type="button" onClick={() => setActionNotice(null)}>
+                        ✕
+                    </button>
+                </div>
+            )}
+
             {toggleError && (
                 <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
                     <span>{toggleError}</span>
-                    <button type="button" onClick={() => setToggleError(null)}>✕</button>
+                    <button type="button" onClick={() => setToggleError(null)}>
+                        ✕
+                    </button>
                 </div>
             )}
 
@@ -313,33 +358,71 @@ export default function AdminOmrExamsPage() {
                                         </div>
                                     </div>
                                     {role !== "EXAMINER" && (
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDelete(exam.id, exam.title)}
-                                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
-                                            title="Delete Exam"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </button>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setFormError(null);
+                                                    setModalState({
+                                                        open: true,
+                                                        mode: "duplicate",
+                                                        sourceExam: exam,
+                                                    });
+                                                }}
+                                                className="p-1.5 text-slate-500 hover:text-indigo-700 rounded-lg hover:bg-indigo-50"
+                                                title="Duplicate Exam for Another Class / Batch"
+                                            >
+                                                <Copy className="h-4 w-4" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setFormError(null);
+                                                    setModalState({
+                                                        open: true,
+                                                        mode: "edit",
+                                                        sourceExam: exam,
+                                                    });
+                                                }}
+                                                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-200/70"
+                                                title="Edit Exam Info & Class"
+                                            >
+                                                <Pencil className="h-4 w-4" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDelete(exam.id, exam.title)}
+                                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
+                                                title="Delete Exam"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </button>
+                                        </div>
                                     )}
                                 </div>
                             </CardHeader>
                             <CardContent className="p-6 space-y-4">
                                 <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 p-3 rounded-2xl border border-slate-100">
                                     <div>
-                                        <div className="text-[10px] font-bold uppercase text-slate-400">Questions</div>
+                                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                                            Questions
+                                        </div>
                                         <div className="text-sm font-black text-slate-900">
                                             {exam.totalQuestions} ({exam.optionsCount} Choices)
                                         </div>
                                     </div>
                                     <div>
-                                        <div className="text-[10px] font-bold uppercase text-slate-400">Total Marks</div>
+                                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                                            Total Marks
+                                        </div>
                                         <div className="text-sm font-black text-slate-900">
                                             {exam.totalMarks} (Pass {exam.passingScore}%)
                                         </div>
                                     </div>
                                     <div>
-                                        <div className="text-[10px] font-bold uppercase text-slate-400">Marked</div>
+                                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                                            Marked
+                                        </div>
                                         <div className="text-sm font-black text-emerald-700">
                                             {exam.gradedSheetsCount} Sheets
                                         </div>
@@ -350,12 +433,15 @@ export default function AdminOmrExamsPage() {
                                     <div>
                                         Examiner:{" "}
                                         <strong className="text-slate-800">
-                                            {exam.examiner ? `${exam.examiner.name} (${exam.examiner.examinerCode})` : "Any School Examiner"}
+                                            {exam.examiner
+                                                ? `${exam.examiner.name} (${exam.examiner.examinerCode})`
+                                                : "Any School Examiner"}
                                         </strong>
                                     </div>
                                     {exam.latestPackage && (
                                         <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">
-                                            <PackageCheck className="h-3 w-3" /> Pack v{exam.latestPackage.version}
+                                            <PackageCheck className="h-3 w-3" /> Pack v
+                                            {exam.latestPackage.version}
                                         </span>
                                     )}
                                 </div>
@@ -390,14 +476,42 @@ export default function AdminOmrExamsPage() {
                                         </button>
                                     )}
                                     <div className="flex items-center gap-2 ml-auto">
-                                        <Button variant="outline" size="sm" className="rounded-xl text-xs font-bold" asChild>
+                                        {role !== "EXAMINER" && (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => {
+                                                    setFormError(null);
+                                                    setModalState({
+                                                        open: true,
+                                                        mode: "duplicate",
+                                                        sourceExam: exam,
+                                                    });
+                                                }}
+                                                className="rounded-xl text-xs font-bold"
+                                            >
+                                                <Copy className="h-3.5 w-3.5 mr-1" /> Duplicate
+                                            </Button>
+                                        )}
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            className="rounded-xl text-xs font-bold"
+                                            asChild
+                                        >
                                             <Link href={`/admin/results?examId=${exam.id}`}>
-                                                <FileCheck2 className="h-3.5 w-3.5 mr-1" /> Results ({exam.gradedSheetsCount})
+                                                <FileCheck2 className="h-3.5 w-3.5 mr-1" /> Results (
+                                                {exam.gradedSheetsCount})
                                             </Link>
                                         </Button>
-                                        <Button size="sm" className="rounded-xl text-xs font-bold" asChild>
+                                        <Button
+                                            size="sm"
+                                            className="rounded-xl text-xs font-bold"
+                                            asChild
+                                        >
                                             <Link href={`/admin/exams/${exam.id}`}>
-                                                <Settings2 className="h-3.5 w-3.5 mr-1" /> Answer Key & Sheets
+                                                <Settings2 className="h-3.5 w-3.5 mr-1" /> Answer Key &amp; Sheets
                                             </Link>
                                         </Button>
                                     </div>
@@ -408,353 +522,23 @@ export default function AdminOmrExamsPage() {
                 </div>
             )}
 
-            {/* Create OMR Exam Modal */}
-            {showCreateModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
-                    <div className="w-full max-w-xl max-h-[75vh] flex flex-col bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
-                        <div className="p-5 sm:p-6 border-b border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
-                            <div>
-                                <h2 className="text-lg font-black text-slate-900">Create OMR Exam</h2>
-                                <p className="text-xs text-slate-500 font-medium">
-                                    Set up exam details, answer sheet layout, and marking rules.
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setShowCreateModal(false)}
-                                className="text-slate-400 hover:text-slate-700 text-sm font-bold p-1"
-                            >
-                                ✕
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleCreate} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-                            <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-4">
-                            {formError && (
-                                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-                                    {formError}
-                                </div>
-                            )}
-
-                            <div className="grid sm:grid-cols-3 gap-3">
-                                <div className="sm:col-span-2 space-y-1">
-                                    <Label className="text-xs font-bold">Examination Title *</Label>
-                                    <Input
-                                        required
-                                        value={title}
-                                        onChange={(e) => setTitle(e.target.value)}
-                                        placeholder="e.g. First Term Mathematics Objective Paper"
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Exam Code (Optional)</Label>
-                                    <Input
-                                        value={examCode}
-                                        onChange={(e) => setExamCode(e.target.value)}
-                                        placeholder="OMR-2026-XXXX"
-                                        className="font-mono uppercase"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid sm:grid-cols-3 gap-3">
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Academic Session *</Label>
-                                    {sessions.length > 0 ? (
-                                        <select
-                                            value={sessionId}
-                                            onChange={(e) => setSessionId(e.target.value)}
-                                            className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                        >
-                                            {sessions.map((s: any) => (
-                                                <option key={s.id} value={s.id}>
-                                                    {s.name}
-                                                    {s.isActive ? " (Active)" : ""}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    ) : (
-                                        <Input
-                                            value="Active Campus Session"
-                                            disabled
-                                            className="bg-slate-50 text-xs font-semibold"
-                                        />
-                                    )}
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Academic Term *</Label>
-                                    {availableTerms.length > 0 ? (
-                                        <select
-                                            value={termId}
-                                            onChange={(e) => {
-                                                const nextId = e.target.value;
-                                                setTermId(nextId);
-                                                const found = availableTerms.find((t: any) => t.id === nextId);
-                                                if (found) setTermName(found.name);
-                                            }}
-                                            className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                        >
-                                            {availableTerms.map((t: any) => (
-                                                <option key={t.id} value={t.id}>
-                                                    {t.name}
-                                                    {t.isActive ? " (Active)" : ""}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    ) : (
-                                        <select
-                                            value={termName}
-                                            onChange={(e) => setTermName(e.target.value)}
-                                            className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                        >
-                                            <option value="First Term">First Term</option>
-                                            <option value="Second Term">Second Term</option>
-                                            <option value="Third Term">Third Term</option>
-                                        </select>
-                                    )}
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Time Allowed (Minutes) *</Label>
-                                    <Input
-                                        type="number"
-                                        required
-                                        min={1}
-                                        max={600}
-                                        value={durationMinutes}
-                                        onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                                        placeholder="e.g. 60"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid sm:grid-cols-3 gap-3">
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Target Class *</Label>
-                                    <select
-                                        required
-                                        value={classId}
-                                        onChange={(e) => {
-                                            setClassId(e.target.value);
-                                            setClassArmId("");
-                                        }}
-                                        className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value="">Select Class</option>
-                                        {classes.map((c) => (
-                                            <option key={c.id} value={c.id}>
-                                                {c.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Class Arm (Optional)</Label>
-                                    <select
-                                        value={classArmId}
-                                        onChange={(e) => setClassArmId(e.target.value)}
-                                        className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value="">All Arms</option>
-                                        {availableArms.map((a: any) => (
-                                            <option key={a.id} value={a.id}>
-                                                {a.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Subject *</Label>
-                                    <select
-                                        required
-                                        value={subjectId}
-                                        onChange={(e) => setSubjectId(e.target.value)}
-                                        className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value="">Select Subject</option>
-                                        {availableSubjects.map((s: any) => (
-                                            <option key={s.id} value={s.id}>
-                                                {s.name} ({s.code || "SUB"})
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Total Questions (Max 100)</Label>
-                                    <Input
-                                        type="number"
-                                        min={5}
-                                        max={100}
-                                        value={totalQuestions}
-                                        onChange={(e) => {
-                                            const val = Number(e.target.value);
-                                            setTotalQuestions(Number.isFinite(val) ? Math.min(100, val) : 50);
-                                        }}
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Answer Choices</Label>
-                                    <select
-                                        value={optionsCount}
-                                        onChange={(e) => setOptionsCount(Number(e.target.value))}
-                                        className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value={4}>4 Choices (A - D)</option>
-                                        <option value={5}>5 Choices (A - E)</option>
-                                    </select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Total Marks</Label>
-                                    <Input
-                                        type="number"
-                                        min={1}
-                                        value={totalMarks}
-                                        onChange={(e) => setTotalMarks(Number(e.target.value))}
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Pass Mark (%)</Label>
-                                    <Input
-                                        type="number"
-                                        min={1}
-                                        max={100}
-                                        value={passingScore}
-                                        onChange={(e) => setPassingScore(Number(e.target.value))}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid sm:grid-cols-3 gap-3">
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Assigned Examiner</Label>
-                                    <select
-                                        value={examinerId}
-                                        onChange={(e) => setExaminerId(e.target.value)}
-                                        className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value="">Any Campus Examiner</option>
-                                        {examiners.map((ex) => (
-                                            <option key={ex.id} value={ex.id}>
-                                                {ex.name} ({ex.examinerCode})
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">If Student Shades Two Answers</Label>
-                                    <select
-                                        value={multipleBubbleRule}
-                                        onChange={(e) => setMultipleBubbleRule(e.target.value)}
-                                        className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold"
-                                    >
-                                        <option value="INVALIDATE">Mark Invalid &amp; Flag for Check</option>
-                                        <option value="PENALIZE">Count as Wrong Answer</option>
-                                    </select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs font-bold">Marks Deducted per Wrong</Label>
-                                    <Input
-                                        type="number"
-                                        step="0.25"
-                                        min={0}
-                                        value={negativeMarkValue}
-                                        onChange={(e) => setNegativeMarkValue(Number(e.target.value))}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label className="text-xs font-bold">Answer Sheet Mode</Label>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                    <button
-                                        type="button"
-                                        onClick={() => setMarkingMode("MANUAL")}
-                                        className={`text-left p-3 rounded-2xl border-2 transition-all ${
-                                            markingMode === "MANUAL"
-                                                ? "border-slate-900 bg-slate-50 shadow-xs"
-                                                : "border-slate-200 bg-white hover:border-slate-300"
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs font-black text-slate-900">
-                                                Manual Mode
-                                            </span>
-                                            <span
-                                                className={`h-4 w-4 rounded-full border-2 flex items-center justify-center ${
-                                                    markingMode === "MANUAL"
-                                                        ? "border-slate-900 bg-slate-900"
-                                                        : "border-slate-300"
-                                                }`}
-                                            >
-                                                {markingMode === "MANUAL" && (
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                                                )}
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                                            Blank answer sheets where students write their own name and number, and the examiner picks the student when scanning.
-                                        </p>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setMarkingMode("AUTOMATIC")}
-                                        className={`text-left p-3 rounded-2xl border-2 transition-all ${
-                                            markingMode === "AUTOMATIC"
-                                                ? "border-indigo-600 bg-indigo-50/70 shadow-xs"
-                                                : "border-slate-200 bg-white hover:border-indigo-200"
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs font-black text-indigo-950 inline-flex items-center gap-1.5">
-                                                <QrCode className="h-3.5 w-3.5 text-indigo-600" />
-                                                Automatic Mode
-                                            </span>
-                                            <span
-                                                className={`h-4 w-4 rounded-full border-2 flex items-center justify-center ${
-                                                    markingMode === "AUTOMATIC"
-                                                        ? "border-indigo-600 bg-indigo-600"
-                                                        : "border-slate-300"
-                                                }`}
-                                            >
-                                                {markingMode === "AUTOMATIC" && (
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                                                )}
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                                            Personalized sheets printed with each student&apos;s name, admission number, and QR/barcode so the app knows them automatically.
-                                        </p>
-                                    </button>
-                                </div>
-                            </div>
-                            </div>
-
-                            <div className="flex justify-end gap-2 px-5 sm:px-6 py-4 border-t border-slate-100 bg-white shrink-0">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setShowCreateModal(false)}
-                                    className="rounded-xl text-xs font-bold"
-                                >
-                                    Cancel
-                                </Button>
-                                <Button type="submit" disabled={isPending} className="rounded-xl text-xs font-bold">
-                                    {isPending ? (
-                                        <>
-                                            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Creating...
-                                        </>
-                                    ) : (
-                                        "Create & Set Answer Key"
-                                    )}
-                                </Button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
+            <OmrExamFormModal
+                open={modalState.open}
+                mode={modalState.mode}
+                sourceExam={modalState.sourceExam}
+                lookups={{ classes, subjects, examiners, sessions }}
+                submitting={isPending}
+                error={formError}
+                onClose={() => {
+                    setFormError(null);
+                    setModalState((p) => ({ ...p, open: false }));
+                }}
+                onSwitchToDuplicate={() => {
+                    setFormError(null);
+                    setModalState((p) => ({ ...p, mode: "duplicate" }));
+                }}
+                onSubmit={handleModalSubmit}
+            />
         </div>
     );
 }
-

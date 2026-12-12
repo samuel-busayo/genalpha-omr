@@ -1,13 +1,15 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
     CheckCircle2,
     ChevronLeft,
     Clock,
+    Copy,
     Download,
     FileSpreadsheet,
     FileText,
     Loader2,
     PackageCheck,
+    Pencil,
     QrCode,
     RotateCcw,
     Save,
@@ -25,6 +27,10 @@ interface ExamStudioPanelProps {
     token: string;
     campusId: string;
     savingAction: boolean;
+    otherExams?: any[];
+    studioTabOverride?: { examId: string; tab: "answer-key" | "sheet-preview"; seq: number } | null;
+    onEditExam?: (exam: any) => void;
+    onDuplicateExam?: (exam: any) => void;
     onBack: () => void;
     onDetailChange: (updater: (prev: any) => any) => void;
     onRefreshExam: (examId: string) => Promise<void>;
@@ -39,6 +45,10 @@ export function ExamStudioPanel({
     token,
     campusId,
     savingAction,
+    otherExams = [],
+    studioTabOverride = null,
+    onEditExam,
+    onDuplicateExam,
     onBack,
     onDetailChange,
     onRefreshExam,
@@ -56,6 +66,7 @@ export function ExamStudioPanel({
     const [answerKeyDraft, setAnswerKeyDraft] = useState<Record<string, string[]>>(
         () => exam?.answerKey || {}
     );
+    const [copySourceExamId, setCopySourceExamId] = useState("");
     const [downloadingFormat, setDownloadingFormat] = useState<string | null>(null);
     const [uploadingKey, setUploadingKey] = useState(false);
     const [localBusy, setLocalBusy] = useState(false);
@@ -65,9 +76,20 @@ export function ExamStudioPanel({
     if (exam?.id && lastExamIdRef.current !== exam.id) {
         lastExamIdRef.current = exam.id;
         setAnswerKeyDraft(exam.answerKey || {});
+        setCopySourceExamId("");
     }
 
+    useEffect(() => {
+        if (studioTabOverride && exam?.id && studioTabOverride.examId === exam.id) {
+            setStudioTab(studioTabOverride.tab);
+        }
+    }, [studioTabOverride, exam?.id]);
+
     if (!exam) return null;
+
+    const answerKeySources = (otherExams || []).filter(
+        (oe: any) => oe.id !== exam.id && (oe.answerKeyConfiguredCount || 0) > 0
+    );
 
     const totalQuestions = Math.max(1, Number(exam.totalQuestions) || 50);
     const options = exam.optionsCount === 5 ? ["A", "B", "C", "D", "E"] : ["A", "B", "C", "D"];
@@ -291,6 +313,40 @@ export function ExamStudioPanel({
         }
     };
 
+    const handleCopyKeyFromExam = async () => {
+        if (!copySourceExamId) return;
+        setLocalBusy(true);
+        try {
+            const res = await portalFetch<{
+                success: boolean;
+                answerKey: Record<string, string[]>;
+                copiedCount: number;
+                totalQuestions: number;
+                sourceTitle: string;
+                sourceExamCode: string;
+            }>(`/admin/exams/${encodeURIComponent(exam.id)}`, {
+                method: "PATCH",
+                token,
+                campusId,
+                body: { action: "copy_answer_key", sourceExamId: copySourceExamId },
+            });
+            setAnswerKeyDraft(res.answerKey || {});
+            setCopySourceExamId("");
+            onBanner({
+                text: `Copied ${res.copiedCount} of ${res.totalQuestions} answers from "${res.sourceTitle}" (${res.sourceExamCode}).`,
+                tone: "success",
+            });
+            await Promise.all([onRefreshExam(exam.id), onRefreshAfterMutation()]);
+        } catch (err: any) {
+            onBanner({
+                text: err?.message || "Could not copy answer key from selected exam.",
+                tone: "error",
+            });
+        } finally {
+            setLocalBusy(false);
+        }
+    };
+
     return (
         <div className="space-y-5">
             {/* Web-Matched Top Studio Hero Header */}
@@ -364,6 +420,26 @@ export function ExamStudioPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onEditExam && (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onEditExam(exam)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 h-10 text-xs font-bold text-slate-800"
+                        >
+                            <Pencil className="h-3.5 w-3.5" /> Edit Info &amp; Class
+                        </button>
+                    )}
+                    {onDuplicateExam && (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onDuplicateExam(exam)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3.5 h-10 text-xs font-bold text-indigo-800"
+                        >
+                            <Copy className="h-3.5 w-3.5" /> Duplicate
+                        </button>
+                    )}
                     <button
                         type="button"
                         disabled={busy}
@@ -595,13 +671,39 @@ export function ExamStudioPanel({
                                     Select correct bubble options below, then click Save Answers or Publish Exam above.
                                 </p>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setAnswerKeyDraft({})}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-700 self-start sm:self-center"
-                            >
-                                <RotateCcw className="h-3.5 w-3.5" /> Clear All Answers
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                                {answerKeySources.length > 0 && (
+                                    <div className="flex items-center gap-1.5">
+                                        <select
+                                            value={copySourceExamId}
+                                            onChange={(e) => setCopySourceExamId(e.target.value)}
+                                            className="h-8 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold max-w-[180px]"
+                                        >
+                                            <option value="">Copy Key from...</option>
+                                            {answerKeySources.map((src: any) => (
+                                                <option key={src.id} value={src.id}>
+                                                    {src.examCode} • {src.title} ({src.answerKeyConfiguredCount}Q)
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            type="button"
+                                            disabled={!copySourceExamId || busy}
+                                            onClick={handleCopyKeyFromExam}
+                                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 px-2.5 h-8 text-xs font-bold text-indigo-800"
+                                        >
+                                            <Copy className="h-3 w-3" /> Pull Key
+                                        </button>
+                                    </div>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setAnswerKeyDraft({})}
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-700"
+                                >
+                                    <RotateCcw className="h-3.5 w-3.5" /> Clear All Answers
+                                </button>
+                            </div>
                         </div>
 
                         <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 max-h-[460px] overflow-y-auto">

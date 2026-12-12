@@ -16,6 +16,15 @@ import {
     normalizeMarkingMode,
     resolveExamPeriodLabels,
 } from "@/lib/omr-sheets";
+import {
+    copyOmrExamAnswerKeyCore,
+    duplicateOmrExamCore,
+    OmrExamMutationError,
+    publishOmrExamCore,
+    updateOmrExamDetailsCore,
+    type DuplicateOmrExamInput,
+    type UpdateOmrExamDetailsInput,
+} from "@/lib/omr-exam-mutations";
 import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
 import { syncExamCompletionStatus } from "@/lib/omr-exam-lifecycle";
 import {
@@ -549,10 +558,51 @@ export async function getOmrExamDetail(examId: string) {
             },
         });
 
-        const school = await (db as any).school.findUnique({
-            where: { id: schoolId },
-            include: { group: true },
-        });
+        const [school, classes, subjects, examiners, sessions, otherExams] = await Promise.all([
+            (db as any).school.findUnique({
+                where: { id: schoolId },
+                include: { group: true },
+            }),
+            (db as any).class.findMany({
+                where: { schoolId },
+                orderBy: { name: "asc" },
+                include: { arms: { orderBy: { name: "asc" } } },
+            }),
+            (db as any).subject.findMany({
+                where: { class: { schoolId }, status: "ACTIVE" },
+                orderBy: { name: "asc" },
+                select: { id: true, name: true, code: true, classId: true, classArmId: true },
+            }),
+            (db as any).examinerProfile.findMany({
+                where: { schoolId },
+                orderBy: { firstName: "asc" },
+                include: { user: { select: { name: true, isActive: true } } },
+            }),
+            (db as any).academicSession.findMany({
+                where: { schoolId },
+                orderBy: [{ isActive: "desc" }, { startDate: "desc" }],
+                include: {
+                    terms: {
+                        orderBy: [{ startDate: "asc" }],
+                        select: { id: true, name: true, isActive: true },
+                    },
+                },
+            }),
+            (db as any).omrExam.findMany({
+                where: { schoolId, NOT: { id: examId } },
+                orderBy: { createdAt: "desc" },
+                take: 40,
+                select: {
+                    id: true,
+                    title: true,
+                    examCode: true,
+                    totalQuestions: true,
+                    optionsCount: true,
+                    answerKey: true,
+                    class: { select: { name: true } },
+                },
+            }),
+        ]);
 
         let cleanedAnswerKey = (exam.answerKey || {}) as Record<string, string[]>;
         const keyEntries = Object.entries(cleanedAnswerKey);
@@ -619,6 +669,8 @@ export async function getOmrExamDetail(examId: string) {
                 createdAt: exam.createdAt.toISOString(),
                 updatedAt: exam.updatedAt.toISOString(),
                 answerKey: cleanedAnswerKey,
+                resultsCount: exam.resultItems.length,
+                issuedSheetsCount: studentSheets.length,
                 packages: exam.packages.map((p: any) => ({
                     ...p,
                     createdAt: p.createdAt.toISOString(),
@@ -636,6 +688,43 @@ export async function getOmrExamDetail(examId: string) {
             },
             students,
             studentSheets,
+            lookups: {
+                classes: (classes || []).map((c: any) => ({
+                    id: c.id,
+                    name: c.name,
+                    arms: (c.arms || []).map((a: any) => ({ id: a.id, name: a.name })),
+                })),
+                subjects: subjects || [],
+                examiners: (examiners || []).map((ex: any) => ({
+                    id: ex.id,
+                    examinerCode: ex.examinerCode,
+                    name: ex.user?.name || `${ex.firstName} ${ex.lastName}`.trim(),
+                    isActive: ex.user?.isActive ?? true,
+                })),
+                sessions: (sessions || []).map((s: any) => ({
+                    id: s.id,
+                    name: s.name,
+                    isActive: Boolean(s.isActive),
+                    terms: s.terms || [],
+                })),
+            },
+            answerKeySources: (otherExams || [])
+                .map((oe: any) => {
+                    const keyObj = (oe.answerKey || {}) as Record<string, unknown>;
+                    const configuredCount = Object.values(keyObj).filter(
+                        (v) => Array.isArray(v) && v.length > 0
+                    ).length;
+                    return {
+                        id: oe.id,
+                        title: oe.title,
+                        examCode: oe.examCode,
+                        className: oe.class?.name || "",
+                        totalQuestions: oe.totalQuestions,
+                        optionsCount: oe.optionsCount,
+                        configuredCount,
+                    };
+                })
+                .filter((oe: any) => oe.configuredCount > 0),
             schoolName: school?.campusName
                 ? `${school.group?.name || school.name} — ${school.campusName}`
                 : school?.name || "GenAlpha OMR Institution",
@@ -1005,162 +1094,7 @@ export async function uploadOmrAnswerKeyFile(formData: FormData) {
 export async function publishOmrExamAndGeneratePackage(examId: string) {
     try {
         const { schoolId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
-
-        const exam = await (db as any).omrExam.findFirst({
-            where: { id: examId, schoolId },
-            include: {
-                subject: true,
-                class: true,
-                classArm: true,
-                session: {
-                    select: {
-                        id: true,
-                        name: true,
-                        terms: { select: { id: true, name: true } },
-                    },
-                },
-                packages: { orderBy: { version: "desc" }, take: 1 },
-            },
-        });
-
-        if (!exam) {
-            return { success: false, error: "OMR Exam not found" };
-        }
-
-        const answerKey = (exam.answerKey || {}) as Record<string, string[]>;
-        for (let q = 1; q <= exam.totalQuestions; q++) {
-            const ans = answerKey[String(q)];
-            if (!ans || ans.length === 0) {
-                return {
-                    success: false,
-                    error: `Question ${q} is missing a valid answer in the Answer Key.`,
-                };
-            }
-        }
-
-        // Fetch student roster for the exam's class/arm
-        const studentWhere: any = { schoolId, classId: exam.classId };
-        if (exam.classArmId) studentWhere.classArmId = exam.classArmId;
-
-        const students = await (db as any).studentProfile.findMany({
-            where: studentWhere,
-            orderBy: [{ fullName: "asc" }],
-            select: {
-                id: true,
-                admissionNumber: true,
-                fullName: true,
-            },
-        });
-
-        const markingMode = normalizeMarkingMode(exam.markingMode);
-        const studentSheets =
-            markingMode === "AUTOMATIC"
-                ? await ensureExamStudentSheets(
-                      {
-                          id: exam.id,
-                          examCode: exam.examCode,
-                          schoolId,
-                          classId: exam.classId,
-                          classArmId: exam.classArmId,
-                      },
-                      students
-                  )
-                : [];
-        const barcodeByStudentId = new Map<string, string>(
-            studentSheets.map((s: any) => [s.studentId, s.barcode])
-        );
-
-        const nextVersion = (exam.packages?.[0]?.version || 0) + 1;
-
-        const periodLabels = resolveExamPeriodLabels(exam);
-
-        const manifestPayload = {
-            schemaVersion: "2.0.0",
-            packageType: "GENALPHA_OMR_PACKAGE",
-            generatedAt: new Date().toISOString(),
-            version: nextVersion,
-            schoolId,
-            exam: {
-                id: exam.id,
-                examCode: exam.examCode,
-                title: exam.title,
-                markingMode,
-                sessionName: periodLabels.sessionName || null,
-                termName: periodLabels.termName || "First Term",
-                durationMinutes: exam.durationMinutes || 60,
-                subjectName: exam.subject?.name || "General",
-                subjectCode: exam.subject?.code || "GEN",
-                className: exam.class?.name || "",
-                classArmName: exam.classArm?.name || null,
-                totalQuestions: exam.totalQuestions,
-                optionsCount: exam.optionsCount,
-                totalMarks: exam.totalMarks,
-                passingScore: exam.passingScore,
-                scoringType: exam.scoringType,
-                negativeMarkValue: exam.negativeMarkValue,
-                multipleBubbleRule: exam.multipleBubbleRule,
-                unansweredRule: exam.unansweredRule,
-                layoutConfig: exam.layoutConfig || {},
-                answerKey,
-            },
-            roster: students.map((s: any) => ({
-                studentId: s.id,
-                admissionNumber: s.admissionNumber,
-                fullName: s.fullName,
-                ...(barcodeByStudentId.has(s.id)
-                    ? { sheetBarcode: barcodeByStudentId.get(s.id) }
-                    : {}),
-            })),
-        };
-
-        const canonicalString = JSON.stringify(manifestPayload);
-        const packageHash = crypto.createHash("sha256").update(canonicalString).digest("hex");
-        const signingSecret =
-            process.env.OMR_PACKAGE_SIGNING_KEY?.trim() ||
-            process.env.PACKAGE_SIGNING_SECRET?.trim() ||
-            process.env.NEXTAUTH_SECRET?.trim() ||
-            (process.env.NODE_ENV === "production"
-                ? (() => {
-                      throw new Error(
-                          "Security configuration error: OMR_PACKAGE_SIGNING_KEY or NEXTAUTH_SECRET must be configured in production."
-                      );
-                  })()
-                : "genalpha-omr-ed25519-signing-key");
-        const signature = crypto
-            .createHmac("sha256", signingSecret)
-            .update(packageHash)
-            .digest("hex");
-
-        const result = await (db as any).$transaction(async (tx: any) => {
-            await tx.omrExam.update({
-                where: { id: examId },
-                data: { status: "PUBLISHED" },
-            });
-
-            const pkg = await tx.examPackage.create({
-                data: {
-                    version: nextVersion,
-                    packageHash,
-                    signature,
-                    manifestJson: manifestPayload,
-                    examId: exam.id,
-                    schoolId,
-                },
-            });
-
-            await tx.omrRenderJob.create({
-                data: {
-                    status: "COMPLETED",
-                    totalSheets: students.length || 1,
-                    processedSheets: students.length || 1,
-                    completedAt: new Date(),
-                    examId: exam.id,
-                    schoolId,
-                },
-            });
-
-            return pkg;
-        });
+        const result = await publishOmrExamCore(db, schoolId, examId);
 
         revalidatePath(`/admin/exams/${examId}`);
         revalidatePath("/admin/exams");
@@ -1172,14 +1106,112 @@ export async function publishOmrExamAndGeneratePackage(examId: string) {
 
         return {
             success: true,
-            packageId: result.id,
+            packageId: result.packageId,
             version: result.version,
             packageHash: result.packageHash,
         };
     } catch (error: any) {
+        if (error instanceof OmrExamMutationError) {
+            return { success: false, error: error.message };
+        }
         return {
             success: false,
             error: formatServerError(error, "Failed to publish OMR exam and generate package"),
+        };
+    }
+}
+
+export async function duplicateOmrExam(
+    sourceExamId: string,
+    input: DuplicateOmrExamInput
+) {
+    try {
+        const { schoolId, userId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const result = await duplicateOmrExamCore(db, schoolId, sourceExamId, input, userId);
+
+        revalidatePath("/admin/exams");
+        revalidatePath("/admin/academics");
+        revalidatePath("/admin/packages");
+        revalidatePath("/admin");
+        revalidatePath("/examiner");
+        revalidatePath("/examiner/exams");
+
+        return {
+            success: true as const,
+            examId: result.exam.id,
+            exam: result.exam,
+            subjectAutoCreated: result.subjectAutoCreated,
+            targetClassName: result.targetClassName,
+            targetSubjectName: result.targetSubjectName,
+            publishedPackage: result.publishedPackage,
+            publishSkippedReason: result.publishSkippedReason,
+        };
+    } catch (error: any) {
+        if (error instanceof OmrExamMutationError) {
+            return { success: false as const, error: error.message, code: error.code };
+        }
+        return {
+            success: false as const,
+            error: formatServerError(error, "Failed to duplicate OMR exam"),
+        };
+    }
+}
+
+export async function updateOmrExamDetails(
+    examId: string,
+    input: UpdateOmrExamDetailsInput
+) {
+    try {
+        const { schoolId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const result = await updateOmrExamDetailsCore(db, schoolId, examId, input);
+
+        revalidatePath(`/admin/exams/${examId}`);
+        revalidatePath("/admin/exams");
+        revalidatePath("/admin/academics");
+        revalidatePath("/admin/packages");
+        revalidatePath("/admin");
+        revalidatePath("/examiner");
+        revalidatePath("/examiner/exams");
+        revalidatePath(`/examiner/exams/${examId}`);
+
+        return {
+            success: true as const,
+            ...result,
+        };
+    } catch (error: any) {
+        if (error instanceof OmrExamMutationError) {
+            return { success: false as const, error: error.message, code: error.code };
+        }
+        return {
+            success: false as const,
+            error: formatServerError(error, "Failed to update OMR exam details"),
+        };
+    }
+}
+
+export async function copyOmrExamAnswerKey(targetExamId: string, sourceExamId: string) {
+    try {
+        const { schoolId } = await requireSchoolContext(["ADMIN", "SUPERADMIN"]);
+        const result = await copyOmrExamAnswerKeyCore(db, schoolId, targetExamId, sourceExamId);
+
+        revalidatePath(`/admin/exams/${targetExamId}`);
+        revalidatePath("/admin/exams");
+        revalidatePath("/admin/packages");
+        revalidatePath("/examiner");
+        revalidatePath("/examiner/exams");
+        revalidatePath(`/examiner/exams/${targetExamId}`);
+
+        return {
+            success: true as const,
+            ...result,
+        };
+    } catch (error: any) {
+        if (error instanceof OmrExamMutationError) {
+            return { success: false as const, error: error.message, code: error.code };
+        }
+        return {
+            success: false as const,
+            error: formatServerError(error, "Failed to copy answer key from source exam"),
         };
     }
 }

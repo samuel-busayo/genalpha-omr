@@ -35,6 +35,7 @@ pub struct UpdateDownloadProgressEvent {
     pub file_path: Option<String>,
     pub file_name: Option<String>,
     pub url: Option<String>,
+    pub message: Option<String>,
     pub error: Option<String>,
 }
 

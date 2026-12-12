@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
     ChevronLeft,
     ChevronRight,
+    Copy,
+    Pencil,
     Save,
     PackageCheck,
     Loader2,
@@ -28,10 +30,18 @@ import {
     getOmrExamDetail,
     updateOmrAnswerKey,
     updateOmrExamMarkingMode,
+    updateOmrExamDetails,
+    duplicateOmrExam,
+    copyOmrExamAnswerKey,
     toggleOmrExamPublishStatus,
     generateOmrAnswerKeySample,
     uploadOmrAnswerKeyFile,
 } from "@/app/actions/omr";
+import {
+    OmrExamFormModal,
+    type OmrExamFormLookups,
+    type OmrExamFormSubmitPayload,
+} from "@/components/omr/OmrExamFormModal";
 import {
     exportOmrSheetPdf,
     exportOmrBatchStudentSheetsPdf,
@@ -64,6 +74,7 @@ function hexWithAlpha(hex: string, alphaHex: string): string {
 
 export default function OmrExamDetailPage() {
     const params = useParams();
+    const router = useRouter();
     const examId = params?.id as string;
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -78,6 +89,19 @@ export default function OmrExamDetailPage() {
     const [exam, setExam] = useState<any>(null);
     const [students, setStudents] = useState<any[]>([]);
     const [studentSheets, setStudentSheets] = useState<any[]>([]);
+    const [lookups, setLookups] = useState<OmrExamFormLookups>({
+        classes: [],
+        subjects: [],
+        examiners: [],
+        sessions: [],
+    });
+    const [answerKeySources, setAnswerKeySources] = useState<any[]>([]);
+    const [copySourceExamId, setCopySourceExamId] = useState("");
+    const [modalState, setModalState] = useState<{
+        open: boolean;
+        mode: "edit" | "duplicate";
+    }>({ open: false, mode: "edit" });
+    const [modalError, setModalError] = useState<string | null>(null);
     const [previewStudentIndex, setPreviewStudentIndex] = useState(0);
     const [schoolName, setSchoolName] = useState("GenAlpha OMR School");
     const [schoolInfo, setSchoolInfo] = useState<{
@@ -100,12 +124,23 @@ export default function OmrExamDetailPage() {
             setExam(res.exam);
             setStudents(res.students || []);
             setStudentSheets(res.studentSheets || []);
+            if ((res as any).lookups) setLookups((res as any).lookups);
+            setAnswerKeySources((res as any).answerKeySources || []);
             if (res.schoolName) setSchoolName(res.schoolName);
             if (res.schoolInfo) setSchoolInfo(res.schoolInfo);
             setAnswerKey(res.exam.answerKey || {});
         }
         setLoading(false);
     };
+
+    useEffect(() => {
+        if (typeof window !== "undefined") {
+            const tab = new URLSearchParams(window.location.search).get("tab");
+            if (tab === "sheet-preview") {
+                setActiveTab("sheet-preview");
+            }
+        }
+    }, [examId]);
 
     useEffect(() => {
         if (examId) loadDetail();
@@ -423,6 +458,104 @@ export default function OmrExamDetailPage() {
         });
     };
 
+    const handleExamModalSubmit = (payload: OmrExamFormSubmitPayload) => {
+        setModalError(null);
+        setStatusMessage(null);
+        startTransition(async () => {
+            if (payload.mode === "duplicate") {
+                const res = await duplicateOmrExam(exam.id, {
+                    title: payload.title,
+                    examCode: payload.examCode,
+                    sessionId: payload.sessionId,
+                    termId: payload.termId,
+                    termName: payload.termName,
+                    classId: payload.classId,
+                    classArmId: payload.classArmId,
+                    subjectId: payload.subjectId,
+                    autoCreateSubject: payload.autoCreateSubject,
+                    examinerId: payload.examinerId,
+                    totalQuestions: payload.totalQuestions,
+                    optionsCount: payload.optionsCount,
+                    totalMarks: payload.totalMarks,
+                    passingScore: payload.passingScore,
+                    durationMinutes: payload.durationMinutes,
+                    negativeMarkValue: payload.negativeMarkValue,
+                    multipleBubbleRule: payload.multipleBubbleRule,
+                    markingMode: payload.markingMode,
+                    copyAnswerKey: payload.copyAnswerKey,
+                    publishImmediately: payload.publishImmediately,
+                });
+                if (!res.success || !res.examId) {
+                    setModalError(res.error || "Could not duplicate OMR exam.");
+                    return;
+                }
+                setModalState({ open: false, mode: "duplicate" });
+                router.push(`/admin/exams/${res.examId}?tab=sheet-preview`);
+                return;
+            }
+
+            const res = await updateOmrExamDetails(exam.id, {
+                title: payload.title,
+                examCode: payload.examCode,
+                sessionId: payload.sessionId,
+                termId: payload.termId,
+                termName: payload.termName,
+                classId: payload.classId,
+                classArmId: payload.classArmId || null,
+                subjectId: payload.subjectId,
+                autoCreateSubject: payload.autoCreateSubject,
+                examinerId: payload.examinerId || null,
+                totalQuestions: payload.totalQuestions,
+                optionsCount: payload.optionsCount,
+                totalMarks: payload.totalMarks,
+                passingScore: payload.passingScore,
+                durationMinutes: payload.durationMinutes,
+                negativeMarkValue: payload.negativeMarkValue,
+                multipleBubbleRule: payload.multipleBubbleRule,
+                markingMode: payload.markingMode,
+            });
+            if (!res.success) {
+                setModalError(res.error || "Could not save exam updates.");
+                return;
+            }
+            setModalState({ open: false, mode: "edit" });
+            setStatusMessage({
+                type: "success",
+                text: res.movedToDraftReason
+                    ? `Exam updated. ${res.movedToDraftReason}`
+                    : res.reprintRecommended
+                      ? "Exam info & class updated cleanly! Switched to Printable Answer Sheet so you can print the updated copy."
+                      : "Exam info & settings updated.",
+            });
+            if (res.reprintRecommended) {
+                setActiveTab("sheet-preview");
+            }
+            await loadDetail();
+        });
+    };
+
+    const handleCopyKeyFromExam = () => {
+        if (!copySourceExamId) return;
+        setStatusMessage(null);
+        startTransition(async () => {
+            const res = await copyOmrExamAnswerKey(exam.id, copySourceExamId);
+            if (!res.success) {
+                setStatusMessage({
+                    type: "error",
+                    text: res.error || "Could not copy answer key from selected exam.",
+                });
+                return;
+            }
+            if (res.answerKey) setAnswerKey(res.answerKey);
+            setStatusMessage({
+                type: "success",
+                text: `Copied ${res.copiedCount} of ${res.totalQuestions} answers from "${res.sourceTitle}" (${res.sourceExamCode}).`,
+            });
+            setCopySourceExamId("");
+            await loadDetail();
+        });
+    };
+
     return (
         <div className="space-y-6 pb-12">
             {/* Top Navigation & Header */}
@@ -490,7 +623,31 @@ export default function OmrExamDetailPage() {
                     </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                            setModalError(null);
+                            setModalState({ open: true, mode: "edit" });
+                        }}
+                        disabled={isPending}
+                        className="rounded-xl font-bold text-xs h-10 px-3.5"
+                    >
+                        <Pencil className="h-3.5 w-3.5 mr-1.5" /> Edit Info &amp; Class
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                            setModalError(null);
+                            setModalState({ open: true, mode: "duplicate" });
+                        }}
+                        disabled={isPending}
+                        className="rounded-xl font-bold text-xs h-10 px-3.5 border-indigo-200 text-indigo-800 hover:bg-indigo-50"
+                    >
+                        <Copy className="h-3.5 w-3.5 mr-1.5" /> Duplicate
+                    </Button>
                     <Button
                         variant="outline"
                         size="sm"
@@ -694,7 +851,31 @@ export default function OmrExamDetailPage() {
                                     Click the correct answer choice for each question, then click &ldquo;Save Answers&rdquo; or &ldquo;Publish Exam for Marking&rdquo; above.
                                 </CardDescription>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                {answerKeySources.length > 0 && (
+                                    <div className="flex items-center gap-1.5">
+                                        <select
+                                            value={copySourceExamId}
+                                            onChange={(e) => setCopySourceExamId(e.target.value)}
+                                            className="h-8 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold max-w-[200px]"
+                                        >
+                                            <option value="">Copy Key from Exam...</option>
+                                            {answerKeySources.map((src) => (
+                                                <option key={src.id} value={src.id}>
+                                                    {src.examCode} • {src.title} ({src.configuredCount}Q)
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            type="button"
+                                            disabled={!copySourceExamId || isPending}
+                                            onClick={handleCopyKeyFromExam}
+                                            className="px-3 h-8 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-xs font-bold text-indigo-800 inline-flex items-center gap-1"
+                                        >
+                                            <Copy className="h-3 w-3" /> Pull Key
+                                        </button>
+                                    </div>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => setAnswerKey({})}
@@ -1401,6 +1582,24 @@ export default function OmrExamDetailPage() {
                     </div>
                 </div>
             )}
+
+            <OmrExamFormModal
+                open={modalState.open}
+                mode={modalState.mode}
+                sourceExam={exam}
+                lookups={lookups}
+                submitting={isPending}
+                error={modalError}
+                onClose={() => {
+                    setModalError(null);
+                    setModalState((p) => ({ ...p, open: false }));
+                }}
+                onSwitchToDuplicate={() => {
+                    setModalError(null);
+                    setModalState({ open: true, mode: "duplicate" });
+                }}
+                onSubmit={handleExamModalSubmit}
+            />
         </div>
     );
 }

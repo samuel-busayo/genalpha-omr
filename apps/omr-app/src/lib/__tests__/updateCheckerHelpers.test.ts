@@ -30,11 +30,11 @@ describe("UpdateChecker resumable download helpers", () => {
         expect(formatBytesMb(10.5 * 1024 * 1024)).toBe("10.5 MB");
     });
 
-    it("compares semantic release versions accurately including v0.1.4 -> v0.1.5", () => {
-        expect(isNewerVersion("0.1.5", "0.1.4")).toBe(true);
-        expect(isNewerVersion("v0.1.5", "0.1.4")).toBe(true);
-        expect(isNewerVersion("0.1.5", "0.1.5")).toBe(false);
-        expect(isNewerVersion("0.1.4", "0.1.5")).toBe(false);
+    it("compares semantic release versions accurately including v0.1.5 -> v0.1.6", () => {
+        expect(isNewerVersion("0.1.6", "0.1.5")).toBe(true);
+        expect(isNewerVersion("v0.1.6", "0.1.5")).toBe(true);
+        expect(isNewerVersion("0.1.6", "0.1.6")).toBe(false);
+        expect(isNewerVersion("0.1.5", "0.1.6")).toBe(false);
         expect(isNewerVersion("0.2.0", "0.1.9")).toBe(true);
     });
 });

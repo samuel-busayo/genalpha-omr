@@ -4,9 +4,11 @@ import {
     Building2,
     CheckCircle2,
     Clock,
+    Copy,
     Download,
     LayoutDashboard,
     Loader2,
+    Pencil,
     Plus,
     QrCode,
     ScanLine,
@@ -31,6 +33,11 @@ import { triggerAppUpdateCheck } from "../UpdateChecker";
 import { UnifiedShellLayout, type ShellNavItem } from "../portal/UnifiedShellLayout";
 import { CurriculumSubjectsPanel } from "./CurriculumSubjectsPanel";
 import { ExamStudioPanel } from "./ExamStudioPanel";
+import {
+    OmrExamFormModal,
+    type AppExamEditableSource,
+    type AppExamFormSubmitPayload,
+} from "./OmrExamFormModal";
 import { ResultsReviewPanel } from "./ResultsReviewPanel";
 
 interface AdminDashboardProps {
@@ -96,21 +103,17 @@ export function AdminDashboard({
     const [studentClassFilter, setStudentClassFilter] = useState("");
     const csvImportRef = useRef<HTMLInputElement | null>(null);
 
-    const [showCreateExam, setShowCreateExam] = useState(false);
-    const [examForm, setExamForm] = useState({
-        title: "",
-        examCode: "",
-        classId: "",
-        classArmId: "",
-        subjectId: "",
-        examinerId: "",
-        totalQuestions: 50,
-        optionsCount: 4,
-        totalMarks: 100,
-        passingScore: 50,
-        durationMinutes: 60,
-        markingMode: "AUTOMATIC",
-    });
+    const [examModalState, setExamModalState] = useState<{
+        open: boolean;
+        mode: "create" | "edit" | "duplicate";
+        sourceExam?: AppExamEditableSource | null;
+    }>({ open: false, mode: "create", sourceExam: null });
+    const [examModalError, setExamModalError] = useState<string | null>(null);
+    const [studioTabOverride, setStudioTabOverride] = useState<{
+        examId: string;
+        tab: "answer-key" | "sheet-preview";
+        seq: number;
+    } | null>(null);
 
     const [showStudentModal, setShowStudentModal] = useState(false);
     const [studentForm, setStudentForm] = useState({
@@ -361,23 +364,99 @@ export function AdminDashboard({
         [token, campusId]
     );
 
-    const handleCreateExam = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleExamModalSubmit = async (payload: AppExamFormSubmitPayload) => {
         setSavingAction(true);
+        setExamModalError(null);
         try {
-            const res = await portalFetch<any>("/admin/exams", {
-                method: "POST",
-                token,
-                campusId,
-                body: examForm,
-            });
-            setShowCreateExam(false);
-            setExamForm((p) => ({ ...p, title: "", examCode: "" }));
-            setBanner({ text: "New OMR exam created in draft mode.", tone: "success" });
-            await refreshExamsAndOverview();
-            if (res?.exam?.id) await openExamDetail(res.exam.id);
+            if (payload.mode === "create") {
+                if (!payload.subjectId) {
+                    setExamModalError("Please select a subject for the selected class.");
+                    setSavingAction(false);
+                    return;
+                }
+                const res = await portalFetch<any>("/admin/exams", {
+                    method: "POST",
+                    token,
+                    campusId,
+                    body: payload,
+                });
+                setExamModalState({ open: false, mode: "create", sourceExam: null });
+                setBanner({ text: "New OMR exam created in draft mode.", tone: "success" });
+                await refreshExamsAndOverview();
+                if (res?.exam?.id) await openExamDetail(res.exam.id);
+                return;
+            }
+
+            if (payload.mode === "duplicate" && payload.sourceExamId) {
+                const res = await portalFetch<any>(
+                    `/admin/exams/${encodeURIComponent(payload.sourceExamId)}/duplicate`,
+                    {
+                        method: "POST",
+                        token,
+                        campusId,
+                        body: payload,
+                    }
+                );
+                setExamModalState({ open: false, mode: "create", sourceExam: null });
+                setBanner({
+                    text: res?.subjectAutoCreated
+                        ? `Duplicated exam cleanly & created "${res.targetSubjectName}" in ${res.targetClassName}. Previewing printable sheet now.`
+                        : `Duplicated exam "${res?.exam?.title || payload.title}" cleanly. Ready to print OMR sheets.`,
+                    tone: "success",
+                });
+                if (res?.subjectAutoCreated) {
+                    await refreshAcademicsAndOverview();
+                } else {
+                    await refreshExamsAndOverview();
+                }
+                if (res?.exam?.id) {
+                    setStudioTabOverride({
+                        examId: res.exam.id,
+                        tab: "sheet-preview",
+                        seq: Date.now(),
+                    });
+                    await openExamDetail(res.exam.id);
+                }
+                return;
+            }
+
+            if (payload.mode === "edit" && payload.sourceExamId) {
+                const res = await portalFetch<any>(
+                    `/admin/exams/${encodeURIComponent(payload.sourceExamId)}`,
+                    {
+                        method: "PATCH",
+                        token,
+                        campusId,
+                        body: { action: "update_details", ...payload },
+                    }
+                );
+                setExamModalState({ open: false, mode: "create", sourceExam: null });
+                setBanner({
+                    text: res?.movedToDraftReason
+                        ? `Exam updated. ${res.movedToDraftReason}`
+                        : res?.reprintRecommended
+                          ? "Exam info & class updated! Switched to Printable Sheet Preview so you can print the updated copy."
+                          : "Exam info & settings updated cleanly.",
+                    tone: res?.movedToDraftReason ? "warn" : "success",
+                });
+                if (res?.subjectAutoCreated) {
+                    await refreshAcademicsAndOverview();
+                } else {
+                    await refreshExamsAndOverview();
+                }
+                if (selectedExamDetail?.exam?.id === payload.sourceExamId) {
+                    if (res?.reprintRecommended) {
+                        setStudioTabOverride({
+                            examId: payload.sourceExamId,
+                            tab: "sheet-preview",
+                            seq: Date.now(),
+                        });
+                    }
+                    await openExamDetail(payload.sourceExamId);
+                }
+            }
         } catch (err: any) {
-            setBanner({ text: err?.message || "Failed to create OMR exam.", tone: "error" });
+            setExamModalError(err?.message || "Failed to save exam changes.");
         } finally {
             setSavingAction(false);
         }
@@ -860,6 +939,24 @@ export function AdminDashboard({
                         token={token}
                         campusId={campusId}
                         savingAction={savingAction}
+                        otherExams={examsData?.exams || []}
+                        studioTabOverride={studioTabOverride}
+                        onEditExam={(ex) => {
+                            setExamModalError(null);
+                            setExamModalState({
+                                open: true,
+                                mode: "edit",
+                                sourceExam: ex,
+                            });
+                        }}
+                        onDuplicateExam={(ex) => {
+                            setExamModalError(null);
+                            setExamModalState({
+                                open: true,
+                                mode: "duplicate",
+                                sourceExam: ex,
+                            });
+                        }}
                         onBack={() => setSelectedExamDetail(null)}
                         onDetailChange={setSelectedExamDetail}
                         onRefreshExam={openExamDetail}
@@ -878,22 +975,18 @@ export function AdminDashboard({
                                     OMR Examinations
                                 </h2>
                                 <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                                    Create exams, upload bulk answer keys, preview printable OMR sheets, and publish packages for Examiners.
+                                    Create or duplicate exams across classes, upload bulk answer keys, preview printable OMR sheets, and publish packages for Examiners.
                                 </p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => {
-                                    const firstClass = examsData?.lookups?.classes?.[0];
-                                    const classSubs = (examsData?.lookups?.subjects || []).filter(
-                                        (s: any) => s.classId === firstClass?.id
-                                    );
-                                    setExamForm((prev) => ({
-                                        ...prev,
-                                        classId: prev.classId || firstClass?.id || "",
-                                        subjectId: prev.subjectId || classSubs[0]?.id || "",
-                                    }));
-                                    setShowCreateExam(true);
+                                    setExamModalError(null);
+                                    setExamModalState({
+                                        open: true,
+                                        mode: "create",
+                                        sourceExam: null,
+                                    });
                                 }}
                                 className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 h-10 text-xs font-black text-white shadow-xs shrink-0 self-start sm:self-center"
                             >
@@ -964,14 +1057,46 @@ export function AdminDashboard({
                                                         {e.markingMode}
                                                     </span>
                                                 </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteExam(e.id, e.title)}
-                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                                                    title="Delete Exam"
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                </button>
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setExamModalError(null);
+                                                            setExamModalState({
+                                                                open: true,
+                                                                mode: "duplicate",
+                                                                sourceExam: e,
+                                                            });
+                                                        }}
+                                                        className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50"
+                                                        title="Duplicate Exam for Another Class / Batch"
+                                                    >
+                                                        <Copy className="h-4 w-4" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setExamModalError(null);
+                                                            setExamModalState({
+                                                                open: true,
+                                                                mode: "edit",
+                                                                sourceExam: e,
+                                                            });
+                                                        }}
+                                                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"
+                                                        title="Edit Exam Info & Class"
+                                                    >
+                                                        <Pencil className="h-4 w-4" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteExam(e.id, e.title)}
+                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                                        title="Delete Exam"
+                                                    >
+                                                        <Trash2 className="h-4 w-4" />
+                                                    </button>
+                                                </div>
                                             </div>
 
                                             <h3 className="text-base font-black text-slate-900">
@@ -990,10 +1115,24 @@ export function AdminDashboard({
                                         <div className="p-4 flex items-center gap-2">
                                             <button
                                                 type="button"
+                                                onClick={() => {
+                                                    setExamModalError(null);
+                                                    setExamModalState({
+                                                        open: true,
+                                                        mode: "duplicate",
+                                                        sourceExam: e,
+                                                    });
+                                                }}
+                                                className="rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 h-10 px-3 text-xs font-black inline-flex items-center gap-1 shrink-0"
+                                            >
+                                                <Copy className="h-3.5 w-3.5" /> Duplicate
+                                            </button>
+                                            <button
+                                                type="button"
                                                 onClick={() => openExamDetail(e.id)}
                                                 className="flex-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-white h-10 text-xs font-black"
                                             >
-                                                Open Studio, Answer Key &amp; Sheet Preview
+                                                Open Studio &amp; Sheets
                                             </button>
                                         </div>
                                     </div>
@@ -1748,7 +1887,7 @@ export function AdminDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.5
+                                GenAlpha OMR v0.1.6
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.
@@ -1766,133 +1905,29 @@ export function AdminDashboard({
                 </div>
             )}
 
-            {/* Create Exam Modal */}
-            {showCreateExam && (
-                <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-                    <form
-                        onSubmit={handleCreateExam}
-                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
-                    >
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-base font-black text-slate-900">Create OMR Exam</h3>
-                            <button type="button" onClick={() => setShowCreateExam(false)}>
-                                <X className="h-4 w-4 text-slate-500" />
-                            </button>
-                        </div>
-                        <input
-                            type="text"
-                            required
-                            placeholder="Exam Title (e.g. First Term Mock Mathematics)"
-                            value={examForm.title}
-                            onChange={(e) => setExamForm((p) => ({ ...p, title: e.target.value }))}
-                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                        />
-                        <div className="grid grid-cols-2 gap-2">
-                            <select
-                                required
-                                value={examForm.classId}
-                                onChange={(e) => {
-                                    const cid = e.target.value;
-                                    const firstSub = (examsData?.lookups?.subjects || []).find(
-                                        (s: any) => s.classId === cid
-                                    );
-                                    setExamForm((p) => ({
-                                        ...p,
-                                        classId: cid,
-                                        subjectId: firstSub?.id || "",
-                                    }));
-                                }}
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                            >
-                                {(examsData?.lookups?.classes || []).map((c: any) => (
-                                    <option key={c.id} value={c.id}>
-                                        {c.name}
-                                    </option>
-                                ))}
-                            </select>
-                            <select
-                                required
-                                value={examForm.subjectId}
-                                onChange={(e) =>
-                                    setExamForm((p) => ({ ...p, subjectId: e.target.value }))
-                                }
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                            >
-                                {(examsData?.lookups?.subjects || [])
-                                    .filter(
-                                        (s: any) => !examForm.classId || s.classId === examForm.classId
-                                    )
-                                    .map((s: any) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.name}
-                                        </option>
-                                    ))}
-                            </select>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                            <div>
-                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                                    Questions
-                                </label>
-                                <input
-                                    type="number"
-                                    min={5}
-                                    max={100}
-                                    value={examForm.totalQuestions}
-                                    onChange={(e) =>
-                                        setExamForm((p) => ({
-                                            ...p,
-                                            totalQuestions: Number(e.target.value),
-                                        }))
-                                    }
-                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                                    Options
-                                </label>
-                                <select
-                                    value={examForm.optionsCount}
-                                    onChange={(e) =>
-                                        setExamForm((p) => ({
-                                            ...p,
-                                            optionsCount: Number(e.target.value),
-                                        }))
-                                    }
-                                    className="w-full h-10 rounded-xl border border-slate-200 px-2 text-xs font-bold"
-                                >
-                                    <option value={4}>4 (A-D)</option>
-                                    <option value={5}>5 (A-E)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                                    Marks
-                                </label>
-                                <input
-                                    type="number"
-                                    value={examForm.totalMarks}
-                                    onChange={(e) =>
-                                        setExamForm((p) => ({
-                                            ...p,
-                                            totalMarks: Number(e.target.value),
-                                        }))
-                                    }
-                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold"
-                                />
-                            </div>
-                        </div>
-                        <button
-                            type="submit"
-                            disabled={savingAction}
-                            className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
-                        >
-                            {savingAction ? "Creating..." : "Create Exam & Open Studio"}
-                        </button>
-                    </form>
-                </div>
-            )}
+            {/* Create / Edit / Duplicate Exam Modal */}
+            <OmrExamFormModal
+                open={examModalState.open}
+                mode={examModalState.mode}
+                sourceExam={examModalState.sourceExam}
+                lookups={{
+                    classes: examsData?.lookups?.classes || [],
+                    subjects: examsData?.lookups?.subjects || [],
+                    examiners: examsData?.lookups?.examiners || [],
+                    sessions: examsData?.lookups?.sessions || [],
+                }}
+                submitting={savingAction}
+                error={examModalError}
+                onClose={() => {
+                    setExamModalError(null);
+                    setExamModalState((p) => ({ ...p, open: false }));
+                }}
+                onSwitchToDuplicate={() => {
+                    setExamModalError(null);
+                    setExamModalState((p) => ({ ...p, mode: "duplicate" }));
+                }}
+                onSubmit={handleExamModalSubmit}
+            />
 
             {/* Add / Edit Student Modal */}
             {showStudentModal && (

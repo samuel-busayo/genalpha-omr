@@ -139,7 +139,7 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.1.5");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.1.6");
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [portalSummary, setPortalSummary] = useState<{
         publishedExams: number;
@@ -1211,8 +1211,8 @@ export function Dashboard({
                                                         : { color: mutedInk }
                                                 }
                                                 className={`w-full ${sidebarCollapsed
-                                                        ? "justify-center px-2"
-                                                        : "justify-between px-3"
+                                                    ? "justify-center px-2"
+                                                    : "justify-between px-3"
                                                     } py-2.5 rounded-xl flex items-center gap-2 text-[13px] transition-colors ${active
                                                         ? "font-black shadow-xs"
                                                         : "font-semibold hover:bg-white/10"
@@ -1230,11 +1230,11 @@ export function Dashboard({
                                                 {!sidebarCollapsed && item.badge > 0 && (
                                                     <span
                                                         className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black flex items-center justify-center ${active
-                                                                ? "bg-slate-950/15"
-                                                                : item.id === "queue" &&
-                                                                    rejectedSheets.length > 0
-                                                                    ? "bg-rose-500 text-white"
-                                                                    : "bg-white/15"
+                                                            ? "bg-slate-950/15"
+                                                            : item.id === "queue" &&
+                                                                rejectedSheets.length > 0
+                                                                ? "bg-rose-500 text-white"
+                                                                : "bg-white/15"
                                                             }`}
                                                     >
                                                         {item.badge}

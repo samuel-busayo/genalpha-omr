@@ -1,7 +1,7 @@
 use crate::{resolve_suite_downloads_dir, sanitize_filename, UpdateDownloadProgressEvent};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,6 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 
 const NUM_CONNECTIONS: usize = 4;
 const MIN_PARALLEL_BYTES: u64 = 1_048_576; // 1 MB
+const MIN_VALID_INSTALLER_BYTES: u64 = 1_000_000;
 const MAX_SEGMENT_RETRIES: u32 = 12;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -56,6 +57,30 @@ struct ProbeResult {
     etag: String,
 }
 
+fn make_event(
+    stage: &str,
+    percent: u8,
+    received_bytes: u64,
+    total_bytes: u64,
+    file_name: Option<String>,
+    url: Option<String>,
+) -> UpdateDownloadProgressEvent {
+    UpdateDownloadProgressEvent {
+        stage: stage.into(),
+        percent: percent.min(100),
+        received_bytes,
+        total_bytes,
+        speed_bps: 0,
+        eta_seconds: None,
+        resumable: received_bytes > 0 && stage != "ready" && stage != "installing" && stage != "idle",
+        file_path: None,
+        file_name,
+        url,
+        message: None,
+        error: None,
+    }
+}
+
 #[derive(Default)]
 pub struct DesktopUpdateControl {
     active: Arc<AtomicBool>,
@@ -83,6 +108,7 @@ impl DesktopUpdateControl {
                         prev.stage = "paused".into();
                         prev.speed_bps = 0;
                         prev.eta_seconds = None;
+                        prev.message = Some("Download paused (progress saved).".into());
                         let cloned = prev.clone();
                         drop(guard);
                         let _ = app.emit("omr://update-progress", cloned);
@@ -106,22 +132,7 @@ impl DesktopUpdateControl {
             if let Ok(dir) = resolve_suite_downloads_dir(app) {
                 delete_partial_files(&dir, &safe_name);
             }
-            self.emit_and_store(
-                app,
-                UpdateDownloadProgressEvent {
-                    stage: "idle".into(),
-                    percent: 0,
-                    received_bytes: 0,
-                    total_bytes: 0,
-                    speed_bps: 0,
-                    eta_seconds: None,
-                    resumable: false,
-                    file_path: None,
-                    file_name: Some(safe_name),
-                    url: None,
-                    error: None,
-                },
-            );
+            self.emit_and_store(app, make_event("idle", 0, 0, 0, Some(safe_name), None));
         }
     }
 
@@ -159,58 +170,33 @@ impl DesktopUpdateControl {
             let part_path = part_file_path(&dir, &safe_name);
             let meta_path = meta_file_path(&dir, &safe_name);
 
-            if final_path.exists() && !part_path.exists() {
+            if final_path.exists() && !part_path.exists() && verify_windows_installer_file(&final_path).is_ok() {
                 if let Ok(meta) = std::fs::metadata(&final_path) {
-                    if meta.len() > 100_000 {
-                        return UpdateDownloadProgressEvent {
-                            stage: "ready".into(),
-                            percent: 100,
-                            received_bytes: meta.len(),
-                            total_bytes: meta.len(),
-                            speed_bps: 0,
-                            eta_seconds: None,
-                            resumable: false,
-                            file_path: Some(final_path.to_string_lossy().to_string()),
-                            file_name: Some(safe_name),
-                            url,
-                            error: None,
-                        };
-                    }
+                    let mut ev = make_event("ready", 100, meta.len(), meta.len(), Some(safe_name), url);
+                    ev.file_path = Some(final_path.to_string_lossy().to_string());
+                    ev.message = Some("Installer verified & ready to install.".into());
+                    return ev;
                 }
             }
 
             if let Some((recv, total, pct, saved_url)) = read_meta_snapshot(&meta_path, &part_path) {
                 if recv > 0 {
-                    return UpdateDownloadProgressEvent {
-                        stage: "paused".into(),
-                        percent: pct,
-                        received_bytes: recv,
-                        total_bytes: total,
-                        speed_bps: 0,
-                        eta_seconds: None,
-                        resumable: true,
-                        file_path: None,
-                        file_name: Some(safe_name),
-                        url: url.or(Some(saved_url)),
-                        error: None,
-                    };
+                    let mut ev = make_event(
+                        "paused",
+                        pct,
+                        recv,
+                        total,
+                        Some(safe_name),
+                        url.or(Some(saved_url)),
+                    );
+                    ev.resumable = true;
+                    ev.message = Some(format!("Download paused at {pct}% (progress saved)."));
+                    return ev;
                 }
             }
         }
 
-        UpdateDownloadProgressEvent {
-            stage: "idle".into(),
-            percent: 0,
-            received_bytes: 0,
-            total_bytes: 0,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: false,
-            file_path: None,
-            file_name: Some(safe_name),
-            url,
-            error: None,
-        }
+        make_event("idle", 0, 0, 0, Some(safe_name), url)
     }
 
     pub fn start_or_resume(
@@ -240,7 +226,6 @@ impl DesktopUpdateControl {
                 .unwrap_or(fallback_name),
         );
 
-        // Already running for this exact artifact? Re-emit live state and return.
         if self.active.load(Ordering::SeqCst) {
             let same_target = self
                 .current_url
@@ -262,7 +247,6 @@ impl DesktopUpdateControl {
                 }
                 return Ok("ALREADY_DOWNLOADING".into());
             }
-            // Signal previous download to pause cleanly before switching targets.
             self.pause_requested.store(true, Ordering::SeqCst);
         }
 
@@ -274,7 +258,6 @@ impl DesktopUpdateControl {
         let last_state = self.last_state.clone();
 
         tauri::async_runtime::spawn(async move {
-            // Wait up to 3s for any previous download worker to release cleanly.
             let wait_start = Instant::now();
             while active.load(Ordering::SeqCst) && wait_start.elapsed() < Duration::from_secs(3) {
                 sleep_async(40).await;
@@ -331,6 +314,139 @@ impl RunCtx {
     }
 }
 
+fn verify_windows_installer_file(path: &Path) -> Result<u64, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Unable to inspect downloaded installer: {e}"))?;
+    let size = meta.len();
+    if size < MIN_VALID_INSTALLER_BYTES {
+        return Err("Downloaded update package appears incomplete. Please try again.".into());
+    }
+    let mut f =
+        File::open(path).map_err(|e| format!("Unable to verify downloaded installer: {e}"))?;
+    let mut header = [0u8; 4];
+    if f.read_exact(&mut header).is_err() {
+        return Err("Downloaded installer is unreadable.".into());
+    }
+    let lower_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if lower_name.ends_with(".msi") {
+        // Microsoft Compound File Binary (OLE) signature for .msi
+        if header != [0xD0, 0xCF, 0x11, 0xE0] {
+            return Err("Downloaded file is not a valid Windows .msi installer.".into());
+        }
+    } else if &header[..2] != b"MZ" {
+        return Err("Downloaded file is not a valid Windows .exe installer.".into());
+    }
+    Ok(size)
+}
+
+#[cfg(target_os = "windows")]
+fn install_and_restart_windows(
+    app: &AppHandle,
+    installer_path: &Path,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let pid = std::process::id();
+    let ps_escape = |s: &str| s.replace('\'', "''");
+    let installer_escaped = ps_escape(&installer_path.to_string_lossy());
+    let exe_escaped = ps_escape(&current_exe.to_string_lossy());
+    let is_msi = installer_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("msi"))
+        .unwrap_or(false);
+
+    let install_block = if is_msi {
+        "        try {\r\n\
+            $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer, '/passive', '/norestart') -WindowStyle Hidden -Wait -PassThru\r\n\
+            if ($null -eq $proc -or $proc.ExitCode -ne 0) {\r\n\
+                Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer) -Wait\r\n\
+            }\r\n\
+        } catch {\r\n\
+            Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer) -Wait\r\n\
+        }\r\n"
+    } else {
+        "        try {\r\n\
+            $proc = Start-Process -FilePath $installer -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru\r\n\
+            if ($null -eq $proc -or $proc.ExitCode -ne 0) {\r\n\
+                Start-Process -FilePath $installer -Wait\r\n\
+            }\r\n\
+        } catch {\r\n\
+            Start-Process -FilePath $installer -Wait\r\n\
+        }\r\n"
+    };
+
+    let ps_path = std::env::temp_dir().join("genalpha-omr-updater.ps1");
+    let ps_content = format!(
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n\
+$installer = '{installer}'\r\n\
+$targetExe = '{exe}'\r\n\
+Wait-Process -Id {pid} -Timeout 25 -ErrorAction SilentlyContinue\r\n\
+Start-Sleep -Milliseconds 500\r\n\
+if (Test-Path -LiteralPath $installer) {{\r\n\
+{install_block}}}\r\n\
+if (Test-Path -LiteralPath $targetExe) {{\r\n\
+    Start-Process -FilePath $targetExe\r\n\
+}}\r\n\
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n",
+        installer = installer_escaped,
+        exe = exe_escaped,
+        pid = pid,
+        install_block = install_block
+    );
+    std::fs::write(&ps_path, ps_content).map_err(|e| format!("Failed writing updater helper: {e}"))?;
+
+    let powershell_bin = std::env::var("SystemRoot")
+        .ok()
+        .map(|root| {
+            PathBuf::from(root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        })
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+
+    Command::new(powershell_bin)
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            ps_path.to_str().ok_or("Invalid updater script path")?,
+        ])
+        .spawn()
+        .map_err(|e| format!("Unable to start background installer: {e}"))?;
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(850));
+        app_handle.exit(0);
+    });
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn install_and_restart_windows(app: &AppHandle, installer_path: &Path) -> Result<(), String> {
+    let path_str = installer_path.to_string_lossy().to_string();
+    app.opener()
+        .open_path(&path_str, None::<&str>)
+        .map_err(|e| format!("Failed launching installer: {e}"))
+}
+
 pub fn launch_downloaded_installer(app: &AppHandle, filename: &str) -> Result<bool, String> {
     let dir = resolve_suite_downloads_dir(app)?;
     let safe_name = sanitize_filename(filename);
@@ -338,10 +454,12 @@ pub fn launch_downloaded_installer(app: &AppHandle, filename: &str) -> Result<bo
     if !target.exists() {
         return Ok(false);
     }
-    let path_str = target.to_string_lossy().to_string();
-    app.opener()
-        .open_path(&path_str, None::<&str>)
-        .map_err(|e| format!("Failed launching installer: {e}"))?;
+    let size = verify_windows_installer_file(&target)?;
+    let mut ev = make_event("installing", 100, size, size, Some(safe_name), None);
+    ev.file_path = Some(target.to_string_lossy().to_string());
+    ev.message = Some("Installing update & restarting GenAlpha OMR...".into());
+    let _ = app.emit("omr://update-progress", ev);
+    install_and_restart_windows(app, &target)?;
     Ok(true)
 }
 
@@ -508,7 +626,6 @@ async fn probe_remote_file(client: &reqwest::Client, url: &str) -> Result<ProbeR
         }
     }
 
-    // Fallback: 1-byte Range GET probe
     let resp = client
         .get(url)
         .header("Accept-Encoding", "identity")
@@ -623,19 +740,9 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
     let dir = match resolve_suite_downloads_dir(&ctx.app) {
         Ok(d) => d,
         Err(e) => {
-            ctx.emit(UpdateDownloadProgressEvent {
-                stage: "error".into(),
-                percent: 0,
-                received_bytes: 0,
-                total_bytes: 0,
-                speed_bps: 0,
-                eta_seconds: None,
-                resumable: false,
-                file_path: None,
-                file_name: Some(safe_name),
-                url: Some(url),
-                error: Some(e),
-            });
+            let mut ev = make_event("error", 0, 0, 0, Some(safe_name), Some(url));
+            ev.error = Some(e);
+            ctx.emit(ev);
             return;
         }
     };
@@ -649,48 +756,34 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
         .map(|(r, t, p, _)| (r, t, p))
         .unwrap_or((0, 0, 0));
 
-    ctx.emit(UpdateDownloadProgressEvent {
-        stage: "downloading".into(),
-        percent: init_pct,
-        received_bytes: init_recv,
-        total_bytes: init_total,
-        speed_bps: 0,
-        eta_seconds: None,
-        resumable: init_recv > 0,
-        file_path: None,
-        file_name: Some(safe_name.clone()),
-        url: Some(url.clone()),
-        error: None,
-    });
+    let mut start_ev = make_event(
+        "downloading",
+        init_pct,
+        init_recv,
+        init_total,
+        Some(safe_name.clone()),
+        Some(url.clone()),
+    );
+    start_ev.message = Some("Connecting to GenAlpha OMR release server...".into());
+    ctx.emit(start_ev);
 
     let client = match reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(25))
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .redirect(reqwest::redirect::Policy::limited(8))
-        .user_agent("GenAlphaOMR-Updater/1.5")
+        .user_agent("GenAlphaOMR-Updater/1.6")
         .build()
     {
         Ok(c) => c,
         Err(e) => {
-            ctx.emit(UpdateDownloadProgressEvent {
-                stage: "error".into(),
-                percent: init_pct,
-                received_bytes: init_recv,
-                total_bytes: init_total,
-                speed_bps: 0,
-                eta_seconds: None,
-                resumable: init_recv > 0,
-                file_path: None,
-                file_name: Some(safe_name),
-                url: Some(url),
-                error: Some(format!("Failed initializing HTTP updater: {e}")),
-            });
+            let mut ev = make_event("error", init_pct, init_recv, init_total, Some(safe_name), Some(url));
+            ev.error = Some(format!("Failed initializing HTTP updater: {e}"));
+            ctx.emit(ev);
             return;
         }
     };
 
-    // Probe with automatic reconnect retries
     let mut probe_opt: Option<ProbeResult> = None;
     let mut probe_err = String::new();
     for attempt in 1..=6u32 {
@@ -705,21 +798,18 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
             Err(e) => {
                 probe_err = e;
                 if attempt < 6 && !ctx.stopped() {
-                    ctx.emit(UpdateDownloadProgressEvent {
-                        stage: "reconnecting".into(),
-                        percent: init_pct,
-                        received_bytes: init_recv,
-                        total_bytes: init_total,
-                        speed_bps: 0,
-                        eta_seconds: None,
-                        resumable: init_recv > 0,
-                        file_path: None,
-                        file_name: Some(safe_name.clone()),
-                        url: Some(url.clone()),
-                        error: Some(format!(
-                            "Connection failed, retrying ({attempt}/6)..."
-                        )),
-                    });
+                    let mut ev = make_event(
+                        "reconnecting",
+                        init_pct,
+                        init_recv,
+                        init_total,
+                        Some(safe_name.clone()),
+                        Some(url.clone()),
+                    );
+                    let msg = format!("Connection failed, retrying ({attempt}/6)...");
+                    ev.message = Some(msg.clone());
+                    ev.error = Some(msg);
+                    ctx.emit(ev);
                     sleep_interruptible(&ctx, (attempt as u64 * 1500).min(10_000)).await;
                 }
             }
@@ -728,64 +818,32 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
 
     if ctx.cancel_flag.load(Ordering::Relaxed) {
         delete_partial_files(&dir, &safe_name);
-        ctx.emit(UpdateDownloadProgressEvent {
-            stage: "idle".into(),
-            percent: 0,
-            received_bytes: 0,
-            total_bytes: 0,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: false,
-            file_path: None,
-            file_name: Some(safe_name),
-            url: Some(url),
-            error: None,
-        });
+        ctx.emit(make_event("idle", 0, 0, 0, Some(safe_name), Some(url)));
         return;
     }
 
     if ctx.pause_flag.load(Ordering::Relaxed) {
-        ctx.emit(UpdateDownloadProgressEvent {
-            stage: "paused".into(),
-            percent: init_pct,
-            received_bytes: init_recv,
-            total_bytes: init_total,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: init_recv > 0,
-            file_path: None,
-            file_name: Some(safe_name),
-            url: Some(url),
-            error: None,
-        });
+        let mut ev = make_event("paused", init_pct, init_recv, init_total, Some(safe_name), Some(url));
+        ev.message = Some(format!("Download paused at {init_pct}% (progress saved)."));
+        ctx.emit(ev);
         return;
     }
 
     let probe = match probe_opt {
         Some(p) => p,
         None => {
-            ctx.emit(UpdateDownloadProgressEvent {
-                stage: "error".into(),
-                percent: init_pct,
-                received_bytes: init_recv,
-                total_bytes: init_total,
-                speed_bps: 0,
-                eta_seconds: None,
-                resumable: init_recv > 0,
-                file_path: None,
-                file_name: Some(safe_name),
-                url: Some(url),
-                error: Some(if probe_err.is_empty() {
-                    "Could not reach update server. Check internet and tap Resume.".into()
-                } else {
-                    probe_err
-                }),
+            let mut ev = make_event("error", init_pct, init_recv, init_total, Some(safe_name), Some(url));
+            ev.error = Some(if probe_err.is_empty() {
+                "Could not reach update server. Check internet and tap Resume.".into()
+            } else {
+                probe_err
             });
+            ctx.emit(ev);
             return;
         }
     };
 
-    // Already downloaded and intact? Launch immediately!
+    // Already downloaded & verified? Verify signature then launch silent install + restart!
     let saved_etag = std::fs::read_to_string(&etag_path)
         .unwrap_or_default()
         .trim()
@@ -796,22 +854,20 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
             .map(|m| m.len() == probe.total_bytes)
             .unwrap_or(false)
         && (probe.etag.is_empty() || saved_etag.is_empty() || saved_etag == probe.etag)
+        && verify_windows_installer_file(&final_path).is_ok()
     {
-        let path_str = final_path.to_string_lossy().to_string();
-        ctx.emit(UpdateDownloadProgressEvent {
-            stage: "ready".into(),
-            percent: 100,
-            received_bytes: probe.total_bytes,
-            total_bytes: probe.total_bytes,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: false,
-            file_path: Some(path_str.clone()),
-            file_name: Some(safe_name),
-            url: Some(url),
-            error: None,
-        });
-        let _ = ctx.app.opener().open_path(&path_str, None::<&str>);
+        let mut ev = make_event(
+            "installing",
+            100,
+            probe.total_bytes,
+            probe.total_bytes,
+            Some(safe_name),
+            Some(url),
+        );
+        ev.file_path = Some(final_path.to_string_lossy().to_string());
+        ev.message = Some("Installing update & restarting GenAlpha OMR...".into());
+        ctx.emit(ev);
+        let _ = install_and_restart_windows(&ctx.app, &final_path);
         return;
     }
 
@@ -859,7 +915,6 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
     let done_ticker = Arc::new(AtomicBool::new(false));
     let reconnecting_flag = Arc::new(AtomicBool::new(false));
 
-    // Background 250ms progress ticker + periodic .meta.json saver
     let ticker_handle = {
         let done_flag = done_ticker.clone();
         let recv_atomic = total_received.clone();
@@ -898,7 +953,7 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
                 }
 
                 let pct = if total_bytes > 0 {
-                    ((recv.saturating_mul(100)) / total_bytes).min(100) as u8
+                    ((recv.saturating_mul(100)) / total_bytes).min(98) as u8
                 } else {
                     0
                 };
@@ -909,27 +964,24 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
                 };
                 let is_reconn = reconn_flag.load(Ordering::Relaxed);
 
-                ticker_ctx.emit(UpdateDownloadProgressEvent {
-                    stage: if is_reconn {
-                        "reconnecting".into()
-                    } else {
-                        "downloading".into()
-                    },
-                    percent: pct,
-                    received_bytes: recv,
+                let mut ev = make_event(
+                    if is_reconn { "reconnecting" } else { "downloading" },
+                    pct,
+                    recv,
                     total_bytes,
-                    speed_bps: if is_reconn { 0 } else { speed_bps },
-                    eta_seconds: if is_reconn { None } else { eta_seconds },
-                    resumable: true,
-                    file_path: None,
-                    file_name: Some(ticker_name.clone()),
-                    url: Some(ticker_url.clone()),
-                    error: if is_reconn {
-                        Some(format!("Connection dropped at {pct}%, reconnecting..."))
-                    } else {
-                        None
-                    },
+                    Some(ticker_name.clone()),
+                    Some(ticker_url.clone()),
+                );
+                ev.speed_bps = if is_reconn { 0 } else { speed_bps };
+                ev.eta_seconds = if is_reconn { None } else { eta_seconds };
+                ev.resumable = true;
+                ev.message = Some(if is_reconn {
+                    format!("Connection dropped at {pct}%, reconnecting...")
+                } else {
+                    "Downloading GenAlpha OMR installer...".into()
                 });
+                ev.error = if is_reconn { ev.message.clone() } else { None };
+                ticker_ctx.emit(ev);
 
                 if last_meta_ts.elapsed() >= Duration::from_millis(1500) {
                     last_meta_ts = Instant::now();
@@ -1031,19 +1083,7 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
 
     if ctx.cancel_flag.load(Ordering::Relaxed) {
         delete_partial_files(&dir, &safe_name);
-        ctx.emit(UpdateDownloadProgressEvent {
-            stage: "idle".into(),
-            percent: 0,
-            received_bytes: 0,
-            total_bytes: 0,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: false,
-            file_path: None,
-            file_name: Some(safe_name),
-            url: Some(url),
-            error: None,
-        });
+        ctx.emit(make_event("idle", 0, 0, 0, Some(safe_name), Some(url)));
         return;
     }
 
@@ -1055,19 +1095,9 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
     };
 
     if ctx.pause_flag.load(Ordering::Relaxed) {
-        ctx.emit(UpdateDownloadProgressEvent {
-            stage: "paused".into(),
-            percent: final_pct,
-            received_bytes: final_recv,
-            total_bytes,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: final_recv > 0,
-            file_path: None,
-            file_name: Some(safe_name),
-            url: Some(url),
-            error: None,
-        });
+        let mut ev = make_event("paused", final_pct, final_recv, total_bytes, Some(safe_name), Some(url));
+        ev.message = Some(format!("Download paused at {final_pct}% (progress saved)."));
+        ctx.emit(ev);
         return;
     }
 
@@ -1080,43 +1110,44 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
     };
 
     if !all_done {
-        ctx.emit(UpdateDownloadProgressEvent {
-            stage: "error".into(),
-            percent: final_pct,
-            received_bytes: final_recv,
-            total_bytes,
-            speed_bps: 0,
-            eta_seconds: None,
-            resumable: final_recv > 0,
-            file_path: None,
-            file_name: Some(safe_name),
-            url: Some(url),
-            error: Some(err_msg.unwrap_or_else(|| {
-                format!("Download interrupted at {final_pct}%. Click Resume to continue.")
-            })),
-        });
+        let mut ev = make_event("error", final_pct, final_recv, total_bytes, Some(safe_name), Some(url));
+        ev.error = Some(err_msg.unwrap_or_else(|| {
+            format!("Download interrupted at {final_pct}%. Tap Resume to continue.")
+        }));
+        ctx.emit(ev);
         return;
     }
 
-    // Atomically move .part -> final installer path
+    // Verify downloaded installer binary signature before finalizing
+    let mut verify_ev = make_event(
+        "verifying",
+        99,
+        final_recv,
+        if total_bytes > 0 { total_bytes } else { final_recv },
+        Some(safe_name.clone()),
+        Some(url.clone()),
+    );
+    verify_ev.resumable = false;
+    verify_ev.message = Some("Verifying downloaded installer package...".into());
+    ctx.emit(verify_ev);
+
+    if let Err(ver_err) = verify_windows_installer_file(&part_path) {
+        delete_partial_files(&dir, &safe_name);
+        let mut ev = make_event("error", 0, 0, 0, Some(safe_name), Some(url));
+        ev.resumable = false;
+        ev.error = Some(ver_err);
+        ctx.emit(ev);
+        return;
+    }
+
     if final_path.exists() {
         let _ = std::fs::remove_file(&final_path);
     }
     if let Err(e) = std::fs::rename(&part_path, &final_path) {
         if let Err(copy_err) = std::fs::copy(&part_path, &final_path) {
-            ctx.emit(UpdateDownloadProgressEvent {
-                stage: "error".into(),
-                percent: final_pct,
-                received_bytes: final_recv,
-                total_bytes,
-                speed_bps: 0,
-                eta_seconds: None,
-                resumable: true,
-                file_path: None,
-                file_name: Some(safe_name),
-                url: Some(url),
-                error: Some(format!("Failed finalizing installer ({e} / {copy_err})")),
-            });
+            let mut ev = make_event("error", final_pct, final_recv, total_bytes, Some(safe_name), Some(url));
+            ev.error = Some(format!("Failed finalizing installer ({e} / {copy_err})"));
+            ctx.emit(ev);
             return;
         }
         let _ = std::fs::remove_file(&part_path);
@@ -1131,21 +1162,27 @@ async fn run_download_task(ctx: RunCtx, url: String, safe_name: String) {
         .unwrap_or(final_recv);
     let path_str = final_path.to_string_lossy().to_string();
 
-    ctx.emit(UpdateDownloadProgressEvent {
-        stage: "ready".into(),
-        percent: 100,
-        received_bytes: final_size,
-        total_bytes: final_size,
-        speed_bps: 0,
-        eta_seconds: None,
-        resumable: false,
-        file_path: Some(path_str.clone()),
-        file_name: Some(safe_name),
-        url: Some(url),
-        error: None,
-    });
+    let mut inst_ev = make_event(
+        "installing",
+        100,
+        final_size,
+        final_size,
+        Some(safe_name.clone()),
+        Some(url.clone()),
+    );
+    inst_ev.file_path = Some(path_str.clone());
+    inst_ev.message = Some("Installing update & restarting GenAlpha OMR...".into());
+    ctx.emit(inst_ev);
 
-    let _ = ctx.app.opener().open_path(&path_str, None::<&str>);
+    if let Err(install_err) = install_and_restart_windows(&ctx.app, &final_path) {
+        // Fallback: open manually if silent powershell script could not spawn
+        let _ = ctx.app.opener().open_path(&path_str, None::<&str>);
+        let mut ready_ev = make_event("ready", 100, final_size, final_size, Some(safe_name), Some(url));
+        ready_ev.file_path = Some(path_str);
+        ready_ev.error = Some(install_err);
+        ready_ev.message = Some("Installer ready. Tap Install & Restart if prompt did not open.".into());
+        ctx.emit(ready_ev);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1236,7 +1273,7 @@ async fn download_segment_parallel(
                         if let Ok(mut g) = worker_error.lock() {
                             if g.is_none() {
                                 *g = Some(format!(
-                                    "Network dropped ({err_text}). Progress saved — click Resume."
+                                    "Network dropped ({err_text}). Progress saved — tap Resume."
                                 ));
                             }
                         }
@@ -1256,7 +1293,7 @@ async fn download_segment_parallel(
                     if let Ok(mut g) = worker_error.lock() {
                         if g.is_none() {
                             *g = Some(format!(
-                                "Network unavailable ({e}). Progress saved — click Resume."
+                                "Network unavailable ({e}). Progress saved — tap Resume."
                             ));
                         }
                     }
@@ -1363,7 +1400,7 @@ async fn download_single_stream(
                     if consecutive_errors > MAX_SEGMENT_RETRIES {
                         if let Ok(mut g) = worker_error.lock() {
                             *g = Some(format!(
-                                "Network dropped ({err_text}). Progress saved — click Resume."
+                                "Network dropped ({err_text}). Progress saved — tap Resume."
                             ));
                         }
                         return;
@@ -1388,7 +1425,7 @@ async fn download_single_stream(
                 if consecutive_errors > MAX_SEGMENT_RETRIES {
                     if let Ok(mut g) = worker_error.lock() {
                         *g = Some(format!(
-                            "Connection error ({e}). Progress saved — click Resume."
+                            "Connection error ({e}). Progress saved — tap Resume."
                         ));
                     }
                     return;
@@ -1400,4 +1437,3 @@ async fn download_single_stream(
         }
     }
 }
-

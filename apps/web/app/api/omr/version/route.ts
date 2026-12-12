@@ -1,7 +1,11 @@
-import { NextResponse } from "next/server";
 import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
+import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 
 export const dynamic = "force-dynamic";
+
+export async function OPTIONS() {
+    return omrOptionsResponse();
+}
 
 export async function GET(req: Request) {
     const requestUrl = new URL(req.url);
@@ -12,9 +16,9 @@ export async function GET(req: Request) {
 
     const info = getOmrAppReleaseInfo(portalBase);
 
-    return NextResponse.json(info, {
+    return omrJson(info, {
         headers: {
-            "Cache-Control": "no-store",
+            "Cache-Control": "no-store, no-cache, must-revalidate",
         },
     });
 }

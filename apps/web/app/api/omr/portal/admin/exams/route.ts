@@ -4,7 +4,11 @@ import {
     countConfiguredAnswerKeyQuestions,
     requireCampusPortalAuth,
 } from "@/lib/omr-portal-helpers";
-import { normalizeMarkingMode, resolveExamPeriodLabels } from "@/lib/omr-sheets";
+import {
+    ensureExamStudentSheets,
+    normalizeMarkingMode,
+    resolveExamPeriodLabels,
+} from "@/lib/omr-sheets";
 import {
     buildStandardSheetGeometry,
     chooseOmrGridColumns,
@@ -72,13 +76,21 @@ export async function GET(req: Request) {
                     examCode: e.examCode,
                     status: e.status,
                     markingMode: normalizeMarkingMode(e.markingMode),
+                    sessionId: e.sessionId || null,
                     sessionName,
+                    termId: e.termId || null,
                     termName,
                     totalQuestions: e.totalQuestions,
                     optionsCount: e.optionsCount,
                     totalMarks: e.totalMarks,
                     passingScore: e.passingScore,
                     durationMinutes: e.durationMinutes,
+                    scoringType: e.scoringType || "EXACT_MATCH",
+                    negativeMarkValue: e.negativeMarkValue ?? 0,
+                    multipleBubbleRule: e.multipleBubbleRule || "INVALIDATE",
+                    unansweredRule: e.unansweredRule || "ZERO",
+                    examVenue: e.examVenue || null,
+                    instructions: e.instructions || null,
                     subjectId: e.subjectId,
                     subjectName: e.subject?.name || "General",
                     classId: e.classId,
@@ -190,13 +202,14 @@ export async function POST(req: Request) {
             optionsCount,
         });
 
+        const resolvedMarkingMode = normalizeMarkingMode(body?.markingMode);
         const created = await (db as any).omrExam.create({
             data: {
                 schoolId,
                 title,
                 examCode,
                 status: "DRAFT",
-                markingMode: normalizeMarkingMode(body?.markingMode),
+                markingMode: resolvedMarkingMode,
                 classId,
                 classArmId: body?.classArmId || null,
                 subjectId,
@@ -231,6 +244,16 @@ export async function POST(req: Request) {
                 },
             },
         });
+
+        if (resolvedMarkingMode === "AUTOMATIC") {
+            await ensureExamStudentSheets({
+                id: created.id,
+                examCode,
+                schoolId,
+                classId,
+                classArmId: body?.classArmId || null,
+            });
+        }
 
         return omrJson({ success: true, exam: created }, { status: 201 });
     } catch (error) {
