@@ -5,6 +5,7 @@ import {
     requireCampusPortalAuth,
 } from "@/lib/omr-portal-helpers";
 import { normalizeMarkingMode, resolveExamPeriodLabels } from "@/lib/omr-sheets";
+import { decryptPassword } from "@/lib/password-vault";
 
 export async function OPTIONS() {
     return omrOptionsResponse();
@@ -16,20 +17,7 @@ export async function GET(req: Request) {
         if (!auth.ok) return auth.response;
         const { schoolId } = auth;
 
-        const [
-            school,
-            students,
-            examiners,
-            admins,
-            classes,
-            subjects,
-            sessions,
-            gradingSystems,
-            exams,
-            resultItems,
-            conflicts,
-            resultPackages,
-        ] = await Promise.all([
+        const [school, students, examiners, admins, classes, subjects] = await Promise.all([
             db.school.findUnique({
                 where: { id: schoolId },
                 include: { group: { select: { name: true, subdomain: true, logoUrl: true } } },
@@ -53,6 +41,7 @@ export async function GET(req: Request) {
                             name: true,
                             email: true,
                             isActive: true,
+                            encryptedPassword: true,
                             lastLoginAt: true,
                             createdAt: true,
                         },
@@ -81,84 +70,105 @@ export async function GET(req: Request) {
                     classArm: { select: { id: true, name: true } },
                 },
             }),
-            db.academicSession.findMany({
-                where: { schoolId },
-                orderBy: { createdAt: "desc" },
-                include: { terms: { orderBy: { startDate: "asc" } } },
-            }),
-            db.gradingSystem.findMany({
-                where: { schoolId },
-                include: { rules: { orderBy: { minScore: "desc" } } },
-            }),
-            (db as any).omrExam.findMany({
-                where: { schoolId },
-                orderBy: { createdAt: "desc" },
-                include: {
-                    subject: { select: { id: true, name: true, code: true } },
-                    class: { select: { id: true, name: true } },
-                    classArm: { select: { id: true, name: true } },
-                    examiner: {
-                        select: { id: true, examinerCode: true, firstName: true, lastName: true },
-                    },
-                    session: {
-                        select: { id: true, name: true, terms: { select: { id: true, name: true } } },
-                    },
-                    packages: { orderBy: { version: "desc" }, take: 1 },
-                    _count: { select: { resultItems: true, studentSheets: true } },
-                },
-            }),
-            (db as any).resultItem.findMany({
-                where: { schoolId },
-                orderBy: { updatedAt: "desc" },
-                take: 300,
-                include: {
-                    exam: {
-                        select: {
-                            id: true,
-                            title: true,
-                            examCode: true,
-                            totalQuestions: true,
-                            passingScore: true,
-                            scoringType: true,
-                            multipleBubbleRule: true,
-                            answerKey: true,
-                            subject: { select: { name: true } },
-                            class: { select: { name: true } },
-                        },
-                    },
-                    student: { select: { id: true, admissionNumber: true, fullName: true } },
-                    resultPackage: {
-                        select: {
-                            id: true,
-                            batchId: true,
-                            deviceId: true,
-                            syncedAt: true,
-                            examiner: { select: { id: true, name: true } },
-                        },
-                    },
-                },
-            }),
-            (db as any).resultConflict.findMany({
-                where: { schoolId },
-                orderBy: { createdAt: "desc" },
-                take: 100,
-                include: {
-                    exam: { select: { id: true, title: true, examCode: true } },
-                    student: { select: { fullName: true, admissionNumber: true } },
-                },
-            }),
-            (db as any).resultPackage.findMany({
-                where: { schoolId },
-                orderBy: { syncedAt: "desc" },
-                take: 30,
-                include: {
-                    exam: { select: { title: true, examCode: true } },
-                    examiner: { select: { name: true } },
-                },
-            }),
         ]);
 
         if (!school) return omrJson({ error: "School not found." }, { status: 404 });
+
+        const [sessions, gradingSystems, exams, resultItems, conflicts, resultPackages] =
+            await Promise.all([
+                db.academicSession.findMany({
+                    where: { schoolId },
+                    orderBy: { createdAt: "desc" },
+                    include: { terms: { orderBy: { startDate: "asc" } } },
+                }),
+                db.gradingSystem.findMany({
+                    where: { schoolId },
+                    include: { rules: { orderBy: { minScore: "desc" } } },
+                }),
+                (db as any).omrExam.findMany({
+                    where: { schoolId },
+                    orderBy: { createdAt: "desc" },
+                    include: {
+                        subject: { select: { id: true, name: true, code: true } },
+                        class: { select: { id: true, name: true } },
+                        classArm: { select: { id: true, name: true } },
+                        examiner: {
+                            select: {
+                                id: true,
+                                examinerCode: true,
+                                firstName: true,
+                                lastName: true,
+                            },
+                        },
+                        session: {
+                            select: {
+                                id: true,
+                                name: true,
+                                terms: { select: { id: true, name: true } },
+                            },
+                        },
+                        packages: {
+                            orderBy: { version: "desc" },
+                            take: 1,
+                            select: { version: true },
+                        },
+                        _count: { select: { resultItems: true, studentSheets: true } },
+                    },
+                }),
+                (db as any).resultItem.findMany({
+                    where: { schoolId },
+                    orderBy: { updatedAt: "desc" },
+                    take: 300,
+                    include: {
+                        exam: {
+                            select: {
+                                id: true,
+                                title: true,
+                                examCode: true,
+                                totalQuestions: true,
+                                passingScore: true,
+                                scoringType: true,
+                                multipleBubbleRule: true,
+                                subject: { select: { name: true } },
+                                class: { select: { name: true } },
+                            },
+                        },
+                        student: { select: { id: true, admissionNumber: true, fullName: true } },
+                        resultPackage: {
+                            select: {
+                                id: true,
+                                batchId: true,
+                                deviceId: true,
+                                syncedAt: true,
+                                examiner: { select: { id: true, name: true } },
+                            },
+                        },
+                    },
+                }),
+                (db as any).resultConflict.findMany({
+                    where: { schoolId },
+                    orderBy: { createdAt: "desc" },
+                    take: 100,
+                    include: {
+                        exam: { select: { id: true, title: true, examCode: true } },
+                        student: { select: { fullName: true, admissionNumber: true } },
+                    },
+                }),
+                (db as any).resultPackage.findMany({
+                    where: { schoolId },
+                    orderBy: { syncedAt: "desc" },
+                    take: 30,
+                    include: {
+                        exam: { select: { title: true, examCode: true } },
+                        examiner: { select: { name: true } },
+                    },
+                }),
+            ]);
+
+        const answerKeysByExam: Record<string, unknown> = {};
+        for (const ex of exams) {
+            answerKeysByExam[ex.id] = ex.answerKey || {};
+        }
 
         const activeSession = sessions.find((s) => s.isActive) || null;
         const activeTerm = activeSession?.terms?.find((t) => t.isActive) || activeSession?.terms?.[0] || null;
@@ -325,6 +335,7 @@ export async function GET(req: Request) {
             },
             results: {
                 success: true,
+                answerKeysByExam,
                 resultItems: resultItems.map((ri: any) => ({
                     id: ri.id,
                     examId: ri.examId,
@@ -334,7 +345,6 @@ export async function GET(req: Request) {
                     passingScore: ri.exam?.passingScore || 50,
                     scoringType: ri.exam?.scoringType || "EXACT_MATCH",
                     multipleBubbleRule: ri.exam?.multipleBubbleRule || "INVALIDATE",
-                    answerKey: ri.exam?.answerKey || {},
                     subjectName: ri.exam?.subject?.name || "",
                     className: ri.exam?.class?.name || "",
                     studentId: ri.studentId,
@@ -471,6 +481,7 @@ export async function GET(req: Request) {
                     gender: ex.gender || null,
                     isActive: ex.user?.isActive ?? true,
                     assignedExamsCount: ex._count?.assignedExams || 0,
+                    revealedPassword: decryptPassword(ex.user?.encryptedPassword) || null,
                     lastLoginAt: ex.user?.lastLoginAt?.toISOString() || null,
                 })),
                 admins: admins.map((a) => ({

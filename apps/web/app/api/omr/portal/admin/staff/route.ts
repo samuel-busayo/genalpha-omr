@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 import {
+    decryptPassword,
     encryptPassword,
     generateSecureTempPassword,
     hashUserPassword,
@@ -30,6 +31,7 @@ export async function GET(req: Request) {
                             name: true,
                             email: true,
                             isActive: true,
+                            encryptedPassword: true,
                             lastLoginAt: true,
                             createdAt: true,
                         },
@@ -59,6 +61,7 @@ export async function GET(req: Request) {
                 gender: ex.gender || null,
                 isActive: ex.user?.isActive ?? true,
                 assignedExamsCount: ex._count?.assignedExams || 0,
+                revealedPassword: decryptPassword(ex.user?.encryptedPassword) || null,
                 lastLoginAt: ex.user?.lastLoginAt?.toISOString() || null,
             })),
             admins: admins.map((a) => ({

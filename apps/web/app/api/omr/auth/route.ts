@@ -1,7 +1,65 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
-import { signOmrSessionToken } from "@/lib/omr-token";
+import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
+import { signOmrSessionToken, verifyOmrSessionToken } from "@/lib/omr-token";
+
+export async function OPTIONS() {
+    return omrOptionsResponse();
+}
+
+/**
+ * Lightweight session-token check for instant saved-account resume without
+ * triggering full portal overview queries.
+ */
+export async function GET(req: Request) {
+    try {
+        const rawToken =
+            req.headers.get("authorization") || req.headers.get("x-omr-token");
+        const claims = verifyOmrSessionToken(rawToken);
+        if (!claims || claims.purpose === "PORTAL_HANDOFF") {
+            return omrJson(
+                { valid: false, error: "Session expired. Please sign in again." },
+                { status: 401 }
+            );
+        }
+
+        const user = await (prisma as any).user.findUnique({
+            where: { id: claims.sub },
+            select: {
+                id: true,
+                role: true,
+                isActive: true,
+                school: { select: { id: true, status: true } },
+            },
+        });
+        if (!user || user.isActive === false) {
+            return omrJson(
+                { valid: false, error: "Account is inactive or unavailable." },
+                { status: 403 }
+            );
+        }
+
+        const roleUpper = String(user.role || "").toUpperCase();
+        if (roleUpper !== "DIRECTOR" && roleUpper !== "SUPERADMIN") {
+            if (!user.school || user.school.status === "SUSPENDED") {
+                return omrJson(
+                    { valid: false, error: "This school portal is currently unavailable." },
+                    { status: 403 }
+                );
+            }
+        }
+
+        return omrJson({
+            valid: true,
+            userId: user.id,
+            role: roleUpper,
+            schoolId: claims.schoolId || user.school?.id || null,
+        });
+    } catch {
+        return omrJson({ valid: false, error: "Could not verify session." }, { status: 500 });
+    }
+}
 
 const OMR_AUTH_USER_SELECT = {
     id: true,

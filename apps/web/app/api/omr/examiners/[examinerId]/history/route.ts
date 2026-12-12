@@ -9,6 +9,7 @@ export async function GET(
     try {
         const { searchParams } = new URL(req.url);
         const requestedSchoolId = String(searchParams.get("schoolId") || "").trim();
+        const summaryOnly = searchParams.get("summaryOnly") === "1";
 
         const auth = await authenticateOmrRequest(req, requestedSchoolId || undefined);
         if (!auth.ok) {
@@ -63,29 +64,31 @@ export async function GET(
                     },
                 },
             }),
-            (prisma as any).resultItem.findMany({
-                where: {
-                    schoolId,
-                    resultPackage: { examinerId: targetUserId },
-                },
-                orderBy: { updatedAt: "desc" },
-                take: 100,
-                include: {
-                    exam: {
-                        select: {
-                            id: true,
-                            title: true,
-                            examCode: true,
-                            subject: { select: { name: true } },
-                        },
-                    },
-                    student: {
-                        select: {
-                            fullName: true,
-                        },
-                    },
-                },
-            }),
+            summaryOnly
+                ? Promise.resolve([])
+                : (prisma as any).resultItem.findMany({
+                      where: {
+                          schoolId,
+                          resultPackage: { examinerId: targetUserId },
+                      },
+                      orderBy: { updatedAt: "desc" },
+                      take: 100,
+                      include: {
+                          exam: {
+                              select: {
+                                  id: true,
+                                  title: true,
+                                  examCode: true,
+                                  subject: { select: { name: true } },
+                              },
+                          },
+                          student: {
+                              select: {
+                                  fullName: true,
+                              },
+                          },
+                      },
+                  }),
             (prisma as any).resultItem.findMany({
                 where: {
                     schoolId,
@@ -147,13 +150,16 @@ export async function GET(
 
         const packages = resultPackages.map((rp: any) => ({
             id: rp.id,
+            examId: rp.examId,
             batchId: rp.batchId,
             examTitle: rp.exam?.title || "OMR Examination",
             examCode: rp.exam?.examCode || "OMR",
             totalSheets: rp.totalSheets,
             processedSheets: rp.processedSheets,
             flaggedSheets: rp.flaggedSheets,
+            conflictsCount: rp._count?.conflicts || 0,
             status: rp.status,
+            uploadedAt: rp.syncedAt.toISOString(),
             syncedAt: rp.syncedAt.toISOString(),
         }));
 

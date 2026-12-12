@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { authenticatePortalApiRequest } from "@/lib/omr-token";
 import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
+import { decryptPassword } from "@/lib/password-vault";
 
 export async function OPTIONS() {
     return omrOptionsResponse();
@@ -98,6 +99,7 @@ export async function GET(req: Request) {
                                       name: true,
                                       email: true,
                                       isActive: true,
+                                      encryptedPassword: true,
                                       lastLoginAt: true,
                                   },
                               },
@@ -280,6 +282,7 @@ export async function GET(req: Request) {
                     email: ex.user?.email || "",
                     phone: ex.phone || null,
                     isActive: ex.user?.isActive ?? true,
+                    revealedPassword: decryptPassword(ex.user?.encryptedPassword) || null,
                     campusId: ex.school?.id || null,
                     campusName: ex.school?.campusName || "Main Campus",
                     lastLoginAt: ex.user?.lastLoginAt?.toISOString() || null,

@@ -39,7 +39,11 @@ export async function GET(req: Request) {
                     session: {
                         select: { id: true, name: true, terms: { select: { id: true, name: true } } },
                     },
-                    packages: { orderBy: { version: "desc" }, take: 1 },
+                    packages: {
+                        orderBy: { version: "desc" },
+                        take: 1,
+                        select: { version: true },
+                    },
                     _count: { select: { resultItems: true, studentSheets: true } },
                 },
             }),

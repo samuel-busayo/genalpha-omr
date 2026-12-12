@@ -436,7 +436,11 @@ export function ResultsReviewPanel({
                                 { length: Math.max(1, Number(inspectItem.totalQuestions) || 50) },
                                 (_, i) => i + 1
                             ).map((qNum) => {
-                                const keyOpts: string[] = inspectItem.answerKey?.[String(qNum)] || [];
+                                const activeAnswerKey =
+                                    inspectItem.answerKey ||
+                                    resultsData?.answerKeysByExam?.[inspectItem.examId] ||
+                                    {};
+                                const keyOpts: string[] = activeAnswerKey?.[String(qNum)] || [];
                                 const stuOpts: string[] = inspectItem.answers?.[String(qNum)] || [];
                                 const isBlank = stuOpts.length === 0;
                                 const isCorrect =

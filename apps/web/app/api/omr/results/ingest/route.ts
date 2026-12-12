@@ -25,26 +25,33 @@ export async function POST(req: Request) {
             );
         }
 
-        const exam = await (prisma as any).omrExam.findFirst({
-            where: { id: String(examId), schoolId },
-            select: {
-                id: true,
-                examCode: true,
-                markingMode: true,
-                totalMarks: true,
-                status: true,
-            },
-        });
+        const [exam, existingBatch, gradingSystems] = await Promise.all([
+            (prisma as any).omrExam.findFirst({
+                where: { id: String(examId), schoolId },
+                select: {
+                    id: true,
+                    examCode: true,
+                    markingMode: true,
+                    totalMarks: true,
+                    status: true,
+                },
+            }),
+            (prisma as any).resultPackage.findUnique({
+                where: { batchId: String(batchId) },
+            }),
+            (prisma as any).gradingSystem.findMany({
+                where: { schoolId },
+                orderBy: [{ isDefault: "desc" }],
+                take: 1,
+                include: { rules: { orderBy: { minScore: "desc" } } },
+            }),
+        ]);
         if (!exam) {
             return NextResponse.json(
                 { error: "Exam does not exist in your campus." },
                 { status: 404 }
             );
         }
-
-        const existingBatch = await (prisma as any).resultPackage.findUnique({
-            where: { batchId: String(batchId) },
-        });
         if (existingBatch) {
             return NextResponse.json({
                 success: true,
@@ -54,16 +61,7 @@ export async function POST(req: Request) {
             });
         }
 
-        const defaultGrading =
-            (await (prisma as any).gradingSystem.findFirst({
-                where: { schoolId, isDefault: true },
-                include: { rules: { orderBy: { minScore: "desc" } } },
-            })) ||
-            (await (prisma as any).gradingSystem.findFirst({
-                where: { schoolId },
-                include: { rules: { orderBy: { minScore: "desc" } } },
-            }));
-        const gradeRules = (defaultGrading?.rules || []).map((r: any) => ({
+        const gradeRules = (gradingSystems?.[0]?.rules || []).map((r: any) => ({
             minScore: Number(r.minScore),
             maxScore: Number(r.maxScore),
             grade: String(r.grade),

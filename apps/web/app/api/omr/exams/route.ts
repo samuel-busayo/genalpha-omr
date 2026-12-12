@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 import { authenticateOmrRequest } from "@/lib/omr-token";
 import {
     buildStudentSheetBarcode,
     normalizeMarkingMode,
     resolveExamPeriodLabels,
 } from "@/lib/omr-sheets";
+
+export async function OPTIONS() {
+    return omrOptionsResponse();
+}
 
 function parseKnownPackagesParam(req: Request): Map<string, string> {
     const map = new Map<string, string>();
@@ -35,88 +40,197 @@ export async function GET(req: Request) {
         const { searchParams } = new URL(req.url);
         const requestedSchoolId = String(searchParams.get("schoolId") || "").trim();
         const compactMode = searchParams.get("compact") === "1";
+        const includeState = searchParams.get("includeState") === "1";
         const knownHashByExamId = parseKnownPackagesParam(req);
 
         const auth = await authenticateOmrRequest(req, requestedSchoolId || undefined);
         if (!auth.ok) {
-            return NextResponse.json({ error: auth.error }, { status: auth.status });
+            return omrJson({ error: auth.error }, { status: auth.status });
         }
 
         const schoolId = requestedSchoolId || auth.context.user.schoolId;
+        const userId = auth.context.user.id;
         const examinerProfileId = auth.context.user.examinerProfileId;
         const assignedSet = new Set(auth.context.user.assignedExamIds);
 
-        // Fetch grading rules, published exams, all campus students, and all issued sheets in ONE parallel batch
-        const [gradingSystems, exams, allStudents, existingSheets] = await Promise.all([
-            (prisma as any).gradingSystem.findMany({
-                where: { schoolId },
-                orderBy: [{ isDefault: "desc" }],
-                take: 1,
-                include: { rules: { orderBy: { minScore: "desc" } } },
-            }),
-            (prisma as any).omrExam.findMany({
-                where: {
-                    schoolId,
-                    status: { in: ["PUBLISHED", "ACTIVE", "COMPLETED"] },
-                },
-                orderBy: { createdAt: "desc" },
-                include: {
-                    subject: { select: { id: true, name: true, code: true } },
-                    class: { select: { id: true, name: true } },
-                    classArm: { select: { id: true, name: true } },
-                    examiner: { select: { id: true, firstName: true, lastName: true } },
-                    session: {
-                        select: {
-                            id: true,
-                            name: true,
-                            terms: { select: { id: true, name: true } },
-                        },
+        // Fetch lightweight exam definitions first so heavy secondary queries stay strictly scoped
+        const exams = await (prisma as any).omrExam.findMany({
+            where: {
+                schoolId,
+                status: { in: ["PUBLISHED", "ACTIVE", "COMPLETED"] },
+            },
+            orderBy: { createdAt: "desc" },
+            include: {
+                subject: { select: { id: true, name: true, code: true } },
+                class: { select: { id: true, name: true } },
+                classArm: { select: { id: true, name: true } },
+                examiner: { select: { id: true, firstName: true, lastName: true } },
+                session: {
+                    select: {
+                        id: true,
+                        name: true,
+                        terms: { select: { id: true, name: true } },
                     },
-                    packages: {
-                        orderBy: { version: "desc" },
-                        take: 1,
-                        select: compactMode
-                            ? {
-                                  version: true,
-                                  packageHash: true,
-                                  signature: true,
-                              }
-                            : {
-                                  version: true,
-                                  packageHash: true,
-                                  signature: true,
-                                  manifestJson: true,
+                },
+                packages: {
+                    orderBy: { version: "desc" },
+                    take: 1,
+                    select: compactMode
+                        ? {
+                              version: true,
+                              packageHash: true,
+                              signature: true,
+                          }
+                        : {
+                              version: true,
+                              packageHash: true,
+                              signature: true,
+                              manifestJson: true,
+                          },
+                },
+            },
+        });
+
+        const examIds: string[] = exams.map((e: any) => e.id);
+        const changedClassIds = new Set<string>();
+        const automaticExamIds: string[] = [];
+        let hasUnchangedMismatch = false;
+
+        for (const exam of exams) {
+            const latestPkg = exam.packages?.[0] || null;
+            const markingMode = normalizeMarkingMode(exam.markingMode);
+            const pkgHash = latestPkg?.packageHash || "";
+            const pkgVer = latestPkg?.version || 1;
+            const knownMatch =
+                Boolean(pkgHash) &&
+                knownHashByExamId.get(exam.id) === `${pkgHash}:${pkgVer}:${markingMode}`;
+
+            if (!knownMatch) {
+                hasUnchangedMismatch = true;
+                if (exam.classId) changedClassIds.add(exam.classId);
+            }
+            if (markingMode === "AUTOMATIC") {
+                automaticExamIds.push(exam.id);
+                if (exam.classId) changedClassIds.add(exam.classId);
+            }
+        }
+
+        const scopedClassIds = Array.from(changedClassIds);
+
+        const [
+            gradingSystems,
+            examResultItems,
+            allStudents,
+            existingSheets,
+            openConflictsCount,
+            cloudPackagesRaw,
+            rejectedRaw,
+        ] = await Promise.all([
+            hasUnchangedMismatch
+                ? (prisma as any).gradingSystem.findMany({
+                      where: { schoolId },
+                      orderBy: [{ isDefault: "desc" }],
+                      take: 1,
+                      include: { rules: { orderBy: { minScore: "desc" } } },
+                  })
+                : Promise.resolve([]),
+            examIds.length > 0
+                ? (prisma as any).resultItem.findMany({
+                      where: { schoolId, examId: { in: examIds } },
+                      select: {
+                          examId: true,
+                          studentId: true,
+                          studentIdentifier: true,
+                          status: true,
+                          createdAt: true,
+                      },
+                  })
+                : Promise.resolve([]),
+            scopedClassIds.length > 0
+                ? (prisma as any).studentProfile.findMany({
+                      where: { schoolId, classId: { in: scopedClassIds } },
+                      orderBy: [{ fullName: "asc" }],
+                      select: {
+                          id: true,
+                          classId: true,
+                          classArmId: true,
+                          admissionNumber: true,
+                          fullName: true,
+                      },
+                  })
+                : Promise.resolve([]),
+            automaticExamIds.length > 0
+                ? (prisma as any).omrStudentSheet.findMany({
+                      where: { schoolId, examId: { in: automaticExamIds } },
+                      select: {
+                          examId: true,
+                          studentId: true,
+                          barcode: true,
+                      },
+                  })
+                : Promise.resolve([]),
+            includeState
+                ? (prisma as any).resultConflict.count({
+                      where: { schoolId, status: "OPEN" },
+                  })
+                : Promise.resolve(0),
+            includeState
+                ? (prisma as any).resultPackage.findMany({
+                      where: {
+                          schoolId,
+                          examinerId: userId,
+                      },
+                      orderBy: { syncedAt: "desc" },
+                      take: 30,
+                      include: {
+                          exam: {
+                              select: {
+                                  title: true,
+                                  examCode: true,
                               },
-                    },
-                    resultItems: {
-                        select: {
-                            studentId: true,
-                            studentIdentifier: true,
-                            status: true,
-                            createdAt: true,
-                        },
-                    },
-                },
-            }),
-            (prisma as any).studentProfile.findMany({
-                where: { schoolId },
-                orderBy: [{ fullName: "asc" }],
-                select: {
-                    id: true,
-                    classId: true,
-                    classArmId: true,
-                    admissionNumber: true,
-                    fullName: true,
-                },
-            }),
-            (prisma as any).omrStudentSheet.findMany({
-                where: { schoolId },
-                select: {
-                    examId: true,
-                    studentId: true,
-                    barcode: true,
-                },
-            }),
+                          },
+                          _count: {
+                              select: {
+                                  conflicts: true,
+                              },
+                          },
+                      },
+                  })
+                : Promise.resolve([]),
+            includeState
+                ? (prisma as any).resultItem.findMany({
+                      where: {
+                          schoolId,
+                          status: "REJECTED",
+                          OR: [
+                              { resultPackage: { examinerId: userId } },
+                              ...(examinerProfileId
+                                  ? [{ exam: { examinerId: examinerProfileId } }]
+                                  : []),
+                              { exam: { examinerId: null } },
+                          ],
+                      },
+                      orderBy: [{ rejectedAt: "desc" }, { updatedAt: "desc" }],
+                      take: 100,
+                      include: {
+                          exam: {
+                              select: {
+                                  id: true,
+                                  title: true,
+                                  examCode: true,
+                                  subject: { select: { name: true } },
+                              },
+                          },
+                          student: {
+                              select: {
+                                  id: true,
+                                  fullName: true,
+                                  admissionNumber: true,
+                              },
+                          },
+                      },
+                  })
+                : Promise.resolve([]),
         ]);
 
         const gradeRules = (gradingSystems?.[0]?.rules || []).map((r: any) => ({
@@ -125,6 +239,14 @@ export async function GET(req: Request) {
             grade: String(r.grade),
             remark: r.remark ? String(r.remark) : undefined,
         }));
+
+        // Index resultItems by examId in memory
+        const resultItemsByExam = new Map<string, any[]>();
+        for (const ri of examResultItems) {
+            const list = resultItemsByExam.get(ri.examId) || [];
+            list.push(ri);
+            resultItemsByExam.set(ri.examId, list);
+        }
 
         // Index students by classId and classId:armId in memory
         const studentsByClass = new Map<string, any[]>();
@@ -157,6 +279,7 @@ export async function GET(req: Request) {
         const studentsPerExam = new Map<string, any[]>();
 
         for (const exam of exams) {
+            const examResults = resultItemsByExam.get(exam.id) || [];
             const students = exam.classArmId
                 ? studentsByClassArm.get(`${exam.classId}:${exam.classArmId}`) || []
                 : studentsByClass.get(exam.classId) || [];
@@ -171,12 +294,9 @@ export async function GET(req: Request) {
                 sheetsByExam.set(exam.id, barcodeMap);
             }
 
-            const existingResults: any[] = Array.isArray(exam.resultItems)
-                ? exam.resultItems
-                : [];
             const gradedByStudentId = new Map<string, Date>();
             const gradedByIdentifier = new Map<string, Date>();
-            for (const r of existingResults) {
+            for (const r of examResults) {
                 if (r.studentId) gradedByStudentId.set(r.studentId, r.createdAt);
                 if (r.studentIdentifier) {
                     gradedByIdentifier.set(
@@ -226,7 +346,7 @@ export async function GET(req: Request) {
                 studentId: string | null;
                 studentIdentifier: string;
                 status: string;
-            }> = Array.isArray(exam.resultItems) ? exam.resultItems : [];
+            }> = resultItemsByExam.get(exam.id) || [];
             const activeItems = allItems.filter((ri) => ri.status !== "REJECTED");
             const rejectedScriptsCount = allItems.length - activeItems.length;
             const studentAdmById = new Map<string, string>(
@@ -333,13 +453,111 @@ export async function GET(req: Request) {
             };
         });
 
-        return NextResponse.json({
+        if (!includeState) {
+            return omrJson({
+                exams: enriched,
+                count: enriched.length,
+            });
+        }
+
+        const rejectedNeedBarcodes = (rejectedRaw as any[]).filter(
+            (ri: any) => !(ri.scanMetadata as any)?.sheetBarcode
+        );
+        const rejectedFallbackExamIds = Array.from(
+            new Set(
+                rejectedNeedBarcodes
+                    .map((ri: any) => String(ri.examId))
+                    .filter((eid) => !sheetsByExam.has(eid))
+            )
+        );
+        const extraRejectedSheets =
+            rejectedFallbackExamIds.length > 0
+                ? await (prisma as any).omrStudentSheet.findMany({
+                      where: { schoolId, examId: { in: rejectedFallbackExamIds } },
+                      select: {
+                          examId: true,
+                          studentId: true,
+                          studentIdentifier: true,
+                          barcode: true,
+                      },
+                  })
+                : [];
+        const extraBarcodeMap = new Map<string, string>();
+        for (const sh of extraRejectedSheets) {
+            if (sh.studentId) extraBarcodeMap.set(`${sh.examId}:${sh.studentId}`, sh.barcode);
+            if (sh.studentIdentifier) {
+                extraBarcodeMap.set(`${sh.examId}:${sh.studentIdentifier}`, sh.barcode);
+            }
+        }
+
+        const cloudPackages = (cloudPackagesRaw as any[]).map((rp: any) => ({
+            id: rp.id,
+            examId: rp.examId,
+            examTitle: rp.exam?.title || "OMR Examination",
+            examCode: rp.exam?.examCode || "OMR",
+            totalSheets: rp.totalSheets,
+            processedSheets: rp.processedSheets,
+            conflictsCount: rp._count?.conflicts || 0,
+            status: rp.status,
+            uploadedAt: rp.syncedAt.toISOString(),
+        }));
+
+        const rejectedItems = (rejectedRaw as any[]).map((ri: any) => {
+            const lookupFromSheets =
+                ri.studentId ? sheetsByExam.get(ri.examId)?.get(ri.studentId) : undefined;
+            const lookupExtra =
+                (ri.studentId ? extraBarcodeMap.get(`${ri.examId}:${ri.studentId}`) : undefined) ||
+                extraBarcodeMap.get(`${ri.examId}:${ri.studentIdentifier}`);
+            const barcode =
+                (ri.scanMetadata as any)?.sheetBarcode || lookupFromSheets || lookupExtra;
+
+            return {
+                id: ri.id,
+                examId: ri.examId,
+                examCode: ri.exam?.examCode || "OMR",
+                examTitle: ri.exam?.title || "OMR Examination",
+                subjectName: ri.exam?.subject?.name || "Subject",
+                studentId: ri.studentId || undefined,
+                studentIdentifier: ri.student?.admissionNumber || ri.studentIdentifier,
+                studentName: ri.student?.fullName || ri.studentIdentifier,
+                ...(barcode ? { sheetBarcode: barcode } : {}),
+                answers: ri.answers || {},
+                rawScore: ri.rawScore,
+                totalMarks: ri.totalMarks,
+                percentage: ri.percentage,
+                grade: ri.grade,
+                correctCount: ri.correctCount,
+                wrongCount: ri.wrongCount,
+                blankCount: ri.blankCount,
+                invalidCount: ri.invalidCount,
+                rejectionReason:
+                    ri.rejectionReason || "Rejected by administrator — please re-grade script.",
+                rejectedAt: (ri.rejectedAt || ri.updatedAt).toISOString(),
+                rejectedByName: ri.rejectedByName || "Administrator",
+                syncedAt: ri.updatedAt.toISOString(),
+            };
+        });
+
+        const portalSummary = {
+            publishedExams: enriched.length,
+            assignedToMe: enriched.filter((e: any) => e.isAssignedToMe).length,
+            totalGraded: enriched.reduce(
+                (acc: number, e: any) => acc + Number(e.gradedSheetsCount || 0),
+                0
+            ),
+            openConflicts: Number(openConflictsCount || 0),
+        };
+
+        return omrJson({
             exams: enriched,
             count: enriched.length,
+            cloudPackages,
+            rejectedItems,
+            portalSummary,
         });
     } catch (error) {
         console.error("[Web OMR Exams] Error:", error);
-        return NextResponse.json(
+        return omrJson(
             { error: "Failed to fetch OMR examinations." },
             { status: 500 }
         );

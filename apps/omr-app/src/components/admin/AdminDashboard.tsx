@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
     BookOpen,
     Building2,
+    Check,
     CheckCircle2,
     Clock,
     Copy,
     Download,
+    Eye,
+    EyeOff,
+    KeyRound,
     LayoutDashboard,
     Loader2,
     Pencil,
@@ -132,7 +136,17 @@ export function AdminDashboard({
         email: "",
         phone: "",
         gender: "Male",
+        examinerCode: "",
+        password: "",
     });
+    const [visibleExaminerPasswords, setVisibleExaminerPasswords] = useState<Record<string, boolean>>({});
+    const [copiedStaffKey, setCopiedStaffKey] = useState<string | null>(null);
+    const [createdExaminerCreds, setCreatedExaminerCreds] = useState<{
+        name: string;
+        email: string;
+        examinerCode: string;
+        password: string;
+    } | null>(null);
 
     const [academicSubTab, setAcademicSubTab] = useState<"classes" | "subjects" | "sessions">(
         "classes"
@@ -643,6 +657,12 @@ export function AdminDashboard({
         }
     };
 
+    const copyStaffValue = (value: string, key: string) => {
+        navigator.clipboard?.writeText(value).catch(() => {});
+        setCopiedStaffKey(key);
+        setTimeout(() => setCopiedStaffKey((prev) => (prev === key ? null : prev)), 2000);
+    };
+
     const handleCreateExaminer = async (e: React.FormEvent) => {
         e.preventDefault();
         setSavingAction(true);
@@ -653,8 +673,25 @@ export function AdminDashboard({
                 campusId,
                 body: { action: "create_examiner", ...examinerForm },
             });
-            setShowCreateExaminer(false);
-            setExaminerForm({ firstName: "", lastName: "", email: "", phone: "", gender: "Male" });
+            setExaminerForm({
+                firstName: "",
+                lastName: "",
+                email: "",
+                phone: "",
+                gender: "Male",
+                examinerCode: "",
+                password: "",
+            });
+            if (res.examiner) {
+                setCreatedExaminerCreds({
+                    name: res.examiner.name,
+                    email: res.examiner.email,
+                    examinerCode: res.examiner.examinerCode,
+                    password: res.examiner.generatedPassword,
+                });
+            } else {
+                setShowCreateExaminer(false);
+            }
             setBanner({
                 text: `Examiner ${res.examiner?.examinerCode} created! Temp Password: ${res.examiner?.generatedPassword}`,
                 tone: "success",
@@ -1629,74 +1666,220 @@ export function AdminDashboard({
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                            {(staffData?.examiners || []).map((ex: any) => (
-                                <div
-                                    key={ex.id}
-                                    className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3 shadow-xs"
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="min-w-0">
-                                            <p className="text-sm font-black text-slate-900 truncate">
-                                                {ex.name}
-                                            </p>
-                                            <p className="text-xs font-mono font-bold text-primary">
-                                                {ex.examinerCode}
-                                            </p>
+                            {(staffData?.examiners || []).map((ex: any) => {
+                                const isPwdVisible = Boolean(visibleExaminerPasswords[ex.id]);
+                                return (
+                                    <div
+                                        key={ex.id}
+                                        className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3 shadow-xs"
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <p className="text-sm font-black text-slate-900 truncate">
+                                                    {ex.name}
+                                                </p>
+                                                <p className="text-xs text-slate-500 truncate">
+                                                    {ex.email}
+                                                </p>
+                                                {ex.phone && (
+                                                    <p className="text-[11px] text-slate-400 truncate">
+                                                        {ex.phone}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <span
+                                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                                                    ex.isActive
+                                                        ? "bg-emerald-100 text-emerald-800"
+                                                        : "bg-slate-200 text-slate-600"
+                                                }`}
+                                            >
+                                                {ex.isActive ? "Active" : "Inactive"}
+                                            </span>
                                         </div>
-                                        <span
-                                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
-                                                ex.isActive
-                                                    ? "bg-emerald-100 text-emerald-800"
-                                                    : "bg-slate-200 text-slate-600"
-                                            }`}
-                                        >
-                                            {ex.isActive ? "Active" : "Inactive"}
-                                        </span>
+
+                                        <div className="space-y-2 rounded-2xl bg-slate-50 border border-slate-100 p-3 text-xs">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                    App ID
+                                                </span>
+                                                <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-bold text-[11px]">
+                                                    <span>{ex.examinerCode}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            copyStaffValue(ex.examinerCode, `code-${ex.id}`)
+                                                        }
+                                                        className="text-indigo-500 hover:text-indigo-800"
+                                                        title="Copy Examiner Code"
+                                                    >
+                                                        {copiedStaffKey === `code-${ex.id}` ? (
+                                                            <Check className="h-3 w-3 text-emerald-600" />
+                                                        ) : (
+                                                            <Copy className="h-3 w-3" />
+                                                        )}
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                    App Password
+                                                </span>
+                                                {ex.revealedPassword ? (
+                                                    <div className="inline-flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 font-mono text-[11px] font-bold text-slate-800">
+                                                        <span>
+                                                            {isPwdVisible
+                                                                ? ex.revealedPassword
+                                                                : "••••••••••"}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setVisibleExaminerPasswords((prev) => ({
+                                                                    ...prev,
+                                                                    [ex.id]: !prev[ex.id],
+                                                                }))
+                                                            }
+                                                            className="text-slate-500 hover:text-slate-900"
+                                                            title={isPwdVisible ? "Hide Password" : "Reveal Password"}
+                                                        >
+                                                            {isPwdVisible ? (
+                                                                <EyeOff className="h-3.5 w-3.5" />
+                                                            ) : (
+                                                                <Eye className="h-3.5 w-3.5" />
+                                                            )}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                copyStaffValue(
+                                                                    ex.revealedPassword,
+                                                                    `pwd-${ex.id}`
+                                                                )
+                                                            }
+                                                            className="text-slate-500 hover:text-slate-900"
+                                                            title="Copy Password"
+                                                        >
+                                                            {copiedStaffKey === `pwd-${ex.id}` ? (
+                                                                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                                            ) : (
+                                                                <Copy className="h-3.5 w-3.5" />
+                                                            )}
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-[11px] text-slate-400 italic">
+                                                        Encrypted (Reset to reveal)
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    disabled={savingAction}
+                                                    onClick={() =>
+                                                        portalFetch("/admin/staff", {
+                                                            method: "POST",
+                                                            token,
+                                                            campusId,
+                                                            body: {
+                                                                action: "toggle_active",
+                                                                userId: ex.userId,
+                                                            },
+                                                        }).then(refreshStaffAndOverview)
+                                                    }
+                                                    className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold hover:bg-slate-50"
+                                                >
+                                                    {ex.isActive ? "Deactivate" : "Activate"}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={savingAction}
+                                                    onClick={async () => {
+                                                        setSavingAction(true);
+                                                        try {
+                                                            const r = await portalFetch<any>(
+                                                                "/admin/staff",
+                                                                {
+                                                                    method: "POST",
+                                                                    token,
+                                                                    campusId,
+                                                                    body: {
+                                                                        action: "reset_password",
+                                                                        userId: ex.userId,
+                                                                    },
+                                                                }
+                                                            );
+                                                            setVisibleExaminerPasswords((prev) => ({
+                                                                ...prev,
+                                                                [ex.id]: true,
+                                                            }));
+                                                            setBanner({
+                                                                text: `New password for ${ex.name}: ${r.newPassword}`,
+                                                                tone: "success",
+                                                            });
+                                                            await refreshStaffAndOverview();
+                                                        } catch (err: any) {
+                                                            setBanner({
+                                                                text:
+                                                                    err?.message ||
+                                                                    "Failed to reset password.",
+                                                                tone: "error",
+                                                            });
+                                                        } finally {
+                                                            setSavingAction(false);
+                                                        }
+                                                    }}
+                                                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-800"
+                                                >
+                                                    <KeyRound className="h-3 w-3" /> Reset Key
+                                                </button>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                disabled={savingAction}
+                                                onClick={async () => {
+                                                    if (!confirm(`Remove examiner "${ex.name}"?`)) return;
+                                                    setSavingAction(true);
+                                                    try {
+                                                        await portalFetch("/admin/staff", {
+                                                            method: "POST",
+                                                            token,
+                                                            campusId,
+                                                            body: {
+                                                                action: "delete_examiner",
+                                                                userId: ex.userId,
+                                                            },
+                                                        });
+                                                        setBanner({
+                                                            text: `Removed examiner ${ex.name}.`,
+                                                            tone: "success",
+                                                        });
+                                                        await refreshStaffAndOverview();
+                                                    } catch (err: any) {
+                                                        setBanner({
+                                                            text:
+                                                                err?.message ||
+                                                                "Failed to remove examiner.",
+                                                            tone: "error",
+                                                        });
+                                                    } finally {
+                                                        setSavingAction(false);
+                                                    }
+                                                }}
+                                                title="Remove Examiner"
+                                                className="rounded-xl p-1.5 text-rose-600 hover:bg-rose-50"
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                        </div>
                                     </div>
-                                    <p className="text-xs text-slate-500 truncate">{ex.email}</p>
-                                    <div className="flex items-center gap-2 pt-2.5 border-t border-slate-100">
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                portalFetch("/admin/staff", {
-                                                    method: "POST",
-                                                    token,
-                                                    campusId,
-                                                    body: {
-                                                        action: "toggle_active",
-                                                        userId: ex.userId,
-                                                    },
-                                                }).then(refreshStaffAndOverview)
-                                            }
-                                            className="rounded-xl border border-slate-200 px-3 py-1.5 text-[11px] font-bold hover:bg-slate-50"
-                                        >
-                                            {ex.isActive ? "Deactivate" : "Activate"}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                portalFetch<any>("/admin/staff", {
-                                                    method: "POST",
-                                                    token,
-                                                    campusId,
-                                                    body: {
-                                                        action: "reset_password",
-                                                        userId: ex.userId,
-                                                    },
-                                                }).then((r) =>
-                                                    setBanner({
-                                                        text: `New password for ${ex.name}: ${r.newPassword}`,
-                                                        tone: "success",
-                                                    })
-                                                )
-                                            }
-                                            className="rounded-xl bg-slate-100 hover:bg-slate-200 px-3 py-1.5 text-[11px] font-bold"
-                                        >
-                                            Reset Password
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
                 </div>
@@ -1887,7 +2070,7 @@ export function AdminDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.6
+                                GenAlpha OMR v0.1.7
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.
@@ -2008,67 +2191,164 @@ export function AdminDashboard({
             {/* Add Examiner Modal */}
             {showCreateExaminer && (
                 <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-                    <form
-                        onSubmit={handleCreateExaminer}
-                        className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200"
-                    >
+                    <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-black text-slate-900">
-                                Create Examiner Account
+                                {createdExaminerCreds
+                                    ? "Examiner Enrolled"
+                                    : "Create Examiner Account"}
                             </h3>
-                            <button type="button" onClick={() => setShowCreateExaminer(false)}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowCreateExaminer(false);
+                                    setCreatedExaminerCreds(null);
+                                }}
+                            >
                                 <X className="h-4 w-4 text-slate-500" />
                             </button>
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
-                            <input
-                                type="text"
-                                required
-                                placeholder="First Name"
-                                value={examinerForm.firstName}
-                                onChange={(e) =>
-                                    setExaminerForm((p) => ({ ...p, firstName: e.target.value }))
-                                }
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
-                            <input
-                                type="text"
-                                required
-                                placeholder="Last Name"
-                                value={examinerForm.lastName}
-                                onChange={(e) =>
-                                    setExaminerForm((p) => ({ ...p, lastName: e.target.value }))
-                                }
-                                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                            />
-                        </div>
-                        <input
-                            type="email"
-                            required
-                            placeholder="Examiner Email"
-                            value={examinerForm.email}
-                            onChange={(e) =>
-                                setExaminerForm((p) => ({ ...p, email: e.target.value }))
-                            }
-                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                        />
-                        <input
-                            type="text"
-                            placeholder="Phone Number (Optional)"
-                            value={examinerForm.phone}
-                            onChange={(e) =>
-                                setExaminerForm((p) => ({ ...p, phone: e.target.value }))
-                            }
-                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
-                        />
-                        <button
-                            type="submit"
-                            disabled={savingAction}
-                            className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
-                        >
-                            {savingAction ? "Provisioning..." : "Create Examiner"}
-                        </button>
-                    </form>
+
+                        {createdExaminerCreds ? (
+                            <div className="space-y-3">
+                                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-2 text-xs">
+                                    <p className="font-black text-emerald-900">
+                                        {createdExaminerCreds.name} is ready to sign in!
+                                    </p>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-slate-600">Examiner Code:</span>
+                                        <span className="font-mono font-black text-slate-900">
+                                            {createdExaminerCreds.examinerCode}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-slate-600">Email:</span>
+                                        <span className="font-semibold text-slate-900">
+                                            {createdExaminerCreds.email}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-slate-600">App Password:</span>
+                                        <span className="font-mono font-black text-emerald-800">
+                                            {createdExaminerCreds.password}
+                                        </span>
+                                    </div>
+                                </div>
+                                <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            copyStaffValue(
+                                                `ID: ${createdExaminerCreds.examinerCode} | Email: ${createdExaminerCreds.email} | Password: ${createdExaminerCreds.password}`,
+                                                "created-creds"
+                                            )
+                                        }
+                                        className="flex-1 h-10 rounded-xl border border-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-slate-50"
+                                    >
+                                        {copiedStaffKey === "created-creds" ? (
+                                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                        ) : (
+                                            <Copy className="h-3.5 w-3.5" />
+                                        )}
+                                        Copy Login Details
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowCreateExaminer(false);
+                                            setCreatedExaminerCreds(null);
+                                        }}
+                                        className="flex-1 h-10 rounded-xl bg-primary text-white text-xs font-black"
+                                    >
+                                        Done
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            <form onSubmit={handleCreateExaminer} className="space-y-3">
+                                <div className="grid grid-cols-2 gap-2">
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="First Name"
+                                        value={examinerForm.firstName}
+                                        onChange={(e) =>
+                                            setExaminerForm((p) => ({
+                                                ...p,
+                                                firstName: e.target.value,
+                                            }))
+                                        }
+                                        className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                    />
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="Last Name"
+                                        value={examinerForm.lastName}
+                                        onChange={(e) =>
+                                            setExaminerForm((p) => ({
+                                                ...p,
+                                                lastName: e.target.value,
+                                            }))
+                                        }
+                                        className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                    />
+                                </div>
+                                <input
+                                    type="email"
+                                    required
+                                    placeholder="Examiner Email"
+                                    value={examinerForm.email}
+                                    onChange={(e) =>
+                                        setExaminerForm((p) => ({ ...p, email: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder="Phone Number (Optional)"
+                                    value={examinerForm.phone}
+                                    onChange={(e) =>
+                                        setExaminerForm((p) => ({ ...p, phone: e.target.value }))
+                                    }
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+                                />
+                                <div className="grid grid-cols-2 gap-2">
+                                    <input
+                                        type="text"
+                                        placeholder="Examiner Code (Auto)"
+                                        value={examinerForm.examinerCode}
+                                        onChange={(e) =>
+                                            setExaminerForm((p) => ({
+                                                ...p,
+                                                examinerCode: e.target.value,
+                                            }))
+                                        }
+                                        className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-semibold"
+                                    />
+                                    <input
+                                        type="text"
+                                        placeholder="Password (Auto)"
+                                        value={examinerForm.password}
+                                        onChange={(e) =>
+                                            setExaminerForm((p) => ({
+                                                ...p,
+                                                password: e.target.value,
+                                            }))
+                                        }
+                                        className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono font-semibold"
+                                    />
+                                </div>
+                                <button
+                                    type="submit"
+                                    disabled={savingAction}
+                                    className="w-full h-10 rounded-xl bg-primary text-white text-xs font-black"
+                                >
+                                    {savingAction ? "Provisioning..." : "Create Examiner"}
+                                </button>
+                            </form>
+                        )}
+                    </div>
                 </div>
             )}
 

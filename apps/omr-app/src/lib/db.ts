@@ -19,6 +19,9 @@ let dbPromise: Promise<SqlDbHandle | null> | null = null;
 const migratedSchools = new Set<string>();
 const kvMemCache = new Map<string, string>();
 let schoolConfigMemCache: SchoolConfig | null | undefined = undefined;
+const examPackagesMemCache = new Map<string, OmrExamPackage[]>();
+const gradedSheetsMemCache = new Map<string, LocalGradedSheetRecord[]>();
+const rejectedScriptsMemCache = new Map<string, RejectedCloudScriptRecord[]>();
 
 function isTauriRuntime(): boolean {
     return typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__);
@@ -44,6 +47,24 @@ async function getSqliteDb(): Promise<SqlDbHandle | null> {
 }
 
 async function initSchema(db: SqlDbHandle) {
+    // Enable WAL & memory temp store so bulk exam/student syncs avoid repeated flash fsync stalls
+    try {
+        await db.select(`PRAGMA journal_mode = WAL`);
+    } catch {
+        // Ignore on read-only or restricted SQLite environments
+    }
+    for (const pragmaSql of [
+        `PRAGMA synchronous = NORMAL`,
+        `PRAGMA temp_store = MEMORY`,
+        `PRAGMA cache_size = -8000`,
+    ]) {
+        try {
+            await db.execute(pragmaSql);
+        } catch {
+            // Ignore unsupported pragma
+        }
+    }
+
     await db.execute(`
         CREATE TABLE IF NOT EXISTS schools (
             subdomain TEXT PRIMARY KEY,
@@ -751,10 +772,68 @@ export async function dbVerifyOfflinePin(userId: string, pin: string): Promise<b
 // EXAM PACKAGES & CANDIDATES
 // ============================================================================
 
+function mapGradedSheetRow(r: Record<string, unknown>): LocalGradedSheetRecord {
+    return {
+        id: String(r.id),
+        examId: String(r.exam_id),
+        examCode: String(r.exam_code),
+        examTitle: String(r.exam_title),
+        studentId: r.student_id ? String(r.student_id) : undefined,
+        studentIdentifier: String(r.student_identifier),
+        studentName: String(r.student_name),
+        sheetBarcode: r.sheet_barcode ? String(r.sheet_barcode) : undefined,
+        answers: safeJsonParse(r.answers_json, {}),
+        extractedAnswers: safeJsonParse(r.extracted_answers_json, undefined),
+        rawScore: Number(r.raw_score || 0),
+        totalMarks: Number(r.total_marks || 100),
+        maxScore: r.max_score != null ? Number(r.max_score) : undefined,
+        percentage: Number(r.percentage || 0),
+        grade: r.grade ? String(r.grade) : undefined,
+        correctCount: Number(r.correct_count || 0),
+        wrongCount: Number(r.wrong_count || 0),
+        blankCount: Number(r.blank_count || 0),
+        invalidCount: Number(r.invalid_count || 0),
+        confidence: Number(r.confidence ?? 1),
+        flaggedForReview: Boolean(r.flagged_for_review),
+        flagReasons: safeJsonParse(r.flag_reasons_json, undefined),
+        scanMetadata: safeJsonParse(r.scan_metadata_json, undefined),
+        averageConfidence: r.average_confidence != null ? Number(r.average_confidence) : undefined,
+        flaggedQuestions: safeJsonParse(r.flagged_questions_json, undefined),
+        isManualOverride: Boolean(r.is_manual_override),
+        synced: Boolean(r.synced),
+        conflictFlagged: Boolean(r.conflict_flagged),
+        syncError: r.sync_error ? String(r.sync_error) : null,
+        scannedAt: String(r.scanned_at),
+        syncedAt: r.synced_at ? String(r.synced_at) : null,
+    };
+}
+
+function areRejectedListsEqual(
+    a: RejectedCloudScriptRecord[],
+    b: RejectedCloudScriptRecord[]
+): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        const x = a[i]!;
+        const y = b[i]!;
+        if (
+            x.id !== y.id ||
+            x.examId !== y.examId ||
+            x.rejectionReason !== y.rejectionReason ||
+            x.rejectedAt !== y.rejectedAt ||
+            x.syncedAt !== y.syncedAt
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
 export async function upsertExamPackages(
     schoolId: string,
     packages: OmrExamPackage[]
-): Promise<void> {
+): Promise<boolean> {
+    examPackagesMemCache.set(schoolId, packages);
     const db = await getSqliteDb();
     if (!db) {
         try {
@@ -765,21 +844,34 @@ export async function upsertExamPackages(
         } catch {
             localStorage.setItem(`omr_local_exams_${schoolId}`, JSON.stringify(packages));
         }
-        return;
+        return true;
     }
 
     const now = new Date().toISOString();
     const keepIds = packages.map((p) => p.id);
+    const keepSet = new Set(keepIds);
 
-    // Check existing package hashes and candidate counts so unchanged packages skip candidate re-writes
+    // Check existing package hashes, mutable sync metadata, and candidate counts to skip unchanged writes
     const [existingExamRows, existingCountRows] = await Promise.all([
         db.select<{
             id: string;
+            status: string | null;
+            assignment_scope: string | null;
+            is_assigned_to_me: number | null;
+            assigned_examiner_id: string | null;
+            assigned_examiner_name: string | null;
+            graded_sheets_count: number | null;
+            graded_student_identifiers_json: string | null;
+            rejected_scripts_count: number | null;
+            grading_closed: number | null;
             package_hash: string | null;
             package_version: number | null;
             marking_mode: string | null;
         }>(
-            `SELECT id, package_hash, package_version, marking_mode FROM exams WHERE school_id = ?`,
+            `SELECT id, status, assignment_scope, is_assigned_to_me, assigned_examiner_id,
+                    assigned_examiner_name, graded_sheets_count, graded_student_identifiers_json,
+                    rejected_scripts_count, grading_closed, package_hash, package_version, marking_mode
+             FROM exams WHERE school_id = ?`,
             [schoolId]
         ),
         db.select<{ exam_id: string; cnt: number }>(
@@ -793,7 +885,9 @@ export async function upsertExamPackages(
         existingCountRows.map((r) => [r.exam_id, Number(r.cnt || 0)])
     );
 
-    const CANDIDATE_BATCH_SIZE = 100;
+    // 160 rows * 6 columns = 960 bound parameters (safely below SQLite's 999 variable limit)
+    const CANDIDATE_BATCH_SIZE = 160;
+    let mutated = false;
 
     for (const pkg of packages) {
         const existing = existingExamMeta.get(pkg.id);
@@ -806,7 +900,28 @@ export async function upsertExamPackages(
             String(existing?.marking_mode || "MANUAL") === String(pkg.markingMode || "MANUAL") &&
             existingCount === students.length;
 
+        const nextGradedIdentsJson = JSON.stringify(pkg.gradedStudentIdentifiers || []);
         if (hashMatches) {
+            const metadataUnchanged =
+                String(existing?.status || "") === String(pkg.status || "") &&
+                String(existing?.assignment_scope || "OPEN_CAMPUS") ===
+                    String(pkg.assignmentScope || "OPEN_CAMPUS") &&
+                Boolean(existing?.is_assigned_to_me) === Boolean(pkg.isAssignedToMe) &&
+                (existing?.assigned_examiner_id || null) === (pkg.assignedExaminerId || null) &&
+                (existing?.assigned_examiner_name || null) ===
+                    (pkg.assignedExaminerName || null) &&
+                Number(existing?.graded_sheets_count || 0) === Number(pkg.gradedSheetsCount || 0) &&
+                String(existing?.graded_student_identifiers_json || "[]") ===
+                    nextGradedIdentsJson &&
+                Number(existing?.rejected_scripts_count || 0) ===
+                    Number(pkg.rejectedScriptsCount || 0) &&
+                Boolean(existing?.grading_closed) === Boolean(pkg.gradingClosed);
+
+            if (metadataUnchanged) {
+                continue;
+            }
+
+            mutated = true;
             await db.execute(
                 `UPDATE exams
                  SET status = ?, assignment_scope = ?, is_assigned_to_me = ?,
@@ -821,7 +936,7 @@ export async function upsertExamPackages(
                     pkg.assignedExaminerId || null,
                     pkg.assignedExaminerName || null,
                     pkg.gradedSheetsCount || 0,
-                    JSON.stringify(pkg.gradedStudentIdentifiers || []),
+                    nextGradedIdentsJson,
                     pkg.rejectedScriptsCount || 0,
                     pkg.gradingClosed ? 1 : 0,
                     now,
@@ -832,6 +947,7 @@ export async function upsertExamPackages(
             continue;
         }
 
+        mutated = true;
         await db.execute(
             `INSERT OR REPLACE INTO exams
             (id, school_id, exam_code, title, status, marking_mode, assignment_scope, is_assigned_to_me, assigned_examiner_id, assigned_examiner_name, session_name, term_name, duration_minutes, subject_name, subject_code, class_name, class_arm_name, total_questions, options_count, total_marks, passing_score, scoring_type, negative_mark_value, multiple_bubble_rule, unanswered_rule, answer_key_json, layout_config_json, grade_rules_json, graded_sheets_count, graded_student_identifiers_json, rejected_scripts_count, grading_closed, package_version, package_hash, signature, updated_at)
@@ -866,7 +982,7 @@ export async function upsertExamPackages(
                 JSON.stringify(pkg.layoutConfig || {}),
                 JSON.stringify(pkg.gradeRules || []),
                 pkg.gradedSheetsCount || 0,
-                JSON.stringify(pkg.gradedStudentIdentifiers || []),
+                nextGradedIdentsJson,
                 pkg.rejectedScriptsCount || 0,
                 pkg.gradingClosed ? 1 : 0,
                 pkg.packageVersion || 1,
@@ -900,47 +1016,67 @@ export async function upsertExamPackages(
         }
     }
 
-    // Remove exams no longer published/available on server for this school
-    if (keepIds.length > 0) {
-        const placeholders = keepIds.map(() => "?").join(",");
-        await db.execute(
-            `DELETE FROM exams WHERE school_id = ? AND id NOT IN (${placeholders})`,
-            [schoolId, ...keepIds]
-        );
-        await db.execute(
-            `DELETE FROM exam_candidates WHERE school_id = ? AND exam_id NOT IN (${placeholders})`,
-            [schoolId, ...keepIds]
-        );
-    } else {
-        await db.execute(`DELETE FROM exams WHERE school_id = ?`, [schoolId]);
-        await db.execute(`DELETE FROM exam_candidates WHERE school_id = ?`, [schoolId]);
+    // Only delete removed exams if any stale local exam ID exists
+    const staleIds = existingExamRows
+        .map((r) => r.id)
+        .filter((id) => !keepSet.has(id));
+    if (staleIds.length > 0) {
+        mutated = true;
+        if (keepIds.length > 0) {
+            const placeholders = keepIds.map(() => "?").join(",");
+            await Promise.all([
+                db.execute(
+                    `DELETE FROM exams WHERE school_id = ? AND id NOT IN (${placeholders})`,
+                    [schoolId, ...keepIds]
+                ),
+                db.execute(
+                    `DELETE FROM exam_candidates WHERE school_id = ? AND exam_id NOT IN (${placeholders})`,
+                    [schoolId, ...keepIds]
+                ),
+            ]);
+        } else {
+            await Promise.all([
+                db.execute(`DELETE FROM exams WHERE school_id = ?`, [schoolId]),
+                db.execute(`DELETE FROM exam_candidates WHERE school_id = ?`, [schoolId]),
+            ]);
+        }
     }
+    return mutated;
 }
 
 export async function loadExamPackages(schoolId: string): Promise<OmrExamPackage[]> {
+    const cached = examPackagesMemCache.get(schoolId);
+    if (cached) return cached;
+
     const db = await getSqliteDb();
     if (!db) {
         try {
             const { Store } = await import("@tauri-apps/plugin-store");
             const store = await Store.load("settings.json");
             const exams = await store.get<OmrExamPackage[]>(`local_exams_${schoolId}`);
-            return Array.isArray(exams) ? exams : [];
+            const resolved = Array.isArray(exams) ? exams : [];
+            examPackagesMemCache.set(schoolId, resolved);
+            return resolved;
         } catch {
             const raw = localStorage.getItem(`omr_local_exams_${schoolId}`);
-            return raw ? (JSON.parse(raw) as OmrExamPackage[]) : [];
+            const resolved = raw ? (JSON.parse(raw) as OmrExamPackage[]) : [];
+            examPackagesMemCache.set(schoolId, resolved);
+            return resolved;
         }
     }
 
     await ensureLegacyMigrationForSchool(db, schoolId);
 
-    const examRows = await db.select<Record<string, unknown>>(
-        `SELECT * FROM exams WHERE school_id = ? ORDER BY updated_at DESC`,
-        [schoolId]
-    );
-    const candRows = await db.select<Record<string, unknown>>(
-        `SELECT * FROM exam_candidates WHERE school_id = ?`,
-        [schoolId]
-    );
+    const [examRows, candRows] = await Promise.all([
+        db.select<Record<string, unknown>>(
+            `SELECT * FROM exams WHERE school_id = ? ORDER BY updated_at DESC`,
+            [schoolId]
+        ),
+        db.select<Record<string, unknown>>(
+            `SELECT * FROM exam_candidates WHERE school_id = ?`,
+            [schoolId]
+        ),
+    ]);
 
     const candsByExam = new Map<string, OmrExamPackage["students"]>();
     for (const c of candRows) {
@@ -959,7 +1095,7 @@ export async function loadExamPackages(schoolId: string): Promise<OmrExamPackage
         candsByExam.set(examId, list);
     }
 
-    return examRows.map((r) => ({
+    const mapped = examRows.map((r) => ({
         id: String(r.id),
         examCode: String(r.exam_code),
         title: String(r.title),
@@ -996,6 +1132,8 @@ export async function loadExamPackages(schoolId: string): Promise<OmrExamPackage
         signature: String(r.signature || ""),
         students: candsByExam.get(String(r.id)) || [],
     }));
+    examPackagesMemCache.set(schoolId, mapped);
+    return mapped;
 }
 
 // ============================================================================
@@ -1057,6 +1195,7 @@ export async function saveGradedSheetRecord(
         const list = await loadGradedSheets(schoolId);
         const filtered = list.filter((s) => s.id !== sheet.id);
         const updated = [sheet, ...filtered];
+        gradedSheetsMemCache.set(schoolId, updated);
         try {
             const { Store } = await import("@tauri-apps/plugin-store");
             const store = await Store.load("settings.json");
@@ -1069,12 +1208,42 @@ export async function saveGradedSheetRecord(
     }
 
     await upsertGradedSheetRow(db, schoolId, sheet);
+    const cached = gradedSheetsMemCache.get(schoolId);
+    if (cached) {
+        const updated = [sheet, ...cached.filter((s) => s.id !== sheet.id)];
+        gradedSheetsMemCache.set(schoolId, updated);
+        return updated;
+    }
     return loadGradedSheets(schoolId);
+}
+
+export async function loadPendingGradedSheets(
+    schoolId: string
+): Promise<LocalGradedSheetRecord[]> {
+    const cached = gradedSheetsMemCache.get(schoolId);
+    if (cached) {
+        return cached.filter((s) => !s.synced);
+    }
+
+    const db = await getSqliteDb();
+    if (!db) {
+        return (await loadGradedSheets(schoolId)).filter((s) => !s.synced);
+    }
+
+    await ensureLegacyMigrationForSchool(db, schoolId);
+    const rows = await db.select<Record<string, unknown>>(
+        `SELECT * FROM graded_sheets WHERE school_id = ? AND synced = 0 ORDER BY scanned_at DESC`,
+        [schoolId]
+    );
+    return rows.map(mapGradedSheetRow);
 }
 
 export async function loadGradedSheets(
     schoolId: string
 ): Promise<LocalGradedSheetRecord[]> {
+    const cached = gradedSheetsMemCache.get(schoolId);
+    if (cached) return cached;
+
     const db = await getSqliteDb();
     if (!db) {
         try {
@@ -1083,10 +1252,14 @@ export async function loadGradedSheets(
             const list = await store.get<LocalGradedSheetRecord[]>(
                 `graded_sheets_${schoolId}`
             );
-            return Array.isArray(list) ? list : [];
+            const resolved = Array.isArray(list) ? list : [];
+            gradedSheetsMemCache.set(schoolId, resolved);
+            return resolved;
         } catch {
             const raw = localStorage.getItem(`omr_graded_sheets_${schoolId}`);
-            return raw ? (JSON.parse(raw) as LocalGradedSheetRecord[]) : [];
+            const resolved = raw ? (JSON.parse(raw) as LocalGradedSheetRecord[]) : [];
+            gradedSheetsMemCache.set(schoolId, resolved);
+            return resolved;
         }
     }
 
@@ -1097,39 +1270,9 @@ export async function loadGradedSheets(
         [schoolId]
     );
 
-    return rows.map((r) => ({
-        id: String(r.id),
-        examId: String(r.exam_id),
-        examCode: String(r.exam_code),
-        examTitle: String(r.exam_title),
-        studentId: r.student_id ? String(r.student_id) : undefined,
-        studentIdentifier: String(r.student_identifier),
-        studentName: String(r.student_name),
-        sheetBarcode: r.sheet_barcode ? String(r.sheet_barcode) : undefined,
-        answers: safeJsonParse(r.answers_json, {}),
-        extractedAnswers: safeJsonParse(r.extracted_answers_json, undefined),
-        rawScore: Number(r.raw_score || 0),
-        totalMarks: Number(r.total_marks || 100),
-        maxScore: r.max_score != null ? Number(r.max_score) : undefined,
-        percentage: Number(r.percentage || 0),
-        grade: r.grade ? String(r.grade) : undefined,
-        correctCount: Number(r.correct_count || 0),
-        wrongCount: Number(r.wrong_count || 0),
-        blankCount: Number(r.blank_count || 0),
-        invalidCount: Number(r.invalid_count || 0),
-        confidence: Number(r.confidence ?? 1),
-        flaggedForReview: Boolean(r.flagged_for_review),
-        flagReasons: safeJsonParse(r.flag_reasons_json, undefined),
-        scanMetadata: safeJsonParse(r.scan_metadata_json, undefined),
-        averageConfidence: r.average_confidence != null ? Number(r.average_confidence) : undefined,
-        flaggedQuestions: safeJsonParse(r.flagged_questions_json, undefined),
-        isManualOverride: Boolean(r.is_manual_override),
-        synced: Boolean(r.synced),
-        conflictFlagged: Boolean(r.conflict_flagged),
-        syncError: r.sync_error ? String(r.sync_error) : null,
-        scannedAt: String(r.scanned_at),
-        syncedAt: r.synced_at ? String(r.synced_at) : null,
-    }));
+    const mapped = rows.map(mapGradedSheetRow);
+    gradedSheetsMemCache.set(schoolId, mapped);
+    return mapped;
 }
 
 export async function markSheetsSyncOutcome(
@@ -1142,11 +1285,33 @@ export async function markSheetsSyncOutcome(
     const db = await getSqliteDb();
     const now = new Date().toISOString();
     const conflictSet = new Set(conflictIds);
+    const syncedSet = new Set(syncedIds);
+    const failedSet = new Set(failedIds);
+
+    const cached = gradedSheetsMemCache.get(schoolId);
+    if (cached) {
+        gradedSheetsMemCache.set(
+            schoolId,
+            cached.map((s) => {
+                if (syncedSet.has(s.id)) {
+                    return {
+                        ...s,
+                        synced: true,
+                        syncedAt: now,
+                        syncError: null,
+                        conflictFlagged: conflictSet.has(s.id) || s.conflictFlagged,
+                    };
+                }
+                if (failedSet.has(s.id)) {
+                    return { ...s, syncError: errorMsg || "Sync failed" };
+                }
+                return s;
+            })
+        );
+    }
 
     if (!db) {
-        const list = await loadGradedSheets(schoolId);
-        const syncedSet = new Set(syncedIds);
-        const failedSet = new Set(failedIds);
+        const list = cached || (await loadGradedSheets(schoolId));
         const updated = list.map((s) => {
             if (syncedSet.has(s.id)) {
                 return {
@@ -1162,6 +1327,7 @@ export async function markSheetsSyncOutcome(
             }
             return s;
         });
+        gradedSheetsMemCache.set(schoolId, updated);
         try {
             const { Store } = await import("@tauri-apps/plugin-store");
             const store = await Store.load("settings.json");
@@ -1175,26 +1341,36 @@ export async function markSheetsSyncOutcome(
 
     const cleanSyncedIds = syncedIds.filter((id) => !conflictSet.has(id));
     const cleanConflictIds = syncedIds.filter((id) => conflictSet.has(id));
+    const ops: Promise<unknown>[] = [];
     if (cleanSyncedIds.length > 0) {
         const placeholders = cleanSyncedIds.map(() => "?").join(",");
-        await db.execute(
-            `UPDATE graded_sheets SET synced = 1, conflict_flagged = 0, sync_error = NULL, synced_at = ? WHERE school_id = ? AND id IN (${placeholders})`,
-            [now, schoolId, ...cleanSyncedIds]
+        ops.push(
+            db.execute(
+                `UPDATE graded_sheets SET synced = 1, conflict_flagged = 0, sync_error = NULL, synced_at = ? WHERE school_id = ? AND id IN (${placeholders})`,
+                [now, schoolId, ...cleanSyncedIds]
+            )
         );
     }
     if (cleanConflictIds.length > 0) {
         const placeholders = cleanConflictIds.map(() => "?").join(",");
-        await db.execute(
-            `UPDATE graded_sheets SET synced = 1, conflict_flagged = 1, sync_error = NULL, synced_at = ? WHERE school_id = ? AND id IN (${placeholders})`,
-            [now, schoolId, ...cleanConflictIds]
+        ops.push(
+            db.execute(
+                `UPDATE graded_sheets SET synced = 1, conflict_flagged = 1, sync_error = NULL, synced_at = ? WHERE school_id = ? AND id IN (${placeholders})`,
+                [now, schoolId, ...cleanConflictIds]
+            )
         );
     }
     if (errorMsg && failedIds.length > 0) {
         const placeholders = failedIds.map(() => "?").join(",");
-        await db.execute(
-            `UPDATE graded_sheets SET sync_error = ? WHERE school_id = ? AND id IN (${placeholders})`,
-            [errorMsg, schoolId, ...failedIds]
+        ops.push(
+            db.execute(
+                `UPDATE graded_sheets SET sync_error = ? WHERE school_id = ? AND id IN (${placeholders})`,
+                [errorMsg, schoolId, ...failedIds]
+            )
         );
+    }
+    if (ops.length > 0) {
+        await Promise.all(ops);
     }
 }
 
@@ -1202,9 +1378,11 @@ export async function deleteGradedSheetRecord(
     schoolId: string,
     sheetId: string
 ): Promise<LocalGradedSheetRecord[]> {
+    const cached = gradedSheetsMemCache.get(schoolId);
     const db = await getSqliteDb();
     if (!db) {
         const list = (await loadGradedSheets(schoolId)).filter((s) => s.id !== sheetId);
+        gradedSheetsMemCache.set(schoolId, list);
         try {
             const { Store } = await import("@tauri-apps/plugin-store");
             const store = await Store.load("settings.json");
@@ -1220,6 +1398,11 @@ export async function deleteGradedSheetRecord(
         sheetId,
         schoolId,
     ]);
+    if (cached) {
+        const updated = cached.filter((s) => s.id !== sheetId);
+        gradedSheetsMemCache.set(schoolId, updated);
+        return updated;
+    }
     return loadGradedSheets(schoolId);
 }
 
@@ -1251,6 +1434,9 @@ export interface RejectedCloudScriptRecord {
 export async function loadRejectedScripts(
     schoolId: string
 ): Promise<RejectedCloudScriptRecord[]> {
+    const cached = rejectedScriptsMemCache.get(schoolId);
+    if (cached) return cached;
+
     const db = await getSqliteDb();
     if (!db) {
         try {
@@ -1259,14 +1445,18 @@ export async function loadRejectedScripts(
             const raw = await store.get<RejectedCloudScriptRecord[]>(
                 `rejected_scripts_${schoolId}`
             );
-            return Array.isArray(raw) ? raw : [];
+            const resolved = Array.isArray(raw) ? raw : [];
+            rejectedScriptsMemCache.set(schoolId, resolved);
+            return resolved;
         } catch {
-            return safeJsonParse<RejectedCloudScriptRecord[]>(
+            const resolved = safeJsonParse<RejectedCloudScriptRecord[]>(
                 typeof localStorage !== "undefined"
                     ? localStorage.getItem(`omr_rejected_scripts_${schoolId}`)
                     : null,
                 []
             );
+            rejectedScriptsMemCache.set(schoolId, resolved);
+            return resolved;
         }
     }
 
@@ -1274,7 +1464,7 @@ export async function loadRejectedScripts(
         `SELECT * FROM rejected_scripts WHERE school_id = ? ORDER BY rejected_at DESC`,
         [schoolId]
     );
-    return rows.map((r) => ({
+    const mapped = rows.map((r) => ({
         id: String(r.id),
         examId: String(r.exam_id),
         examCode: String(r.exam_code),
@@ -1298,12 +1488,20 @@ export async function loadRejectedScripts(
         rejectedAt: String(r.rejected_at),
         syncedAt: r.synced_at ? String(r.synced_at) : undefined,
     }));
+    rejectedScriptsMemCache.set(schoolId, mapped);
+    return mapped;
 }
 
 export async function saveRejectedScripts(
     schoolId: string,
     items: RejectedCloudScriptRecord[]
 ): Promise<RejectedCloudScriptRecord[]> {
+    const existing = rejectedScriptsMemCache.get(schoolId) ?? (await loadRejectedScripts(schoolId));
+    if (areRejectedListsEqual(existing, items)) {
+        return existing;
+    }
+
+    rejectedScriptsMemCache.set(schoolId, items);
     const db = await getSqliteDb();
     if (!db) {
         try {
@@ -1368,7 +1566,7 @@ export async function saveRejectedScripts(
             values
         );
     }
-    return loadRejectedScripts(schoolId);
+    return items;
 }
 
 export async function removeRejectedScriptForCandidate(

@@ -9,7 +9,7 @@ function createPrismaClient() {
 
   if (dbUrl && !dbUrl.includes("connection_limit=")) {
     const separator = dbUrl.includes("?") ? "&" : "?";
-    dbUrl = `${dbUrl}${separator}connection_limit=7&pool_timeout=20&connect_timeout=15`;
+    dbUrl = `${dbUrl}${separator}connection_limit=10&pool_timeout=20&connect_timeout=15`;
   }
 
   return new PrismaClient({

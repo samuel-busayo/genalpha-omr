@@ -2,6 +2,7 @@ import { prisma as db } from "@/lib/db";
 import { authenticatePortalApiRequest } from "@/lib/omr-token";
 import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 import {
+    decryptPassword,
     encryptPassword,
     generateSecureTempPassword,
     hashUserPassword,
@@ -48,7 +49,16 @@ export async function GET(req: Request) {
                       (db as any).examinerProfile.findMany({
                           where: { schoolId: { in: campusIds } },
                           include: {
-                              user: { select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true } },
+                              user: {
+                                  select: {
+                                      id: true,
+                                      name: true,
+                                      email: true,
+                                      isActive: true,
+                                      encryptedPassword: true,
+                                      lastLoginAt: true,
+                                  },
+                              },
                               school: { select: { id: true, campusName: true } },
                           },
                           orderBy: { createdAt: "desc" },
@@ -89,6 +99,7 @@ export async function GET(req: Request) {
                 email: ex.user?.email || "",
                 phone: ex.phone || null,
                 isActive: ex.user?.isActive ?? true,
+                revealedPassword: decryptPassword(ex.user?.encryptedPassword) || null,
                 campusId: ex.school?.id || null,
                 campusName: ex.school?.campusName || "Main Campus",
                 lastLoginAt: ex.user?.lastLoginAt?.toISOString() || null,
@@ -192,7 +203,7 @@ export async function POST(req: Request) {
             return omrJson({ success: true, tempPassword }, { status: 201 });
         }
 
-        if (action === "reset_staff_password") {
+        if (action === "reset_staff_password" || action === "reset_password") {
             const userId = String(body?.userId || "").trim();
             const targetUser = await db.user.findFirst({
                 where: { id: userId, school: { groupId } },

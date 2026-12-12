@@ -20,7 +20,11 @@ import {
     type RegisterSchoolResult,
 } from "./lib/auth";
 import { dbSaveSession } from "./lib/db";
-import { getCachedOmrExams, syncOmrPackages, pushPendingOmrResults } from "./lib/omrSync";
+import {
+    getCachedOmrExams,
+    syncExaminerCloudBundle,
+    pushPendingOmrResults,
+} from "./lib/omrSync";
 import { ensurePortalCacheScope } from "./lib/portalCache";
 import { UpdateChecker } from "./components/UpdateChecker";
 import { initThemeListener } from "./lib/theme";
@@ -183,10 +187,14 @@ function App() {
         try {
             await Promise.all([
                 pushPendingOmrResults(loggedInUser.schoolId, loggedInUser.userId).catch(() => null),
-                syncOmrPackages(loggedInUser.schoolId, (msg: string, pct: number) => {
-                    setSyncMessage(msg);
-                    setSyncProgressPercent(pct);
-                }),
+                syncExaminerCloudBundle(
+                    loggedInUser.schoolId,
+                    loggedInUser.userId,
+                    (msg: string, pct: number) => {
+                        setSyncMessage(msg);
+                        setSyncProgressPercent(pct);
+                    }
+                ),
             ]);
             setSyncedOnLogin(true);
         } catch (e) {

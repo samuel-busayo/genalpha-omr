@@ -46,15 +46,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.1.6";
+const BUNDLED_OMR_VERSION = "0.1.7";
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 15855545,
-  "windows-exe": 6615711,
+  android: 15861109,
+  "windows-exe": 6617891,
   "windows-msi": 7999488,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.6: Duplicate & Edit Exams across classes/batches (with auto-created matching target subjects, answer key cloning, and instant OMR sheet reprint preview), tiered edit guardrails once graded scripts exist, plus seamless one-click Download & Install updates across Windows and Android.";
+  "GenAlpha OMR v0.1.7: Accelerated cloud & offline sync (SQLite WAL caching, single-request Examiner sync bundle, parallel chunked sheet uploads, lightweight session checks, and trimmed admin/director bootstrap payloads), plus full Examiner Password Reveal, Copy & Reset controls across Campus Admin and Director app views.";
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {

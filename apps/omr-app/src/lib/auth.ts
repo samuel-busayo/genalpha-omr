@@ -360,9 +360,30 @@ export async function loginExaminer(
     };
 }
 
+function isJwtTokenLocallyExpired(token: string): boolean {
+    try {
+        const parts = token.split(".");
+        if (parts.length !== 3 || !parts[1]) return true;
+        const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+        const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+        const parsed = JSON.parse(atob(padded)) as { exp?: number };
+        if (!parsed?.exp || typeof parsed.exp !== "number") return false;
+        return parsed.exp * 1000 <= Date.now() + 15_000;
+    } catch {
+        return false;
+    }
+}
+
 export async function resumeSavedAccount(
     account: SavedAccountRecord
 ): Promise<{ success: boolean; user?: AppUserSession; error?: string }> {
+    if (isJwtTokenLocallyExpired(account.token)) {
+        return {
+            success: false,
+            error: "Saved login expired. Please type your password to continue.",
+        };
+    }
+
     const user: AppUserSession = {
         id: account.userId,
         userId: account.userId,
@@ -384,7 +405,7 @@ export async function resumeSavedAccount(
 
     ensurePortalCacheScope(user.userId);
 
-    // If online, verify saved token and refresh metadata concurrently without blocking UI on metadata
+    // If online, validate token with the lightweight /api/omr/auth endpoint (1 indexed PK query)
     if (typeof navigator === "undefined" || navigator.onLine) {
         const metaPromise = fetchSchoolMetadata(account.subdomain)
             .then(async (meta) => {
@@ -400,16 +421,10 @@ export async function resumeSavedAccount(
 
         try {
             const httpFetch = getHttpClient();
-            const probeUrl =
-                user.role === "DIRECTOR"
-                    ? ENDPOINTS.portalPath("/director/overview")
-                    : user.role === "ADMIN"
-                      ? ENDPOINTS.portalPath("/admin/overview")
-                      : ENDPOINTS.portalPath("/examiner/overview");
-            const res = await httpFetch(probeUrl, {
+            const res = await httpFetch(ENDPOINTS.auth, {
                 method: "GET",
                 headers: { Authorization: `Bearer ${account.token}` },
-                connectTimeout: 6000,
+                connectTimeout: 5000,
             } as any);
             if (res.status === 401 || res.status === 403) {
                 const payload = await res.json().catch(() => ({}));

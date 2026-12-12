@@ -2,8 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
     ArrowLeft,
     Building2,
+    Check,
     CheckCircle2,
+    Copy,
+    Eye,
+    EyeOff,
     FileCheck2,
+    KeyRound,
     LayoutDashboard,
     Loader2,
     Plus,
@@ -110,6 +115,8 @@ export function DirectorDashboard({
         logoUrl: cachedSeed?.overview?.group?.logoUrl || user.schoolLogoUrl || "",
     }));
     const [savingAction, setSavingAction] = useState(false);
+    const [visibleExaminerPasswords, setVisibleExaminerPasswords] = useState<Record<string, boolean>>({});
+    const [copiedStaffKey, setCopiedStaffKey] = useState<string | null>(null);
 
     const onUserUpdatedRef = useRef(onUserUpdated);
     onUserUpdatedRef.current = onUserUpdated;
@@ -862,25 +869,100 @@ export function DirectorDashboard({
                             Examiners Across Campuses ({staffData?.examiners?.length || 0})
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                            {(staffData?.examiners || []).map((ex: any) => (
-                                <div
-                                    key={ex.id}
-                                    className="rounded-2xl bg-white border border-slate-200 p-4 space-y-1 shadow-xs"
-                                >
-                                    <div className="flex items-center justify-between gap-2">
-                                        <p className="text-xs font-black text-slate-900 truncate">
-                                            {ex.name}
+                            {(staffData?.examiners || []).map((ex: any) => {
+                                const isPwdVisible = Boolean(visibleExaminerPasswords[ex.id]);
+                                return (
+                                    <div
+                                        key={ex.id}
+                                        className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2 shadow-xs"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <p className="text-xs font-black text-slate-900 truncate">
+                                                {ex.name}
+                                            </p>
+                                            <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono font-bold">
+                                                {ex.examinerCode}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-500 truncate">{ex.email}</p>
+                                        <p className="text-[10px] font-bold text-emerald-700">
+                                            {ex.campusName}
                                         </p>
-                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono font-bold">
-                                            {ex.examinerCode}
-                                        </span>
+                                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                                            {ex.revealedPassword ? (
+                                                <div className="inline-flex items-center gap-1.5 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 font-mono font-bold text-slate-800">
+                                                    <span>
+                                                        {isPwdVisible ? ex.revealedPassword : "••••••••"}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setVisibleExaminerPasswords((p) => ({
+                                                                ...p,
+                                                                [ex.id]: !p[ex.id],
+                                                            }))
+                                                        }
+                                                        className="text-slate-500 hover:text-slate-900"
+                                                        title={isPwdVisible ? "Hide Password" : "Reveal Password"}
+                                                    >
+                                                        {isPwdVisible ? (
+                                                            <EyeOff className="h-3 w-3" />
+                                                        ) : (
+                                                            <Eye className="h-3 w-3" />
+                                                        )}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            navigator.clipboard
+                                                                ?.writeText(ex.revealedPassword)
+                                                                .catch(() => {});
+                                                            setCopiedStaffKey(ex.id);
+                                                            setTimeout(
+                                                                () =>
+                                                                    setCopiedStaffKey((prev) =>
+                                                                        prev === ex.id ? null : prev
+                                                                    ),
+                                                                2000
+                                                            );
+                                                        }}
+                                                        className="text-slate-500 hover:text-slate-900"
+                                                        title="Copy Password"
+                                                    >
+                                                        {copiedStaffKey === ex.id ? (
+                                                            <Check className="h-3 w-3 text-emerald-600" />
+                                                        ) : (
+                                                            <Copy className="h-3 w-3" />
+                                                        )}
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <span className="text-[10px] text-slate-400 italic">
+                                                    Encrypted
+                                                </span>
+                                            )}
+                                            <button
+                                                type="button"
+                                                disabled={savingAction}
+                                                onClick={() =>
+                                                    handleStaffAction(
+                                                        { action: "reset_password", userId: ex.userId },
+                                                        `Reset password for ${ex.name}.`
+                                                    ).then(() =>
+                                                        setVisibleExaminerPasswords((p) => ({
+                                                            ...p,
+                                                            [ex.id]: true,
+                                                        }))
+                                                    )
+                                                }
+                                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-50 shrink-0"
+                                            >
+                                                <KeyRound className="h-3 w-3" /> Reset Key
+                                            </button>
+                                        </div>
                                     </div>
-                                    <p className="text-[11px] text-slate-500 truncate">{ex.email}</p>
-                                    <p className="text-[10px] font-bold text-emerald-700">
-                                        {ex.campusName}
-                                    </p>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 </div>
@@ -1162,7 +1244,7 @@ export function DirectorDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.6
+                                GenAlpha OMR v0.1.7
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.

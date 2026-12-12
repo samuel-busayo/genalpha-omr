@@ -43,6 +43,7 @@ vi.mock("../db", async (importOriginal) => {
         upsertExamPackages: mockUpsertExamPackages,
         loadExamPackages: mockLoadExamPackages,
         loadGradedSheets: mockLoadGradedSheets,
+        loadPendingGradedSheets: mockLoadGradedSheets,
         markSheetsSyncOutcome: mockMarkSheetsSyncOutcome,
         saveGradedSheetRecord: mockSaveGradedSheetRecord,
         loadRejectedScripts: mockLoadRejectedScripts,
@@ -56,6 +57,7 @@ import {
     fetchCloudExaminerState,
     pushPendingOmrResults,
     recordOfflineGradedSheet,
+    syncExaminerCloudBundle,
     syncOmrPackages,
 } from "../omrSync";
 
@@ -352,6 +354,90 @@ describe("syncOmrPackages", () => {
         expect(exams[0]?.isAssignedToMe).toBe(true);
         expect(exams[0]?.answerKey).toEqual({ "1": ["A"] });
         expect(exams[0]?.students).toHaveLength(1);
+    });
+
+    it("fetches delta exams, cloud packages, rejected items, and summary in one consolidated syncExaminerCloudBundle request", async () => {
+        mockLoadExamPackages.mockResolvedValueOnce([SAMPLE_PUBLISHED_EXAM]);
+        mockLoadRejectedScripts.mockResolvedValueOnce([]);
+        mockSaveRejectedScripts.mockResolvedValueOnce([]);
+        mockFetch.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                exams: [{ ...SAMPLE_PUBLISHED_EXAM, unchanged: true, gradedSheetsCount: 7 }],
+                cloudPackages: [
+                    {
+                        id: "pkg_10",
+                        examId: "exam_001",
+                        examTitle: "Midterm Mathematics",
+                        examCode: "OMR-2026-1001",
+                        totalSheets: 10,
+                        processedSheets: 7,
+                        conflictsCount: 0,
+                        status: "completed",
+                        uploadedAt: "2026-12-12T10:00:00.000Z",
+                    },
+                ],
+                rejectedItems: [],
+                portalSummary: {
+                    publishedExams: 1,
+                    assignedToMe: 1,
+                    totalGraded: 7,
+                    openConflicts: 0,
+                },
+            }),
+        });
+
+        const bundle = await syncExaminerCloudBundle("sch_1", "usr_1");
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(String(mockFetch.mock.calls[0]?.[0] || "")).toContain("includeState=1");
+        expect(bundle.exams[0]?.gradedSheetsCount).toBe(7);
+        expect(bundle.packages).toHaveLength(1);
+        expect(bundle.portalSummary.totalGraded).toBe(7);
+    });
+
+    it("uploads >50 pending sheets across parallel batches cleanly", async () => {
+        const pendingSheets = Array.from({ length: 65 }, (_, idx) => ({
+            id: `sheet_${idx + 1}`,
+            examId: "exam_001",
+            examCode: "OMR-2026-1001",
+            examTitle: "Midterm Mathematics",
+            studentId: `stu_${idx + 1}`,
+            studentIdentifier: `ADM${String(idx + 1).padStart(3, "0")}`,
+            studentName: `Student ${idx + 1}`,
+            answers: { "1": ["A"] },
+            rawScore: 10,
+            totalMarks: 20,
+            percentage: 50,
+            correctCount: 1,
+            wrongCount: 0,
+            blankCount: 0,
+            invalidCount: 0,
+            confidence: 0.99,
+            flaggedForReview: false,
+            synced: false,
+            scannedAt: "2026-12-12T09:00:00.000Z",
+        }));
+        mockLoadGradedSheets.mockResolvedValueOnce(pendingSheets);
+        mockMarkSheetsSyncOutcome.mockResolvedValue(undefined);
+        mockFetch.mockImplementation(async (_url: string, init: any) => {
+            const parsed = JSON.parse(String(init?.body || "{}"));
+            return {
+                ok: true,
+                status: 201,
+                json: async () => ({
+                    success: true,
+                    batchId: parsed.batchId,
+                    ingestedCount: parsed.items.length,
+                    conflictsCount: 0,
+                }),
+            };
+        });
+
+        const outcome = await pushPendingOmrResults("sch_1", "exm_1");
+        expect(outcome.syncedCount).toBe(65);
+        expect(outcome.failedCount).toBe(0);
+        expect(mockFetch).toHaveBeenCalledTimes(2);
     });
 });
 

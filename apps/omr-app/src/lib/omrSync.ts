@@ -7,6 +7,7 @@ import {
     deleteGradedSheetRecord,
     loadExamPackages,
     loadGradedSheets,
+    loadPendingGradedSheets,
     loadRejectedScripts,
     markSheetsSyncOutcome,
     removeRejectedScriptForCandidate,
@@ -39,9 +40,26 @@ export interface CloudHistoryPackageSummary {
     uploadedAt: string;
 }
 
-const SYNC_CHUNK_SIZE = 25;
+export interface ExaminerPortalSummary {
+    publishedExams: number;
+    assignedToMe: number;
+    totalGraded: number;
+    openConflicts: number;
+}
+
+export interface ExaminerSyncBundle {
+    exams: OmrExamPackage[];
+    packages: CloudHistoryPackageSummary[];
+    rejectedItems: RejectedCloudScriptRecord[];
+    portalSummary: ExaminerPortalSummary;
+}
+
+const SYNC_CHUNK_SIZE = 50;
+const MAX_PARALLEL_UPLOAD_CHUNKS = 3;
 const inFlightPackageSync = new Map<string, Promise<OmrExamPackage[]>>();
+const inFlightBundleSync = new Map<string, Promise<ExaminerSyncBundle>>();
 const inFlightPendingPush = new Map<string, Promise<SyncPushOutcome>>();
+const lastBundleBySchool = new Map<string, Omit<ExaminerSyncBundle, "exams">>();
 
 async function buildAuthHeaders(): Promise<{ headers: Record<string, string>; hasToken: boolean }> {
     const auth = await getStoredAuth();
@@ -98,9 +116,42 @@ export async function getCachedOmrExams(schoolId: string): Promise<OmrExamPackag
     return loadExamPackages(schoolId);
 }
 
+export function getCachedExaminerBundleState(
+    schoolId: string
+): Omit<ExaminerSyncBundle, "exams"> | null {
+    return lastBundleBySchool.get(schoolId) || null;
+}
+
+function buildPortalSummaryFallback(exams: OmrExamPackage[], openConflicts = 0): ExaminerPortalSummary {
+    return {
+        publishedExams: exams.length,
+        assignedToMe: exams.filter((e) => e.isAssignedToMe).length,
+        totalGraded: exams.reduce((sum, e) => sum + Number(e.gradedSheetsCount || 0), 0),
+        openConflicts,
+    };
+}
+
+async function filterActiveRejectedItems(
+    schoolId: string,
+    rejectedItems: RejectedCloudScriptRecord[]
+): Promise<RejectedCloudScriptRecord[]> {
+    if (rejectedItems.length === 0) return [];
+    const localPending = await loadPendingGradedSheets(schoolId);
+    if (localPending.length === 0) return rejectedItems;
+    return rejectedItems.filter((rej) => {
+        const rIdent = rej.studentIdentifier.trim().toLowerCase();
+        const rBc = (rej.sheetBarcode || "").trim().toUpperCase();
+        return !localPending.some(
+            (p) =>
+                p.examId === rej.examId &&
+                (p.studentIdentifier.trim().toLowerCase() === rIdent ||
+                    (rBc && (p.sheetBarcode || "").trim().toUpperCase() === rBc))
+        );
+    });
+}
+
 /**
- * Downloads published exams (.omrpkg packages + candidate sheets) using signed Bearer auth
- * with delta package-hash negotiation so unchanged exams skip heavy roster/manifest transfer.
+ * Downloads published published/delta exam packages only (kept for backward-compatible callers).
  */
 export async function syncOmrPackages(
     schoolId: string,
@@ -109,17 +160,41 @@ export async function syncOmrPackages(
     const existingFlight = inFlightPackageSync.get(schoolId);
     if (existingFlight) return existingFlight;
 
-    const promise = performSyncOmrPackages(schoolId, onProgress).finally(() => {
-        inFlightPackageSync.delete(schoolId);
-    });
+    const promise = performSyncExaminerBundle(schoolId, null, false, onProgress)
+        .then((bundle) => bundle.exams)
+        .finally(() => {
+            inFlightPackageSync.delete(schoolId);
+        });
     inFlightPackageSync.set(schoolId, promise);
     return promise;
 }
 
-async function performSyncOmrPackages(
+/**
+ * Consolidated single-roundtrip sync for Examiners: fetches delta exam packages,
+ * cloud upload history, admin-rejected scripts, and summary metrics in ONE request.
+ */
+export async function syncExaminerCloudBundle(
     schoolId: string,
+    examinerId: string,
     onProgress?: (msg: string, progressPercent: number) => void
-): Promise<OmrExamPackage[]> {
+): Promise<ExaminerSyncBundle> {
+    const flightKey = `${schoolId}:${examinerId}`;
+    const existingFlight = inFlightBundleSync.get(flightKey);
+    if (existingFlight) return existingFlight;
+
+    const promise = performSyncExaminerBundle(schoolId, examinerId, true, onProgress).finally(() => {
+        inFlightBundleSync.delete(flightKey);
+    });
+    inFlightBundleSync.set(flightKey, promise);
+    return promise;
+}
+
+async function performSyncExaminerBundle(
+    schoolId: string,
+    examinerId: string | null,
+    includeState: boolean,
+    onProgress?: (msg: string, progressPercent: number) => void
+): Promise<ExaminerSyncBundle> {
     const [{ headers, hasToken }, cachedExams] = await Promise.all([
         buildAuthHeaders(),
         loadExamPackages(schoolId).catch(() => [] as OmrExamPackage[]),
@@ -142,11 +217,11 @@ async function performSyncOmrPackages(
         ...(knownHeader ? { "X-OMR-Known-Packages": knownHeader } : {}),
     };
 
-    const appendCompactFlag = (baseUrl: string) =>
-        `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}compact=1`;
+    const appendQueryFlags = (baseUrl: string) =>
+        `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}compact=1${includeState ? "&includeState=1" : ""}`;
     const urls = deduplicateEndpointUrls([
-        appendCompactFlag(ENDPOINTS.exams(schoolId)),
-        appendCompactFlag(ENDPOINTS.examsFallback(schoolId)),
+        appendQueryFlags(ENDPOINTS.exams(schoolId)),
+        appendQueryFlags(ENDPOINTS.examsFallback(schoolId)),
     ]);
     let lastError: string | null = null;
 
@@ -244,12 +319,57 @@ async function performSyncOmrPackages(
                 );
             }
 
-            await upsertExamPackages(schoolId, verifiedPackages);
-            appendLocalAuditLog(schoolId, null, "SYNC_OMR_PACKAGES", {
-                count: verifiedPackages.length,
-            }).catch(() => { });
+            const didMutate = await upsertExamPackages(schoolId, verifiedPackages);
+            if (didMutate) {
+                appendLocalAuditLog(schoolId, null, "SYNC_OMR_PACKAGES", {
+                    count: verifiedPackages.length,
+                }).catch(() => { });
+            }
+
+            let cloudPackages: CloudHistoryPackageSummary[] = [];
+            let rejectedItems: RejectedCloudScriptRecord[] = [];
+            let portalSummary: ExaminerPortalSummary = buildPortalSummaryFallback(verifiedPackages);
+
+            if (includeState) {
+                const hasEmbeddedState =
+                    !Array.isArray(data) &&
+                    (Array.isArray(data?.cloudPackages) || Array.isArray(data?.rejectedItems));
+
+                if (hasEmbeddedState) {
+                    cloudPackages = Array.isArray(data.cloudPackages) ? data.cloudPackages : [];
+                    const rawRej: RejectedCloudScriptRecord[] = Array.isArray(data.rejectedItems)
+                        ? data.rejectedItems
+                        : [];
+                    rejectedItems = await filterActiveRejectedItems(schoolId, rawRej);
+                    await saveRejectedScripts(schoolId, rejectedItems);
+                    if (data?.portalSummary) {
+                        portalSummary = {
+                            publishedExams: Number(data.portalSummary.publishedExams || 0),
+                            assignedToMe: Number(data.portalSummary.assignedToMe || 0),
+                            totalGraded: Number(data.portalSummary.totalGraded || 0),
+                            openConflicts: Number(data.portalSummary.openConflicts || 0),
+                        };
+                    }
+                } else if (examinerId) {
+                    const fallbackState = await fetchCloudExaminerState(schoolId, examinerId);
+                    cloudPackages = fallbackState.packages;
+                    rejectedItems = fallbackState.rejectedItems;
+                }
+
+                lastBundleBySchool.set(schoolId, {
+                    packages: cloudPackages,
+                    rejectedItems,
+                    portalSummary,
+                });
+            }
+
             onProgress?.("All set!", 100);
-            return verifiedPackages;
+            return {
+                exams: verifiedPackages,
+                packages: cloudPackages,
+                rejectedItems,
+                portalSummary,
+            };
         } catch (err: any) {
             const msg = String(err?.message || "");
             if (msg.startsWith("AUTH_") || msg.startsWith("SYNC_PACKAGE_INVALID:")) {
@@ -260,7 +380,19 @@ async function performSyncOmrPackages(
         }
     }
 
-    if (cachedExams.length > 0) return cachedExams;
+    if (cachedExams.length > 0) {
+        const cachedRejected = includeState
+            ? await loadRejectedScripts(schoolId).catch(() => [])
+            : [];
+        return {
+            exams: cachedExams,
+            packages: lastBundleBySchool.get(schoolId)?.packages || [],
+            rejectedItems: cachedRejected,
+            portalSummary:
+                lastBundleBySchool.get(schoolId)?.portalSummary ||
+                buildPortalSummaryFallback(cachedExams),
+        };
+    }
     throw new Error(lastError || "Could not download exams right now. Please check your internet connection.");
 }
 
@@ -319,8 +451,8 @@ async function performPushPendingOmrResults(
     schoolId: string,
     examinerId: string
 ): Promise<SyncPushOutcome> {
-    const allSheets = await getLocalGradedSheets(schoolId);
-    const pending = allSheets.filter((s) => !s.synced);
+    const pendingRows = await loadPendingGradedSheets(schoolId);
+    const pending = pendingRows.filter((s) => !s.synced);
     if (pending.length === 0) {
         return { syncedCount: 0, conflictsCount: 0, failedCount: 0 };
     }
@@ -343,6 +475,13 @@ async function performPushPendingOmrResults(
         groupedByExam.set(sheet.examId, list);
     }
 
+    const chunks: Array<{ examId: string; items: LocalGradedSheetRecord[] }> = [];
+    for (const [examId, examSheets] of groupedByExam.entries()) {
+        for (let offset = 0; offset < examSheets.length; offset += SYNC_CHUNK_SIZE) {
+            chunks.push({ examId, items: examSheets.slice(offset, offset + SYNC_CHUNK_SIZE) });
+        }
+    }
+
     const urls = deduplicateEndpointUrls([
         ENDPOINTS.resultsIngest,
         ENDPOINTS.resultsIngestFallback,
@@ -351,96 +490,120 @@ async function performPushPendingOmrResults(
     let totalConflicts = 0;
     let totalFailed = 0;
     let lastError: string | undefined;
+    let authFailure: SyncPushOutcome | null = null;
+    let nextChunkIdx = 0;
 
-    for (const [examId, examSheets] of groupedByExam.entries()) {
-        for (let offset = 0; offset < examSheets.length; offset += SYNC_CHUNK_SIZE) {
-            const chunk = examSheets.slice(offset, offset + SYNC_CHUNK_SIZE);
-            const chunkIds = chunk.map((s) => s.id);
-            const batchId = `batch_${examId}_${chunk[0]!.id}_${chunk.length}`;
-            let chunkUploaded = false;
+    const uploadSingleChunk = async (
+        examId: string,
+        chunk: LocalGradedSheetRecord[]
+    ): Promise<void> => {
+        const chunkIds = chunk.map((s) => s.id);
+        const batchId = `batch_${examId}_${chunk[0]!.id}_${chunk.length}`;
+        let chunkUploaded = false;
 
-            for (let i = 0; i < urls.length; i++) {
-                try {
-                    const res = await fetch(urls[i]!, {
-                        method: "POST",
-                        headers,
-                        body: JSON.stringify({
-                            batchId,
-                            examId,
-                            schoolId,
-                            examinerId,
-                            deviceId: "GENALPHA-OMR-APP",
-                            items: chunk.map((s) => ({
-                                studentId: s.studentId,
-                                studentIdentifier: s.studentIdentifier,
-                                sheetBarcode: s.sheetBarcode,
-                                answers: s.answers,
-                                extractedAnswers: s.extractedAnswers || s.answers,
-                                rawScore: s.rawScore,
-                                totalMarks: s.totalMarks ?? s.maxScore,
-                                maxScore: s.maxScore ?? s.totalMarks,
-                                percentage: s.percentage,
-                                grade: s.grade,
-                                correctCount: s.correctCount,
-                                wrongCount: s.wrongCount,
-                                blankCount: s.blankCount,
-                                invalidCount: s.invalidCount,
-                                confidence: s.confidence ?? s.averageConfidence ?? 1,
-                                flaggedForReview: Boolean(s.flaggedForReview),
-                                isFlagged: Boolean(s.flaggedForReview),
-                                flagReasons: s.flagReasons || [],
-                                scanMetadata: s.scanMetadata || {},
-                                scannedAt: s.scannedAt,
-                            })),
-                        }),
-                        connectTimeout: 25000,
-                    } as any);
+        for (let i = 0; i < urls.length; i++) {
+            if (authFailure) return;
+            try {
+                const res = await fetch(urls[i]!, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        batchId,
+                        examId,
+                        schoolId,
+                        examinerId,
+                        deviceId: "GENALPHA-OMR-APP",
+                        items: chunk.map((s) => ({
+                            studentId: s.studentId,
+                            studentIdentifier: s.studentIdentifier,
+                            sheetBarcode: s.sheetBarcode,
+                            answers: s.answers,
+                            extractedAnswers: s.extractedAnswers || s.answers,
+                            rawScore: s.rawScore,
+                            totalMarks: s.totalMarks ?? s.maxScore,
+                            maxScore: s.maxScore ?? s.totalMarks,
+                            percentage: s.percentage,
+                            grade: s.grade,
+                            correctCount: s.correctCount,
+                            wrongCount: s.wrongCount,
+                            blankCount: s.blankCount,
+                            invalidCount: s.invalidCount,
+                            confidence: s.confidence ?? s.averageConfidence ?? 1,
+                            flaggedForReview: Boolean(s.flaggedForReview),
+                            isFlagged: Boolean(s.flaggedForReview),
+                            flagReasons: s.flagReasons || [],
+                            scanMetadata: s.scanMetadata || {},
+                            scannedAt: s.scannedAt,
+                        })),
+                    }),
+                    connectTimeout: 25000,
+                } as any);
 
-                    if (res.status === 401 || res.status === 403) {
-                        const errData = await res.json().catch(() => ({}));
-                        return {
-                            syncedCount: totalSynced,
-                            conflictsCount: totalConflicts,
-                            failedCount: pending.length - totalSynced,
-                            requiresReauth: true,
-                            errorMessage:
-                                errData.error ||
-                                "Your session has expired. Please sign in again to continue uploading.",
-                        };
-                    }
-
-                    if (!res.ok) {
-                        const errData = await res.json().catch(() => ({}));
-                        lastError = errData.error || `HTTP ${res.status}`;
-                        continue;
-                    }
-
-                    const data = await res.json();
-                    const conflictsCount = Number(data.conflictsCount || 0);
-                    totalConflicts += conflictsCount;
-                    totalSynced += chunk.length;
-
-                    const conflictSheetIds =
-                        conflictsCount > 0 ? chunkIds : [];
-                    await markSheetsSyncOutcome(schoolId, chunkIds, conflictSheetIds);
-                    chunkUploaded = true;
-                    break;
-                } catch (err: any) {
-                    lastError = err?.message || "Network unreachable";
+                if (res.status === 401 || res.status === 403) {
+                    const errData = await res.json().catch(() => ({}));
+                    authFailure = {
+                        syncedCount: totalSynced,
+                        conflictsCount: totalConflicts,
+                        failedCount: pending.length - totalSynced,
+                        requiresReauth: true,
+                        errorMessage:
+                            errData.error ||
+                            "Your session has expired. Please sign in again to continue uploading.",
+                    };
+                    return;
                 }
-            }
 
-            if (!chunkUploaded) {
-                totalFailed += chunk.length;
-                await markSheetsSyncOutcome(
-                    schoolId,
-                    [],
-                    [],
-                    lastError || "Upload timed out offline",
-                    chunkIds
-                );
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    lastError = errData.error || `HTTP ${res.status}`;
+                    continue;
+                }
+
+                const data = await res.json();
+                const conflictsCount = Number(data.conflictsCount || 0);
+                totalConflicts += conflictsCount;
+                totalSynced += chunk.length;
+
+                const conflictSheetIds = conflictsCount > 0 ? chunkIds : [];
+                await markSheetsSyncOutcome(schoolId, chunkIds, conflictSheetIds);
+                chunkUploaded = true;
+                break;
+            } catch (err: any) {
+                lastError = err?.message || "Network unreachable";
             }
         }
+
+        if (!chunkUploaded && !authFailure) {
+            totalFailed += chunk.length;
+            await markSheetsSyncOutcome(
+                schoolId,
+                [],
+                [],
+                lastError || "Upload timed out offline",
+                chunkIds
+            );
+        }
+    };
+
+    const workerCount = Math.min(MAX_PARALLEL_UPLOAD_CHUNKS, chunks.length);
+    await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+            while (!authFailure) {
+                const idx = nextChunkIdx++;
+                if (idx >= chunks.length) break;
+                const entry = chunks[idx]!;
+                await uploadSingleChunk(entry.examId, entry.items);
+            }
+        })
+    );
+
+    if (authFailure) {
+        return {
+            ...(authFailure as SyncPushOutcome),
+            syncedCount: totalSynced,
+            conflictsCount: totalConflicts,
+            failedCount: pending.length - totalSynced,
+        };
     }
 
     return {
@@ -466,9 +629,11 @@ export async function fetchCloudExaminerState(
         return { packages: [], rejectedItems: await loadRejectedScripts(schoolId) };
     }
 
+    const withSummaryFlag = (baseUrl: string) =>
+        `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}summaryOnly=1`;
     const urls = deduplicateEndpointUrls([
-        ENDPOINTS.examinerHistory(examinerId, schoolId),
-        ENDPOINTS.examinerHistoryFallback(examinerId, schoolId),
+        withSummaryFlag(ENDPOINTS.examinerHistory(examinerId, schoolId)),
+        withSummaryFlag(ENDPOINTS.examinerHistoryFallback(examinerId, schoolId)),
     ]);
 
     for (const url of urls) {
@@ -489,18 +654,7 @@ export async function fetchCloudExaminerState(
                 ? data.rejectedItems
                 : [];
 
-            // Do not restore a rejected script that already has a newer local unsynced regrade queued
-            const localPending = (await loadGradedSheets(schoolId)).filter((s) => !s.synced);
-            const activeRejected = rejectedItems.filter((rej) => {
-                const rIdent = rej.studentIdentifier.trim().toLowerCase();
-                const rBc = (rej.sheetBarcode || "").trim().toUpperCase();
-                return !localPending.some(
-                    (p) =>
-                        p.examId === rej.examId &&
-                        (p.studentIdentifier.trim().toLowerCase() === rIdent ||
-                            (rBc && (p.sheetBarcode || "").trim().toUpperCase() === rBc))
-                );
-            });
+            const activeRejected = await filterActiveRejectedItems(schoolId, rejectedItems);
 
             await saveRejectedScripts(schoolId, activeRejected);
             return { packages, rejectedItems: activeRejected };

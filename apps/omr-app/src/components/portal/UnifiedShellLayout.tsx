@@ -336,7 +336,7 @@ export function UnifiedShellLayout({
                     <button
                         type="button"
                         onClick={() => triggerAppUpdateCheck()}
-                        title={sidebarCollapsed ? "Check for Updates (v0.1.6)" : undefined}
+                        title={sidebarCollapsed ? "Check for Updates (v0.1.7)" : undefined}
                         style={{ color: sidebarMutedInk }}
                         className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "justify-between px-3"
                             } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
@@ -346,7 +346,7 @@ export function UnifiedShellLayout({
                             {!sidebarCollapsed && <span className="truncate">Check Updates</span>}
                         </span>
                         {!sidebarCollapsed && (
-                            <span className="text-[10px] font-black opacity-80">v0.1.6</span>
+                            <span className="text-[10px] font-black opacity-80">v0.1.7</span>
                         )}
                     </button>
 
@@ -443,11 +443,11 @@ export function UnifiedShellLayout({
                         <button
                             type="button"
                             onClick={() => triggerAppUpdateCheck()}
-                            title="Check for App Updates (v0.1.6)"
+                            title="Check for App Updates (v0.1.7)"
                             className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2 sm:px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-slate-600 transition shrink-0"
                         >
                             <Download className="h-3 w-3 text-primary" />
-                            <span>v0.1.6</span>
+                            <span>v0.1.7</span>
                         </button>
 
                         <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-4">
@@ -606,7 +606,7 @@ export function UnifiedShellLayout({
                                 <Download className="h-[18px] w-[18px]" />
                                 <span>Check Updates</span>
                             </span>
-                            <span className="text-[10px] font-black opacity-80">v0.1.6</span>
+                            <span className="text-[10px] font-black opacity-80">v0.1.7</span>
                         </button>
                         <button
                             type="button"

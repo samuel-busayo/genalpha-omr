@@ -38,7 +38,6 @@ export async function GET(req: Request) {
                             passingScore: true,
                             scoringType: true,
                             multipleBubbleRule: true,
-                            answerKey: true,
                             subject: { select: { name: true } },
                             class: { select: { name: true } },
                         },
@@ -81,14 +80,23 @@ export async function GET(req: Request) {
                     title: true,
                     examCode: true,
                     status: true,
+                    answerKey: true,
                     subject: { select: { name: true } },
                     class: { select: { name: true } },
                 },
             }),
         ]);
 
+        const answerKeysByExam: Record<string, unknown> = {};
+        const slimExams = exams.map((e: any) => {
+            answerKeysByExam[e.id] = e.answerKey || {};
+            const { answerKey: _dropKey, ...rest } = e;
+            return rest;
+        });
+
         return omrJson({
             success: true,
+            answerKeysByExam,
             resultItems: resultItems.map((ri: any) => ({
                 id: ri.id,
                 examId: ri.examId,
@@ -103,7 +111,6 @@ export async function GET(req: Request) {
                 passingScore: ri.exam?.passingScore || 50,
                 scoringType: ri.exam?.scoringType || "EXACT_MATCH",
                 multipleBubbleRule: ri.exam?.multipleBubbleRule || "INVALIDATE",
-                answerKey: ri.exam?.answerKey || {},
                 answers: ri.answers || {},
                 correctCount: ri.correctCount,
                 wrongCount: ri.wrongCount,
@@ -149,7 +156,7 @@ export async function GET(req: Request) {
                 status: rp.status,
                 syncedAt: rp.syncedAt.toISOString(),
             })),
-            exams,
+            exams: slimExams,
         });
     } catch (error) {
         console.error("[Admin Results GET] Error:", error);

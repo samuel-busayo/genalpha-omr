@@ -35,7 +35,6 @@ import {
 } from "lucide-react";
 import { Examiner } from "../lib/auth";
 import { generateOmrSheetPdfBlob } from "../lib/omrPdfExport";
-import { portalFetch } from "../lib/portalApi";
 import { InAppDocumentViewer, type InAppPdfPreviewPayload } from "./InAppDocumentViewer";
 import { getAppRuntimeInfo } from "../lib/runtimePlatform";
 import { filterImageFileList, filterImageFilesFromDrop } from "../lib/cameraDevices";
@@ -47,18 +46,20 @@ import {
 } from "../lib/theme";
 import {
     CloudHistoryPackageSummary,
+    ExaminerPortalSummary,
     LocalGradedSheetRecord,
     RejectedCloudScriptRecord,
+    completeExamGradingOnServer,
     deleteLocalGradedSheet,
-    fetchCloudExaminerState,
+    getCachedExaminerBundleState,
     getCachedOmrExams,
     getLocalGradedSheets,
     getLocalRejectedScripts,
     pushPendingOmrResults,
     recordOfflineGradedSheet,
+    syncExaminerCloudBundle,
     syncOmrPackages,
 } from "../lib/omrSync";
-import { completeExamGradingOnServer } from "../lib/omrSync";
 import { OmrExamPackage, gradeCandidateOmrSheet } from "../lib/omr/ScoringEngine";
 import type { ExpectedExamHint, ProcessedOmrSheetResult } from "../lib/omr/OmrVisionPipeline";
 import {
@@ -135,18 +136,14 @@ export function Dashboard({
         typeof navigator !== "undefined" ? navigator.onLine : true
     );
     const [isSyncing, setIsSyncing] = useState(false);
+    const isSyncingRef = useRef(false);
     const [bannerMsg, setBannerMsg] = useState<{
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.1.6");
+    const [runtimeVersion, setRuntimeVersion] = useState("0.1.7");
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-    const [portalSummary, setPortalSummary] = useState<{
-        publishedExams: number;
-        assignedToMe: number;
-        totalGraded: number;
-        openConflicts: number;
-    } | null>(null);
+    const [portalSummary, setPortalSummary] = useState<ExaminerPortalSummary | null>(null);
     const [pdfPreview, setPdfPreview] = useState<InAppPdfPreviewPayload | null>(null);
     const [runtimePlatform, setRuntimePlatform] = useState<string>(() =>
         typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
@@ -212,9 +209,16 @@ export function Dashboard({
             getLocalGradedSheets(examiner.schoolId),
             getLocalRejectedScripts(examiner.schoolId),
         ]);
+        const cachedBundle = getCachedExaminerBundleState(examiner.schoolId);
         setExams(cachedExams);
         setSheets(localSheets);
-        setRejectedSheets(localRejected);
+        setRejectedSheets(
+            cachedBundle?.rejectedItems.length ? cachedBundle.rejectedItems : localRejected
+        );
+        if (cachedBundle) {
+            setCloudHistory(cachedBundle.packages);
+            setPortalSummary(cachedBundle.portalSummary);
+        }
         prevRejectedIdsRef.current = new Set(localRejected.map((r) => r.id));
     }, [examiner.schoolId]);
 
@@ -236,7 +240,8 @@ export function Dashboard({
     }, []);
 
     const handleSyncCloud = useCallback(async () => {
-        if (isSyncing) return;
+        if (isSyncingRef.current) return;
+        isSyncingRef.current = true;
         setIsSyncing(true);
         setBannerMsg({
             text: "Updating exams and uploading saved scores...",
@@ -252,33 +257,23 @@ export function Dashboard({
                 });
             }
 
-            // Fetch exam delta packages, cloud examiner state, and portal summary in parallel (1 RTT instead of 3!)
-            const [freshExams, cloudState, exOverview] = await Promise.all([
-                syncOmrPackages(examiner.schoolId),
-                fetchCloudExaminerState(examiner.schoolId, examiner.userId),
-                portalFetch<any>("/examiner/overview", { campusId: examiner.schoolId }).catch(() => null),
-            ]);
+            // Single consolidated round-trip: delta exam packages + cloud history + rejected items + summary
+            const bundle = await syncExaminerCloudBundle(examiner.schoolId, examiner.userId);
+            const freshExams = bundle.exams;
             setExams(freshExams);
             setSelectedExam((prev) =>
                 prev ? freshExams.find((e) => e.id === prev.id) || null : null
             );
             const updatedSheets = await getLocalGradedSheets(examiner.schoolId);
             setSheets(updatedSheets);
-            setCloudHistory(cloudState.packages);
-            setRejectedSheets(cloudState.rejectedItems);
-            if (exOverview?.summary) {
-                setPortalSummary({
-                    publishedExams: exOverview.summary.publishedExams || 0,
-                    assignedToMe: exOverview.summary.assignedToMe || 0,
-                    totalGraded: exOverview.summary.totalGraded || 0,
-                    openConflicts: exOverview.summary.openConflicts || 0,
-                });
-            }
+            setCloudHistory(bundle.packages);
+            setRejectedSheets(bundle.rejectedItems);
+            setPortalSummary(bundle.portalSummary);
 
-            const newlyRejected = cloudState.rejectedItems.filter(
+            const newlyRejected = bundle.rejectedItems.filter(
                 (r) => !prevRejectedIdsRef.current.has(r.id)
             ).length;
-            prevRejectedIdsRef.current = new Set(cloudState.rejectedItems.map((r) => r.id));
+            prevRejectedIdsRef.current = new Set(bundle.rejectedItems.map((r) => r.id));
             if (newlyRejected > 0) {
                 setRejectedAlertCount(newlyRejected);
                 playRejectionChime();
@@ -288,9 +283,9 @@ export function Dashboard({
                 const parts: string[] = [`${freshExams.length} exam(s) ready`];
                 if (pushRes.syncedCount > 0) parts.push(`${pushRes.syncedCount} sheet(s) uploaded`);
                 if (pushRes.conflictsCount > 0) parts.push(`${pushRes.conflictsCount} duplicate warning(s)`);
-                if (cloudState.rejectedItems.length > 0) {
+                if (bundle.rejectedItems.length > 0) {
                     parts.push(
-                        `${cloudState.rejectedItems.length} sheet(s) need re-scanning`
+                        `${bundle.rejectedItems.length} sheet(s) need re-scanning`
                     );
                 }
                 if (pushRes.failedCount > 0) {
@@ -303,7 +298,7 @@ export function Dashboard({
                     tone:
                         pushRes.failedCount > 0
                             ? "error"
-                            : pushRes.conflictsCount > 0 || cloudState.rejectedItems.length > 0
+                            : pushRes.conflictsCount > 0 || bundle.rejectedItems.length > 0
                                 ? "warn"
                                 : "success",
                 });
@@ -342,9 +337,10 @@ export function Dashboard({
                 });
             }
         } finally {
+            isSyncingRef.current = false;
             setIsSyncing(false);
         }
-    }, [examiner.schoolId, examiner.userId, isSyncing]);
+    }, [examiner.schoolId, examiner.userId]);
 
     // Auto-sync published packages on mount when resuming an existing session online
     useEffect(() => {
@@ -461,7 +457,7 @@ export function Dashboard({
     };
 
     const handleFinishExamGrading = async (exam: OmrExamPackage) => {
-        if (isSyncing) return;
+        if (isSyncingRef.current) return;
         const lifecycle = examLifecycleByExam.get(exam.id);
         if (lifecycle && lifecycle.rejectedRemaining > 0) {
             setBannerMsg({
@@ -478,6 +474,7 @@ export function Dashboard({
             return;
         }
 
+        isSyncingRef.current = true;
         setIsSyncing(true);
         try {
             if ((lifecycle?.pendingUploadCount || 0) > 0) {
@@ -502,25 +499,16 @@ export function Dashboard({
                 return;
             }
 
-            const freshExams = await syncOmrPackages(examiner.schoolId);
-            setExams(freshExams);
-            const [updatedSheets, cloudState, exOverview] = await Promise.all([
+            const [bundle, updatedSheets] = await Promise.all([
+                syncExaminerCloudBundle(examiner.schoolId, examiner.userId),
                 getLocalGradedSheets(examiner.schoolId),
-                fetchCloudExaminerState(examiner.schoolId, examiner.userId),
-                portalFetch<any>("/examiner/overview", { campusId: examiner.schoolId }).catch(() => null),
             ]);
+            setExams(bundle.exams);
             setSheets(updatedSheets);
-            setCloudHistory(cloudState.packages);
-            setRejectedSheets(cloudState.rejectedItems);
-            if (exOverview?.summary) {
-                setPortalSummary({
-                    publishedExams: exOverview.summary.publishedExams || 0,
-                    assignedToMe: exOverview.summary.assignedToMe || 0,
-                    totalGraded: exOverview.summary.totalGraded || 0,
-                    openConflicts: exOverview.summary.openConflicts || 0,
-                });
-            }
-            prevRejectedIdsRef.current = new Set(cloudState.rejectedItems.map((r) => r.id));
+            setCloudHistory(bundle.packages);
+            setRejectedSheets(bundle.rejectedItems);
+            setPortalSummary(bundle.portalSummary);
+            prevRejectedIdsRef.current = new Set(bundle.rejectedItems.map((r) => r.id));
 
             setSelectedExam(null);
             setActiveTab("exams");
@@ -530,6 +518,7 @@ export function Dashboard({
                 tone: "success",
             });
         } finally {
+            isSyncingRef.current = false;
             setIsSyncing(false);
         }
     };
