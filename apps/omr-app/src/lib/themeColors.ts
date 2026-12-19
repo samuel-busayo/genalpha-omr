@@ -40,3 +40,55 @@ export function hexWithAlpha(hex: string, alpha: number): string {
     return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
+export interface MenuThemePalette {
+    primaryHex: string;
+    secondaryHex: string;
+    accentTextHex: string;
+    lightPrimary: boolean;
+    ink: string;
+    mutedInk: string;
+    border: string;
+    surfaceHover: string;
+    secondaryInk: string;
+}
+
+/**
+ * Resolves sidebar / mobile menu drawer colors.
+ * In Dark Mode, custom school theme colors are overridden with a uniform dark
+ * slate & blue palette so menus stay consistent across Admin, Director, and Examiner views.
+ */
+export function getMenuThemePalette(
+    themePrimary?: string | null,
+    themeSecondary?: string | null,
+    isDark = false
+): MenuThemePalette {
+    if (isDark) {
+        return {
+            primaryHex: "#0f172a",
+            secondaryHex: "#2563eb",
+            accentTextHex: "#93c5fd",
+            lightPrimary: false,
+            ink: "#f8fafc",
+            mutedInk: "rgba(203, 213, 225, 0.86)",
+            border: "#1e293b",
+            surfaceHover: "rgba(148, 163, 184, 0.14)",
+            secondaryInk: "#ffffff",
+        };
+    }
+
+    const primaryHex = normalizeHexColor(themePrimary, "#141f52");
+    const secondaryHex = normalizeHexColor(themeSecondary, "#ffd700");
+    const lightPrimary = isLightHexColor(primaryHex);
+    return {
+        primaryHex,
+        secondaryHex,
+        accentTextHex: secondaryHex,
+        lightPrimary,
+        ink: getContrastInk(primaryHex),
+        mutedInk: lightPrimary ? "rgba(15, 23, 42, 0.72)" : "rgba(226, 232, 240, 0.86)",
+        border: lightPrimary ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.14)",
+        surfaceHover: lightPrimary ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.12)",
+        secondaryInk: getContrastInk(secondaryHex),
+    };
+}
+

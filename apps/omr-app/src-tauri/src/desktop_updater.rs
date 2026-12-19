@@ -199,6 +199,57 @@ impl DesktopUpdateControl {
         make_event("idle", 0, 0, 0, Some(safe_name), url)
     }
 
+    pub fn cleanup_stale_files(&self, app: &AppHandle, current_version: &str) {
+        if let Ok(mut guard) = self.last_state.lock() {
+            if let Some(prev) = guard.as_ref() {
+                let is_running = matches!(
+                    prev.stage.as_str(),
+                    "downloading" | "reconnecting" | "verifying" | "installing"
+                );
+                if !is_running {
+                    let file_ver = prev
+                        .file_name
+                        .as_deref()
+                        .and_then(extract_semver_from_name);
+                    if file_ver
+                        .as_deref()
+                        .map(|v| !is_newer_semver(v, current_version))
+                        .unwrap_or(false)
+                    {
+                        *guard = None;
+                    }
+                }
+            }
+        }
+
+        let Ok(dir) = resolve_suite_downloads_dir(app) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            let looks_like_updater_artifact =
+                lower.starts_with("omrtech-windows-") || lower.starts_with("genalpha-omr-update");
+            if !looks_like_updater_artifact {
+                continue;
+            }
+            if let Some(file_ver) = extract_semver_from_name(name) {
+                if !is_newer_semver(&file_ver, current_version) {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
+
     pub fn start_or_resume(
         &self,
         app: AppHandle,
@@ -365,22 +416,42 @@ fn install_and_restart_windows(
         .unwrap_or(false);
 
     let install_block = if is_msi {
-        "        try {\r\n\
+        "        $installedOk = $false\r\n\
+        try {\r\n\
             $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer, '/passive', '/norestart') -WindowStyle Hidden -Wait -PassThru\r\n\
-            if ($null -eq $proc -or $proc.ExitCode -ne 0) {\r\n\
-                Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer) -Wait\r\n\
+            if ($null -ne $proc -and $proc.ExitCode -eq 0) {\r\n\
+                $installedOk = $true\r\n\
+            } else {\r\n\
+                $proc2 = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer) -Wait -PassThru\r\n\
+                if ($null -ne $proc2 -and $proc2.ExitCode -eq 0) { $installedOk = $true }\r\n\
             }\r\n\
         } catch {\r\n\
-            Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer) -Wait\r\n\
+            try {\r\n\
+                $proc2 = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $installer) -Wait -PassThru\r\n\
+                if ($null -ne $proc2 -and $proc2.ExitCode -eq 0) { $installedOk = $true }\r\n\
+            } catch {}\r\n\
+        }\r\n\
+        if ($installedOk) {\r\n\
+            Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue\r\n\
         }\r\n"
     } else {
-        "        try {\r\n\
+        "        $installedOk = $false\r\n\
+        try {\r\n\
             $proc = Start-Process -FilePath $installer -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru\r\n\
-            if ($null -eq $proc -or $proc.ExitCode -ne 0) {\r\n\
-                Start-Process -FilePath $installer -Wait\r\n\
+            if ($null -ne $proc -and $proc.ExitCode -eq 0) {\r\n\
+                $installedOk = $true\r\n\
+            } else {\r\n\
+                $proc2 = Start-Process -FilePath $installer -Wait -PassThru\r\n\
+                if ($null -ne $proc2 -and $proc2.ExitCode -eq 0) { $installedOk = $true }\r\n\
             }\r\n\
         } catch {\r\n\
-            Start-Process -FilePath $installer -Wait\r\n\
+            try {\r\n\
+                $proc2 = Start-Process -FilePath $installer -Wait -PassThru\r\n\
+                if ($null -ne $proc2 -and $proc2.ExitCode -eq 0) { $installedOk = $true }\r\n\
+            } catch {}\r\n\
+        }\r\n\
+        if ($installedOk) {\r\n\
+            Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue\r\n\
         }\r\n"
     };
 
@@ -477,6 +548,56 @@ async fn sleep_interruptible(ctx: &RunCtx, total_ms: u64) {
         sleep_async(step).await;
         waited += step;
     }
+}
+
+fn extract_semver_from_name(name: &str) -> Option<String> {
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let mut j = i;
+            let mut dots = 0;
+            let mut valid = true;
+            while j < bytes.len() {
+                let c = bytes[j];
+                if c.is_ascii_digit() {
+                    j += 1;
+                } else if c == b'.' {
+                    if j == i || j + 1 >= bytes.len() || !bytes[j + 1].is_ascii_digit() {
+                        valid = false;
+                        break;
+                    }
+                    dots += 1;
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            if valid && dots == 2 {
+                return Some(name[i..j].to_string());
+            }
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn is_newer_semver(candidate: &str, current: &str) -> bool {
+    let parse = |s: &str| -> (u64, u64, u64) {
+        let mut parts = s
+            .trim()
+            .trim_start_matches(|c| c == 'v' || c == 'V')
+            .split('.')
+            .map(|p| p.parse::<u64>().unwrap_or(0));
+        (
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        )
+    };
+    parse(candidate) > parse(current)
 }
 
 fn part_file_path(dir: &Path, safe_name: &str) -> PathBuf {

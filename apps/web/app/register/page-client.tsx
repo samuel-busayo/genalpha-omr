@@ -8,6 +8,7 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { CheckCircle2, ArrowRight, Loader2, ExternalLink, ScrollText, Building2, Layers, Sparkles, ScanLine } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CURRENT_OMR_APP_VERSION } from "@/lib/app-version";
 import {
     Dialog,
     DialogContent,
@@ -359,7 +360,7 @@ export default function RegisterPage() {
                     <div className="mt-auto py-6 sm:py-8 border-t border-slate-100 w-full">
                         <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.2em] flex items-center justify-center gap-2">
                             <span className="h-px w-6 sm:w-8 bg-slate-200" />
-                            GenAlpha OMR Engine v0.1.1
+                            GenAlpha OMR Engine v{CURRENT_OMR_APP_VERSION}
                         </p>
                     </div>
                 </div>

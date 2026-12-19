@@ -448,6 +448,7 @@ export async function updateDirectorSettings(data: {
             });
         });
 
+        revalidatePath("/", "layout");
         revalidatePath("/director");
         revalidatePath("/director/settings");
         return { success: true };
@@ -488,6 +489,7 @@ export async function uploadDirectorLogo(formData: FormData) {
 
         revalidatePath("/", "layout");
         revalidatePath("/login");
+        revalidatePath("/", "layout");
         revalidatePath("/director");
         revalidatePath("/director/settings");
         revalidatePath("/director/campuses");

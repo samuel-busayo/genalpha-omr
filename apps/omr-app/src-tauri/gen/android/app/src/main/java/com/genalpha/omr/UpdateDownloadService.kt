@@ -1484,6 +1484,72 @@ class UpdateDownloadService : Service() {
       }
     }
 
+    private fun extractSemverFromName(name: String?): String? {
+      if (name.isNullOrBlank()) return null
+      val m = Regex("""(?:^|[^0-9])(\d+\.\d+\.\d+)(?:$|[^0-9])""").find(name)
+      return m?.groupValues?.getOrNull(1)
+    }
+
+    private fun isNewerSemver(candidate: String, current: String): Boolean {
+      fun parse(v: String): Triple<Int, Int, Int> {
+        val parts = v.trim().removePrefix("v").removePrefix("V").split(".")
+        return Triple(
+          parts.getOrNull(0)?.toIntOrNull() ?: 0,
+          parts.getOrNull(1)?.toIntOrNull() ?: 0,
+          parts.getOrNull(2)?.toIntOrNull() ?: 0
+        )
+      }
+      val (ca, cb, cc) = parse(candidate)
+      val (xa, xb, xc) = parse(current)
+      if (ca != xa) return ca > xa
+      if (cb != xb) return cb > xb
+      return cc > xc
+    }
+
+    fun cleanupStaleUpdates(context: Context, currentVersion: String) {
+      if (currentVersion.isBlank()) return
+      val updatesDir = getUpdatesDir(context)
+      var deletedReadyApk = false
+      updatesDir.listFiles()?.forEach { f ->
+        if (!f.isFile) return@forEach
+        val ver = extractSemverFromName(f.name) ?: return@forEach
+        if (!isNewerSemver(ver, currentVersion)) {
+          val wasReadyApk = f.name.endsWith(".apk", ignoreCase = true)
+          if (f.delete() && wasReadyApk) {
+            deletedReadyApk = true
+          }
+        }
+      }
+
+      val svc = instance
+      val activeRunning = svc?.workerRunning?.get() == true
+      if (!activeRunning) {
+        val cur = lastStateJson.get()
+        if (cur != null) {
+          try {
+            val obj = JSONObject(cur)
+            val stage = obj.optString("stage", "idle")
+            val isActivelyRunning = stage == "downloading" || stage == "reconnecting" ||
+              stage == "verifying" || stage == "installing"
+            val fileVer = extractSemverFromName(obj.optString("fileName", ""))
+            if (!isActivelyRunning && (fileVer == null || !isNewerSemver(fileVer, currentVersion))) {
+              lastStateJson.set(null)
+              deletedReadyApk = true
+            }
+          } catch (_: Exception) {
+            lastStateJson.set(null)
+          }
+        }
+      }
+
+      if (deletedReadyApk) {
+        try {
+          val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+          nm.cancel(NOTIF_ID_READY)
+        } catch (_: Exception) {}
+      }
+    }
+
     fun getUpdatesDir(context: Context): File =
       File(context.filesDir, "updates").apply { mkdirs() }
 

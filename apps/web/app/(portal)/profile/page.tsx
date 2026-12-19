@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { ProfileForm } from "./profile-form";
 import { prisma } from "@/lib/db";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,14 @@ export default async function ProfilePage() {
                         campusName: true,
                         subdomain: true,
                         themePrimary: true,
-                        group: { select: { name: true } },
+                        themeSecondary: true,
+                        group: {
+                            select: {
+                                name: true,
+                                themePrimary: true,
+                                themeSecondary: true,
+                            },
+                        },
                     },
                 },
                 directorProfile: {
@@ -88,9 +96,10 @@ export default async function ProfilePage() {
 
             if (dbUser.school) {
                 institutionName = dbUser.school.campusName
-                    ? `${dbUser.school.name} (${dbUser.school.campusName})`
+                    ? `${dbUser.school.group?.name || dbUser.school.name} (${dbUser.school.campusName})`
                     : dbUser.school.name;
-                if (dbUser.school.themePrimary) themePrimary = dbUser.school.themePrimary;
+                const branding = resolveEffectiveSchoolBranding(dbUser.school, dbUser.school.group);
+                if (branding.themePrimary) themePrimary = branding.themePrimary;
             } else if (dbUser.directorProfile?.group) {
                 institutionName = dbUser.directorProfile.group.name;
                 if (dbUser.directorProfile.group.themePrimary) {

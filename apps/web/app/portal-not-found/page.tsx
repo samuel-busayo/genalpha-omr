@@ -1,7 +1,9 @@
 import Link from "next/link";
 import Image from "next/image";
+import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
 
 export default function PortalNotFound() {
+    const appVersion = getOmrAppReleaseInfo().version;
     return (
         <div className="h-screen w-full bg-slate-50 flex flex-col items-center justify-center px-6 text-center">
             <div className="max-w-md w-full space-y-8">
@@ -48,7 +50,7 @@ export default function PortalNotFound() {
                 </div>
 
                 <p className="text-xs text-slate-400 font-medium">
-                    GenAlpha OMR Engine v0.1.1 &bull; A product of{" "}
+                    GenAlpha OMR Engine v{appVersion} &bull; A product of{" "}
                     <strong className="text-slate-500">GenAlpha EdTech Solution</strong>
                 </p>
             </div>

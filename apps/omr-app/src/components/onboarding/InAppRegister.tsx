@@ -127,8 +127,8 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
     };
 
     return (
-        <div className="h-screen w-full bg-white overflow-y-auto flex flex-col font-sans">
-            <div className="flex-1 w-full max-w-2xl mx-auto px-5 sm:px-10 py-6 safe-area-pt safe-area-pb flex flex-col">
+        <div className="h-dvh w-full bg-white overflow-y-auto overflow-x-hidden flex flex-col font-sans">
+            <div className="flex-1 w-full max-w-2xl mx-auto px-4 sm:px-10 gap-4 safe-area-pt safe-area-pb-ime flex flex-col">
                 {/* Header */}
                 <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 shrink-0">
                     {!successData ? (
@@ -360,9 +360,9 @@ export function InAppRegister({ onBack, onContinueToLogin }: InAppRegisterProps)
                                             )
                                         }
                                         placeholder="kingsway"
-                                        className="flex-1 h-10 bg-transparent px-3 text-sm font-mono font-bold text-slate-900 focus:outline-none"
+                                        className="flex-1 min-w-0 h-10 bg-transparent px-2.5 sm:px-3 text-sm font-mono font-bold text-slate-900 focus:outline-none"
                                     />
-                                    <span className="px-3 text-xs font-mono font-semibold text-slate-500 bg-slate-100 h-10 flex items-center border-l border-slate-200">
+                                    <span className="px-2.5 sm:px-3 text-[11px] sm:text-xs font-mono font-semibold text-slate-500 bg-slate-100 h-10 flex items-center border-l border-slate-200 shrink-0">
                                         .omrtech.app
                                     </span>
                                 </div>

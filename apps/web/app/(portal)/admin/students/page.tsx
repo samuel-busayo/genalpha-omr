@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -66,7 +67,12 @@ export default async function StudentsDirectoryPage({
     ] = await Promise.all([
         db.school.findUnique({
             where: { id: user.schoolId },
-            select: { name: true, themePrimary: true },
+            select: {
+                name: true,
+                themePrimary: true,
+                themeSecondary: true,
+                group: { select: { themePrimary: true, themeSecondary: true } },
+            },
         }),
         db.class.findMany({
             where: { schoolId: user.schoolId },
@@ -102,7 +108,8 @@ export default async function StudentsDirectoryPage({
         }),
     ]);
 
-    const schoolThemeColor = school?.themePrimary || "#1d4ed8";
+    const schoolThemeColor =
+        resolveEffectiveSchoolBranding(school, school?.group).themePrimary || "#141f52";
     const classes = rawClasses.map((c) => ({ id: c.id, name: c.name }));
     const allArms = rawClasses.flatMap((c) => c.arms);
 
@@ -264,11 +271,10 @@ export default async function StudentsDirectoryPage({
                                 <Link
                                     key={tab.key}
                                     href={createUrl({ status: tab.key, page: "1" })}
-                                    className={`h-9 px-3.5 inline-flex items-center rounded-lg text-sm transition-colors ${
-                                        isCurrent
+                                    className={`h-9 px-3.5 inline-flex items-center rounded-lg text-sm transition-colors ${isCurrent
                                             ? "bg-primary text-white font-bold shadow-sm"
                                             : "text-slate-700 hover:text-primary hover:bg-white/80 font-semibold"
-                                    }`}
+                                        }`}
                                 >
                                     {tab.label}
                                 </Link>
@@ -443,11 +449,10 @@ export default async function StudentsDirectoryPage({
                                     variant={p === currentPage ? "default" : "outline"}
                                     size="sm"
                                     asChild={p !== currentPage}
-                                    className={`h-9 min-w-[36px] px-3 text-xs sm:text-sm font-bold rounded-xl ${
-                                        p === currentPage
+                                    className={`h-9 min-w-[36px] px-3 text-xs sm:text-sm font-bold rounded-xl ${p === currentPage
                                             ? "bg-primary hover:bg-primary/90 text-white shadow-sm"
                                             : "bg-white hover:bg-primary/5 text-primary border border-primary/25 hover:border-primary/50"
-                                    }`}
+                                        }`}
                                 >
                                     {p === currentPage ? (
                                         <span>{p}</span>

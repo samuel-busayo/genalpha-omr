@@ -59,14 +59,36 @@ class MainActivity : TauriActivity() {
   private var activeBrowserDialog: Dialog? = null
   private var tauriWebView: WebView? = null
   private val mainHandler = Handler(Looper.getMainLooper())
+  private var lastSafeTopPx: Int = 0
+  private var lastSafeBottomPx: Int = 0
+  private var lastSafeLeftPx: Int = 0
+  private var lastSafeRightPx: Int = 0
+  private var lastImeBottomPx: Int = 0
+  private var lastImeOpen: Boolean = false
+
+  private fun getInstalledVersionName(): String {
+    return try {
+      packageManager.getPackageInfo(packageName, 0)?.versionName ?: ""
+    } catch (_: Exception) {
+      ""
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    val nightFlags =
+      resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    updateSystemBarsAppearance(nightFlags == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+    attachWindowInsetsBridge()
+    UpdateDownloadService.cleanupStaleUpdates(this, getInstalledVersionName())
   }
 
   override fun onResume() {
     super.onResume()
+    ViewCompat.requestApplyInsets(window.decorView)
+    applySafeAreaCssVars(imeJustOpened = false)
+    UpdateDownloadService.cleanupStaleUpdates(this, getInstalledVersionName())
     UpdateDownloadService.getLatestStateJson()?.let { emitRawJsUpdateEvent(it) }
   }
 
@@ -83,7 +105,79 @@ class MainActivity : TauriActivity() {
     UpdateDownloadService.setJsEventSink { jsonStr ->
       emitRawJsUpdateEvent(jsonStr)
     }
+    ViewCompat.requestApplyInsets(window.decorView)
+    applySafeAreaCssVars(imeJustOpened = false)
+    mainHandler.postDelayed({ applySafeAreaCssVars(imeJustOpened = false) }, 180)
+    mainHandler.postDelayed({ applySafeAreaCssVars(imeJustOpened = false) }, 700)
+    UpdateDownloadService.cleanupStaleUpdates(this, getInstalledVersionName())
     UpdateDownloadService.getLatestStateJson()?.let { emitRawJsUpdateEvent(it) }
+  }
+
+  private fun attachWindowInsetsBridge() {
+    ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, windowInsets ->
+      val sys = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+      lastSafeTopPx = sys.top.coerceAtLeast(0)
+      lastSafeBottomPx = sys.bottom.coerceAtLeast(0)
+      lastSafeLeftPx = sys.left.coerceAtLeast(0)
+      lastSafeRightPx = sys.right.coerceAtLeast(0)
+      lastImeBottomPx = ime.bottom.coerceAtLeast(0)
+      val isImeOpenNow = lastImeBottomPx > lastSafeBottomPx
+      val imeJustOpened = isImeOpenNow && !lastImeOpen
+      lastImeOpen = isImeOpenNow
+      applySafeAreaCssVars(imeJustOpened = imeJustOpened)
+      windowInsets
+    }
+    ViewCompat.requestApplyInsets(window.decorView)
+  }
+
+  private fun updateSystemBarsAppearance(isDark: Boolean) {
+    runOnUiThread {
+      try {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !isDark
+        controller.isAppearanceLightNavigationBars = !isDark
+      } catch (_: Exception) {}
+    }
+  }
+
+  private fun applySafeAreaCssVars(imeJustOpened: Boolean) {
+    val webView = tauriWebView ?: return
+    val fallbackDensity = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+    val topPx = lastSafeTopPx
+    val bottomPx = lastSafeBottomPx
+    val leftPx = lastSafeLeftPx
+    val rightPx = lastSafeRightPx
+    val imePx = lastImeBottomPx
+    val scrollFlag = if (imeJustOpened) "true" else "false"
+    val script = """
+      (function() {
+        var r = document && document.documentElement;
+        if (!r || !r.style) return;
+        var dpr = (window.devicePixelRatio && window.devicePixelRatio > 0) ? window.devicePixelRatio : $fallbackDensity;
+        var toCss = function(px) { return Math.round((px / dpr) * 100) / 100; };
+        r.style.setProperty('--omr-safe-top', toCss($topPx) + 'px');
+        r.style.setProperty('--omr-safe-bottom', toCss($bottomPx) + 'px');
+        r.style.setProperty('--omr-safe-left', toCss($leftPx) + 'px');
+        r.style.setProperty('--omr-safe-right', toCss($rightPx) + 'px');
+        r.style.setProperty('--omr-ime-bottom', toCss($imePx) + 'px');
+        if ($scrollFlag) {
+          setTimeout(function() {
+            var el = document.activeElement;
+            if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
+              try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+            }
+          }, 90);
+        }
+      })();
+    """.trimIndent()
+    mainHandler.post {
+      try {
+        webView.evaluateJavascript(script, null)
+      } catch (_: Exception) {}
+    }
   }
 
   private fun sanitizeFileName(rawName: String?): String {
@@ -863,6 +957,24 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun installDownloadedUpdate(filename: String): Boolean {
       return UpdateDownloadService.launchApkInstallerByName(this@MainActivity, filename)
+    }
+
+    @JavascriptInterface
+    fun cleanupStaleUpdates(currentVersion: String) {
+      UpdateDownloadService.cleanupStaleUpdates(this@MainActivity, currentVersion)
+    }
+
+    @JavascriptInterface
+    fun syncWindowInsets() {
+      mainHandler.post {
+        ViewCompat.requestApplyInsets(window.decorView)
+        applySafeAreaCssVars(imeJustOpened = false)
+      }
+    }
+
+    @JavascriptInterface
+    fun setSystemBarsTheme(isDark: Boolean) {
+      updateSystemBarsAppearance(isDark)
     }
 
     @JavascriptInterface

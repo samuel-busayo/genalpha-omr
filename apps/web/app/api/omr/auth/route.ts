@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 import { signOmrSessionToken, verifyOmrSessionToken } from "@/lib/omr-token";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 
 export async function OPTIONS() {
     return omrOptionsResponse();
@@ -30,7 +31,39 @@ export async function GET(req: Request) {
                 id: true,
                 role: true,
                 isActive: true,
-                school: { select: { id: true, status: true } },
+                school: {
+                    select: {
+                        id: true,
+                        name: true,
+                        campusName: true,
+                        status: true,
+                        logoUrl: true,
+                        themePrimary: true,
+                        themeSecondary: true,
+                        group: {
+                            select: {
+                                id: true,
+                                name: true,
+                                logoUrl: true,
+                                themePrimary: true,
+                                themeSecondary: true,
+                            },
+                        },
+                    },
+                },
+                directorProfile: {
+                    select: {
+                        group: {
+                            select: {
+                                id: true,
+                                name: true,
+                                logoUrl: true,
+                                themePrimary: true,
+                                themeSecondary: true,
+                            },
+                        },
+                    },
+                },
             },
         });
         if (!user || user.isActive === false) {
@@ -50,11 +83,32 @@ export async function GET(req: Request) {
             }
         }
 
+        const dirGroup = roleUpper === "DIRECTOR" ? user.directorProfile?.group : null;
+        const branding =
+            roleUpper === "DIRECTOR"
+                ? {
+                    logoUrl: dirGroup?.logoUrl || null,
+                    themePrimary: dirGroup?.themePrimary || null,
+                    themeSecondary: dirGroup?.themeSecondary || null,
+                }
+                : resolveEffectiveSchoolBranding(user.school, user.school?.group);
+
         return omrJson({
             valid: true,
             userId: user.id,
             role: roleUpper,
             schoolId: claims.schoolId || user.school?.id || null,
+            schoolName:
+                roleUpper === "DIRECTOR"
+                    ? dirGroup?.name || null
+                    : user.school?.name || null,
+            campusName:
+                roleUpper === "DIRECTOR"
+                    ? "Executive Network"
+                    : user.school?.campusName || null,
+            schoolLogoUrl: branding.logoUrl,
+            themePrimary: branding.themePrimary,
+            themeSecondary: branding.themeSecondary,
         });
     } catch {
         return omrJson({ valid: false, error: "Could not verify session." }, { status: 500 });
@@ -431,12 +485,13 @@ export async function POST(req: Request) {
             roleUpper === "ADMIN"
                 ? user.adminProfile?.roleTitle || "ADMIN"
                 : user.examinerProfile?.examinerCode || "EXAMINER";
-        const schoolLogoUrl =
-            targetSchool.logoUrl || group?.logoUrl || targetSchool.group?.logoUrl || null;
-        const themePrimary =
-            targetSchool.themePrimary || group?.themePrimary || targetSchool.group?.themePrimary || null;
-        const themeSecondary =
-            targetSchool.themeSecondary || group?.themeSecondary || targetSchool.group?.themeSecondary || null;
+        const effectiveBranding = resolveEffectiveSchoolBranding(
+            targetSchool,
+            group || targetSchool.group || null
+        );
+        const schoolLogoUrl = effectiveBranding.logoUrl;
+        const themePrimary = effectiveBranding.themePrimary;
+        const themeSecondary = effectiveBranding.themeSecondary;
 
         const token = signOmrSessionToken({
             sub: user.id,

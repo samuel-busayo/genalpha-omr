@@ -1,4 +1,12 @@
 body { background: #f8fafc; margin: 0; font-family: system-ui, -apple-system, sans-serif; }
+@media (prefers-color-scheme: dark) {
+  body { background: #020617; color: #f8fafc; }
+  .spinner { border-color: #1e293b; border-top-color: #38bdf8; }
+  .startup-text { color: #94a3b8; }
+}
+html.dark body { background: #020617; color: #f8fafc; }
+html.dark .spinner { border-color: #1e293b; border-top-color: #38bdf8; }
+html.dark .startup-text { color: #94a3b8; }
 #root:empty { display: none; }
 .startup-loader {
   height: 100vh;

@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { CURRENT_OMR_APP_VERSION } from "./app-version";
 
 export type OmrInstallerTarget = "android" | "ios" | "windows-exe" | "windows-msi";
 
@@ -46,15 +47,15 @@ interface TargetConfig {
   candidateFilePatterns: RegExp[];
 }
 
-const BUNDLED_OMR_VERSION = "0.1.7";
+const BUNDLED_OMR_VERSION = CURRENT_OMR_APP_VERSION;
 const BUNDLED_STATIC_SIZES: Partial<Record<OmrInstallerTarget, number>> = {
-  android: 15861109,
-  "windows-exe": 6617891,
-  "windows-msi": 7999488,
+  android: 15870645,
+  "windows-exe": 6620292,
+  "windows-msi": 8003584,
 };
 const DEFAULT_RELEASE_NOTES =
   process.env.OMR_APP_RELEASE_NOTES ||
-  "GenAlpha OMR v0.1.7: Accelerated cloud & offline sync (SQLite WAL caching, single-request Examiner sync bundle, parallel chunked sheet uploads, lightweight session checks, and trimmed admin/director bootstrap payloads), plus full Examiner Password Reveal, Copy & Reset controls across Campus Admin and Director app views.";
+  `GenAlpha OMR v${CURRENT_OMR_APP_VERSION}: Fixed stale "Update Ready" badge & cleaned up old installer caches, added native Android edge-to-edge WindowInsets & soft-keyboard clearance across onboarding/dashboards, added mobile Examiner Menu Dashboard drawer, upgraded Dark Mode across all cards/tables/buttons with a uniform dark menu theme, unified school branding consistency without startup flash across portal & app, and synced live app version on login screens.`;
 
 const TARGET_CONFIGS: TargetConfig[] = [
   {
@@ -281,13 +282,13 @@ export function resolveOmrInstallerBinary(
       : normalized === "ios" || normalized === "ipa"
         ? "ios"
         : normalized === "windows-exe" ||
-            normalized === "exe" ||
-            normalized === "win-exe" ||
-            normalized === "windows"
+          normalized === "exe" ||
+          normalized === "win-exe" ||
+          normalized === "windows"
           ? "windows-exe"
           : normalized === "windows-msi" ||
-              normalized === "msi" ||
-              normalized === "win-msi"
+            normalized === "msi" ||
+            normalized === "win-msi"
             ? "windows-msi"
             : null;
 

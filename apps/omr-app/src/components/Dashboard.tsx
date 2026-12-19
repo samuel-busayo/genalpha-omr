@@ -15,6 +15,7 @@ import {
     History,
     ImagePlus,
     LogOut,
+    Menu,
     Monitor,
     Moon,
     PackageCheck,
@@ -36,12 +37,13 @@ import {
 import { Examiner } from "../lib/auth";
 import { generateOmrSheetPdfBlob } from "../lib/omrPdfExport";
 import { InAppDocumentViewer, type InAppPdfPreviewPayload } from "./InAppDocumentViewer";
-import { getAppRuntimeInfo } from "../lib/runtimePlatform";
+import { APP_VERSION, getAppRuntimeInfo } from "../lib/runtimePlatform";
 import { filterImageFileList, filterImageFilesFromDrop } from "../lib/cameraDevices";
 import {
     getThemeMode,
+    isDarkThemeActive,
     setThemeMode,
-    THEME_CHANGED_EVENT,
+    subscribeResolvedTheme,
     type ThemeMode,
 } from "../lib/theme";
 import {
@@ -74,7 +76,7 @@ import { GalleryBatchScanner } from "./GalleryBatchScanner";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
 import { DevServerConfig } from "./DevServerConfig";
 import { IS_DEV_BUILD, resolvePortalAssetUrl } from "../lib/config";
-import { getContrastInk, isLightHexColor, normalizeHexColor } from "../lib/themeColors";
+import { getMenuThemePalette } from "../lib/themeColors";
 
 interface DashboardProps {
     examiner: Examiner;
@@ -141,8 +143,9 @@ export function Dashboard({
         text: string;
         tone: "info" | "success" | "warn" | "error";
     } | null>(null);
-    const [runtimeVersion, setRuntimeVersion] = useState("0.1.7");
+    const [runtimeVersion, setRuntimeVersion] = useState(APP_VERSION);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [portalSummary, setPortalSummary] = useState<ExaminerPortalSummary | null>(null);
     const [pdfPreview, setPdfPreview] = useState<InAppPdfPreviewPayload | null>(null);
     const [runtimePlatform, setRuntimePlatform] = useState<string>(() =>
@@ -160,6 +163,7 @@ export function Dashboard({
     );
     const [isDropOverUpload, setIsDropOverUpload] = useState(false);
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
+    const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => isDarkThemeActive());
     const hasAutoSyncedRef = useRef(false);
 
     useEffect(() => {
@@ -172,14 +176,21 @@ export function Dashboard({
     }, []);
 
     useEffect(() => {
-        const onThemeChange = () => setThemeModeState(getThemeMode());
-        window.addEventListener(THEME_CHANGED_EVENT, onThemeChange);
-        return () => window.removeEventListener(THEME_CHANGED_EVENT, onThemeChange);
+        return subscribeResolvedTheme((dark) => {
+            setIsDarkTheme(dark);
+            setThemeModeState(getThemeMode());
+        });
     }, []);
 
     const handleSelectTheme = (mode: ThemeMode) => {
         setThemeMode(mode);
         setThemeModeState(mode);
+    };
+
+    const cycleTheme = () => {
+        const order: ThemeMode[] = ["light", "dark", "system"];
+        const next = order[(order.indexOf(themeMode) + 1) % order.length];
+        handleSelectTheme(next);
     };
 
     // Camera + Scan Review State
@@ -954,22 +965,149 @@ export function Dashboard({
         !galleryFiles &&
         !pendingReviewScan;
 
+    const {
+        primaryHex,
+        secondaryHex,
+        accentTextHex,
+        ink: sidebarInk,
+        mutedInk,
+        border: borderTone,
+        surfaceHover: surfaceHoverTone,
+        secondaryInk,
+    } = getMenuThemePalette(examiner.themePrimary, examiner.themeSecondary, isDarkTheme);
+    const resolvedSchoolLogo = resolvePortalAssetUrl(schoolLogoUrl);
+
+    const renderSidebarNavContent = (isCompact: boolean, closeDrawer?: () => void) => (
+        <nav className="space-y-1" aria-label={closeDrawer ? "Mobile Navigation" : "Desktop Navigation"}>
+            {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                    <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                            setActiveTab(item.id);
+                            closeDrawer?.();
+                        }}
+                        title={isCompact ? item.label : undefined}
+                        style={
+                            active
+                                ? {
+                                    backgroundColor: secondaryHex,
+                                    color: secondaryInk,
+                                }
+                                : { color: mutedInk }
+                        }
+                        className={`w-full ${isCompact ? "justify-center px-2" : "justify-between px-3"
+                            } py-2.5 rounded-xl flex items-center gap-2 text-[13px] transition-colors ${active
+                                ? "font-black shadow-xs"
+                                : "font-semibold hover:bg-white/10"
+                            }`}
+                    >
+                        <span className={`flex items-center ${isCompact ? "" : "gap-2.5"} min-w-0`}>
+                            <Icon className="h-[18px] w-[18px] shrink-0" />
+                            {!isCompact && <span className="truncate">{item.label}</span>}
+                        </span>
+                        {!isCompact && item.badge > 0 && (
+                            <span
+                                className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black flex items-center justify-center ${active
+                                    ? "bg-slate-950/15"
+                                    : item.id === "queue" && rejectedSheets.length > 0
+                                        ? "bg-rose-500 text-white"
+                                        : "bg-white/15"
+                                    }`}
+                            >
+                                {item.badge}
+                            </span>
+                        )}
+                    </button>
+                );
+            })}
+        </nav>
+    );
+
+    const renderSidebarFooterActions = (isCompact: boolean, closeDrawer?: () => void) => (
+        <div style={{ borderColor: borderTone }} className="space-y-1 p-3 border-t">
+            <button
+                type="button"
+                onClick={() => {
+                    closeDrawer?.();
+                    triggerAppUpdateCheck();
+                }}
+                title={isCompact ? `Updates (v${runtimeVersion})` : undefined}
+                style={{ color: mutedInk }}
+                className={`w-full h-9 ${isCompact ? "justify-center px-2" : "justify-between px-3"
+                    } rounded-xl hover:bg-white/10 text-[13px] font-semibold flex items-center transition-colors`}
+            >
+                <span className={`flex items-center ${isCompact ? "" : "gap-2.5"} min-w-0`}>
+                    <Download className="h-4 w-4 shrink-0" />
+                    {!isCompact && <span className="truncate">Check Updates</span>}
+                </span>
+                {!isCompact && (
+                    <span className="text-[10px] font-black opacity-80 shrink-0">
+                        v{runtimeVersion}
+                    </span>
+                )}
+            </button>
+            <button
+                type="button"
+                onClick={cycleTheme}
+                title={isCompact ? `Theme: ${themeMode}` : undefined}
+                style={{ color: mutedInk }}
+                className={`w-full h-9 ${isCompact ? "justify-center px-2" : "px-3 gap-2.5"
+                    } rounded-xl hover:bg-white/10 text-[13px] font-semibold flex items-center transition-colors`}
+            >
+                {themeMode === "light" ? (
+                    <Sun className="h-4 w-4 shrink-0" />
+                ) : themeMode === "dark" ? (
+                    <Moon className="h-4 w-4 shrink-0" />
+                ) : (
+                    <Monitor className="h-4 w-4 shrink-0" />
+                )}
+                {!isCompact && <span className="capitalize truncate">Theme: {themeMode}</span>}
+            </button>
+            <button
+                type="button"
+                onClick={() => {
+                    closeDrawer?.();
+                    onSignOut();
+                }}
+                title={isCompact ? "Log out" : undefined}
+                style={{ color: mutedInk }}
+                className={`w-full h-9 ${isCompact ? "justify-center px-2" : "px-3 gap-2.5"
+                    } rounded-xl hover:bg-white/10 text-[13px] font-semibold flex items-center transition-colors`}
+            >
+                <LogOut className="h-4 w-4 shrink-0" />
+                {!isCompact && <span>Log out</span>}
+            </button>
+        </div>
+    );
+
     return (
-        <div className="h-screen w-screen flex flex-col bg-slate-50 overflow-hidden font-sans">
+        <div className="h-dvh w-screen flex flex-col bg-slate-50 overflow-hidden font-sans">
             {/* Solid School Header Bar */}
-            <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <header className="bg-white border-b border-slate-200 px-3 sm:px-4 pb-2.5 sm:pb-3 flex items-center justify-between gap-2 shrink-0 safe-area-header-pt">
                 <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-                    {resolvePortalAssetUrl(schoolLogoUrl) ? (
+                    <button
+                        type="button"
+                        onClick={() => setMobileDrawerOpen(true)}
+                        className="lg:hidden shrink-0 h-9 w-9 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-700"
+                        aria-label="Toggle navigation menu"
+                    >
+                        <Menu className="h-5 w-5" />
+                    </button>
+                    {resolvedSchoolLogo ? (
                         <img
-                            src={resolvePortalAssetUrl(schoolLogoUrl) || ""}
+                            src={resolvedSchoolLogo}
                             alt="Logo"
-                            className="h-9 w-9 object-contain rounded-xl border border-slate-100 shrink-0"
+                            className="h-8 w-8 sm:h-9 sm:w-9 object-contain rounded-xl omr-brand-badge bg-white border border-slate-100 p-0.5 shrink-0"
                         />
                     ) : (
                         <img
                             src="/icon.png"
                             alt="GenAlpha OMR"
-                            className="h-9 w-9 rounded-xl object-contain omr-brand-badge border border-slate-100 p-1 shrink-0"
+                            className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl object-contain omr-brand-badge border border-slate-100 p-1 shrink-0"
                         />
                     )}
                     <div className="min-w-0 flex-1 overflow-hidden">
@@ -1015,13 +1153,14 @@ export function Dashboard({
 
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <span
+                        title={isOnline ? "Online" : "Offline"}
                         className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase shrink-0 ${isOnline
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                             : "bg-amber-50 text-amber-800 border border-amber-200"
                             }`}
                     >
                         {isOnline ? <Wifi className="h-3 w-3 shrink-0" /> : <WifiOff className="h-3 w-3 shrink-0" />}
-                        <span>{isOnline ? "Online" : "Offline"}</span>
+                        <span className="hidden sm:inline">{isOnline ? "Online" : "Offline"}</span>
                     </span>
 
                     <button
@@ -1110,160 +1249,71 @@ export function Dashboard({
 
             {/* Desktop Push-In / Push-Out School-Themed Sidebar + Scrollable Workspace */}
             <div className="flex-1 min-h-0 flex overflow-hidden">
-                {(() => {
-                    const primaryHex = normalizeHexColor(examiner.themePrimary, "#141f52");
-                    const secondaryHex = normalizeHexColor(examiner.themeSecondary, "#ffd700");
-                    const lightPrimary = isLightHexColor(primaryHex);
-                    const sidebarInk = getContrastInk(primaryHex);
-                    const mutedInk = lightPrimary
-                        ? "rgba(15, 23, 42, 0.72)"
-                        : "rgba(226, 232, 240, 0.86)";
-                    const borderTone = lightPrimary
-                        ? "rgba(15, 23, 42, 0.14)"
-                        : "rgba(255, 255, 255, 0.14)";
-                    const secondaryInk = getContrastInk(secondaryHex);
-
-                    return (
-                        <aside
-                            style={{ backgroundColor: primaryHex, color: sidebarInk }}
-                            className={`hidden lg:flex h-full shrink-0 flex-col justify-between transition-all duration-300 ease-in-out relative shadow-lg z-20 select-none ${sidebarCollapsed ? "w-[70px]" : "w-[260px]"
+                <aside
+                    style={{
+                        backgroundColor: primaryHex,
+                        color: sidebarInk,
+                        borderRight: isDarkTheme ? `1px solid ${borderTone}` : undefined,
+                    }}
+                    className={`hidden lg:flex h-full shrink-0 flex-col justify-between transition-all duration-300 ease-in-out relative shadow-lg z-20 select-none ${sidebarCollapsed ? "w-[70px]" : "w-[260px]"
+                        }`}
+                >
+                    {/* Floating Push-In / Push-Out Toggle Button */}
+                    <button
+                        type="button"
+                        onClick={() => setSidebarCollapsed((c) => !c)}
+                        style={{
+                            backgroundColor: secondaryHex,
+                            color: secondaryInk,
+                            boxShadow: `0 2px 8px rgba(0,0,0,0.18), 0 0 0 2px ${primaryHex}`,
+                        }}
+                        className="absolute -right-3 top-5 flex h-6 w-6 items-center justify-center rounded-full z-30 hover:opacity-95 transition-transform active:scale-95"
+                        title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                        aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    >
+                        <ChevronLeft
+                            className={`h-3.5 w-3.5 transition-transform duration-300 ${sidebarCollapsed ? "rotate-180" : ""
                                 }`}
+                        />
+                    </button>
+
+                    <div className="space-y-3 p-3 overflow-y-auto flex-1">
+                        <div
+                            style={{ borderColor: borderTone }}
+                            className={`pb-3 border-b ${sidebarCollapsed ? "text-center" : "px-1"}`}
                         >
-                            {/* Floating Push-In / Push-Out Toggle Button */}
-                            <button
-                                type="button"
-                                onClick={() => setSidebarCollapsed((c) => !c)}
-                                style={{
-                                    backgroundColor: secondaryHex,
-                                    color: secondaryInk,
-                                    boxShadow: `0 2px 8px rgba(0,0,0,0.18), 0 0 0 2px ${primaryHex}`,
-                                }}
-                                className="absolute -right-3 top-5 flex h-6 w-6 items-center justify-center rounded-full z-30 hover:opacity-95 transition-transform active:scale-95"
-                                title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                                aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                            >
-                                <ChevronLeft
-                                    className={`h-3.5 w-3.5 transition-transform duration-300 ${sidebarCollapsed ? "rotate-180" : ""
-                                        }`}
-                                />
-                            </button>
-
-                            <div className="space-y-3 p-3 overflow-y-auto flex-1">
-                                <div
-                                    style={{ borderColor: borderTone }}
-                                    className={`pb-3 border-b ${sidebarCollapsed ? "text-center" : "px-1"
-                                        }`}
+                            {!sidebarCollapsed ? (
+                                <>
+                                    <div className="text-[10px] font-black uppercase tracking-widest opacity-70">
+                                        Examiner Workspace
+                                    </div>
+                                    <div className="text-xs font-black truncate mt-0.5">
+                                        {examiner.schoolName}
+                                    </div>
+                                    <div
+                                        style={{ color: accentTextHex }}
+                                        className="text-[11px] font-mono font-bold truncate"
+                                    >
+                                        {isDesktopRuntime
+                                            ? `${runtimePlatform === "windows" ? "Windows" : "Desktop"} • v${runtimeVersion}`
+                                            : `Mobile • v${runtimeVersion}`}
+                                    </div>
+                                </>
+                            ) : (
+                                <span
+                                    style={{ color: accentTextHex }}
+                                    className="text-[10px] font-mono font-black"
                                 >
-                                    {!sidebarCollapsed ? (
-                                        <>
-                                            <div className="text-[10px] font-black uppercase tracking-widest opacity-70">
-                                                Examiner Workspace
-                                            </div>
-                                            <div className="text-xs font-black truncate mt-0.5">
-                                                {examiner.schoolName}
-                                            </div>
-                                            <div
-                                                style={{ color: secondaryHex }}
-                                                className="text-[11px] font-mono font-bold truncate"
-                                            >
-                                                {isDesktopRuntime
-                                                    ? `${runtimePlatform === "windows" ? "Windows" : "Desktop"} • v${runtimeVersion}`
-                                                    : `Mobile • v${runtimeVersion}`}
-                                            </div>
-                                        </>
-                                    ) : (
-                                        <span
-                                            style={{ color: secondaryHex }}
-                                            className="text-[10px] font-mono font-black"
-                                        >
-                                            OMR
-                                        </span>
-                                    )}
-                                </div>
+                                    OMR
+                                </span>
+                            )}
+                        </div>
 
-                                <nav className="space-y-1" aria-label="Desktop Navigation">
-                                    {navItems.map((item) => {
-                                        const Icon = item.icon;
-                                        const active = activeTab === item.id;
-                                        return (
-                                            <button
-                                                key={item.id}
-                                                type="button"
-                                                onClick={() => setActiveTab(item.id)}
-                                                title={sidebarCollapsed ? item.label : undefined}
-                                                style={
-                                                    active
-                                                        ? {
-                                                            backgroundColor: secondaryHex,
-                                                            color: secondaryInk,
-                                                        }
-                                                        : { color: mutedInk }
-                                                }
-                                                className={`w-full ${sidebarCollapsed
-                                                    ? "justify-center px-2"
-                                                    : "justify-between px-3"
-                                                    } py-2.5 rounded-xl flex items-center gap-2 text-[13px] transition-colors ${active
-                                                        ? "font-black shadow-xs"
-                                                        : "font-semibold hover:bg-white/10"
-                                                    }`}
-                                            >
-                                                <span
-                                                    className={`flex items-center ${sidebarCollapsed ? "" : "gap-2.5"
-                                                        } min-w-0`}
-                                                >
-                                                    <Icon className="h-[18px] w-[18px] shrink-0" />
-                                                    {!sidebarCollapsed && (
-                                                        <span className="truncate">{item.label}</span>
-                                                    )}
-                                                </span>
-                                                {!sidebarCollapsed && item.badge > 0 && (
-                                                    <span
-                                                        className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black flex items-center justify-center ${active
-                                                            ? "bg-slate-950/15"
-                                                            : item.id === "queue" &&
-                                                                rejectedSheets.length > 0
-                                                                ? "bg-rose-500 text-white"
-                                                                : "bg-white/15"
-                                                            }`}
-                                                    >
-                                                        {item.badge}
-                                                    </span>
-                                                )}
-                                            </button>
-                                        );
-                                    })}
-                                </nav>
-                            </div>
+                        {renderSidebarNavContent(sidebarCollapsed)}
+                    </div>
 
-                            <div style={{ borderColor: borderTone }} className="space-y-1 p-3 border-t">
-                                <button
-                                    type="button"
-                                    onClick={() => triggerAppUpdateCheck()}
-                                    title={sidebarCollapsed ? "Check for Updates" : undefined}
-                                    style={{ color: mutedInk }}
-                                    className={`w-full h-9 ${sidebarCollapsed ? "justify-center px-2" : "px-3 gap-2.5"
-                                        } rounded-xl hover:bg-white/10 text-[13px] font-semibold flex items-center transition-colors`}
-                                >
-                                    <RefreshCw className="h-4 w-4 shrink-0" />
-                                    {!sidebarCollapsed && (
-                                        <span className="truncate">Updates (v{runtimeVersion})</span>
-                                    )}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={onSignOut}
-                                    title={sidebarCollapsed ? "Log out" : undefined}
-                                    style={{ color: mutedInk }}
-                                    className={`w-full h-9 ${sidebarCollapsed ? "justify-center px-2" : "px-3 gap-2.5"
-                                        } rounded-xl hover:bg-white/10 text-[13px] font-semibold flex items-center transition-colors`}
-                                >
-                                    <LogOut className="h-4 w-4 shrink-0" />
-                                    {!sidebarCollapsed && <span>Log out</span>}
-                                </button>
-                            </div>
-                        </aside>
-                    );
-                })()}
+                    {renderSidebarFooterActions(sidebarCollapsed)}
+                </aside>
 
                 {/* Main Scrollable Content */}
                 <main className="flex-1 min-w-0 overflow-y-auto px-4 lg:px-6 py-4 lg:py-5">
@@ -2457,7 +2507,7 @@ export function Dashboard({
             </div>
 
             {/* Mobile-First Bottom Navigation Bar */}
-            <nav className="lg:hidden bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-4 gap-1 shrink-0 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+            <nav className="lg:hidden bg-white border-t border-slate-200 px-1.5 pt-1.5 grid grid-cols-5 gap-0.5 shrink-0 safe-area-pb">
                 {navItems.map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
@@ -2466,7 +2516,7 @@ export function Dashboard({
                             key={item.id}
                             type="button"
                             onClick={() => setActiveTab(item.id)}
-                            className={`relative py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${active
+                            className={`relative py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors min-w-0 ${active
                                 ? "text-primary bg-slate-100 font-black"
                                 : "text-slate-500 font-semibold hover:bg-slate-50"
                                 }`}
@@ -2486,13 +2536,106 @@ export function Dashboard({
                                     </span>
                                 )}
                             </div>
-                            <span className="text-[10px] leading-none">
+                            <span className="text-[10px] leading-none truncate max-w-full">
                                 {"mobileLabel" in item ? item.mobileLabel : item.label}
                             </span>
                         </button>
                     );
                 })}
+                <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(true)}
+                    className={`relative py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors min-w-0 ${mobileDrawerOpen
+                        ? "text-primary bg-slate-100 font-black"
+                        : "text-slate-500 font-semibold hover:bg-slate-50"
+                        }`}
+                >
+                    <Menu className="h-5 w-5" />
+                    <span className="text-[10px] leading-none truncate max-w-full">Menu</span>
+                </button>
             </nav>
+
+            {/* Mobile & Tablet Push-In / Push-Out Menu Dashboard Drawer (matches Admin & Director) */}
+            <div
+                className={`fixed inset-0 z-50 lg:hidden flex transition-opacity duration-300 ${mobileDrawerOpen
+                    ? "opacity-100 pointer-events-auto"
+                    : "opacity-0 pointer-events-none"
+                    }`}
+            >
+                <div
+                    className="fixed inset-0 bg-slate-950/60"
+                    onClick={() => setMobileDrawerOpen(false)}
+                />
+                <div
+                    style={{
+                        backgroundColor: primaryHex,
+                        color: sidebarInk,
+                        borderRight: isDarkTheme ? `1px solid ${borderTone}` : undefined,
+                    }}
+                    className={`relative z-10 w-64 max-w-[82vw] h-full flex flex-col shadow-2xl transition-transform duration-300 ease-out safe-area-pt safe-area-pb ${mobileDrawerOpen ? "translate-x-0" : "-translate-x-full"
+                        }`}
+                >
+                    <div
+                        style={{ borderColor: borderTone }}
+                        className="flex h-14 items-center justify-between border-b px-4 shrink-0"
+                    >
+                        <div className="flex items-center gap-2 min-w-0">
+                            <div className="h-7 w-7 omr-brand-badge bg-white rounded-lg p-0.5 flex items-center justify-center shrink-0">
+                                <img
+                                    src={resolvedSchoolLogo || "/icon.png"}
+                                    alt={examiner.schoolName}
+                                    className="w-full h-full object-contain"
+                                />
+                            </div>
+                            <span className="text-sm font-black truncate">GenAlpha OMR</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setMobileDrawerOpen(false)}
+                            style={{ backgroundColor: surfaceHoverTone }}
+                            className="p-1.5 rounded-lg shrink-0"
+                            aria-label="Close menu"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                        <div
+                            style={{ borderColor: borderTone }}
+                            className="pb-3 px-1 border-b space-y-1.5"
+                        >
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-black uppercase tracking-widest opacity-70">
+                                    Examiner Workspace
+                                </span>
+                                <span
+                                    style={{
+                                        backgroundColor: surfaceHoverTone,
+                                        color: accentTextHex,
+                                    }}
+                                    className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase"
+                                >
+                                    {isOnline ? "Online" : "Offline"}
+                                </span>
+                            </div>
+                            <div className="text-xs font-black truncate">
+                                {examiner.campusName || examiner.schoolName}
+                            </div>
+                            <div className="text-[11px] font-semibold opacity-85 truncate">
+                                {examiner.name} •{" "}
+                                <span style={{ color: accentTextHex }} className="font-mono font-bold">
+                                    {examiner.examinerCode}
+                                </span>
+                            </div>
+                        </div>
+
+                        {renderSidebarNavContent(false, () => setMobileDrawerOpen(false))}
+                    </div>
+
+                    {renderSidebarFooterActions(false, () => setMobileDrawerOpen(false))}
+                </div>
+            </div>
 
             {/* Live Camera Scanner Modal (mobile viewports or explicit desktop fullscreen) */}
             {showCamera &&

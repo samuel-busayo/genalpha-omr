@@ -277,6 +277,22 @@ fn install_downloaded_update(app: tauri::AppHandle, filename: String) -> Result<
 }
 
 #[tauri::command]
+fn cleanup_stale_update_files(app: tauri::AppHandle, current_version: String) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let ctrl = app.state::<desktop_updater::DesktopUpdateControl>();
+        ctrl.cleanup_stale_files(&app, &current_version);
+        return Ok(());
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, current_version);
+        Ok(())
+    }
+}
+
+#[tauri::command]
 async fn open_in_app_browser(
     app: tauri::AppHandle,
     url: String,
@@ -428,6 +444,12 @@ pub fn run() {
 
     builder
         .setup(|_app| {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let version = _app.package_info().version.to_string();
+                let ctrl = _app.state::<desktop_updater::DesktopUpdateControl>();
+                ctrl.cleanup_stale_files(_app.handle(), &version);
+            }
             #[cfg(target_os = "windows")]
             if let Some(main_window) = _app.get_webview_window("main") {
                 let _ = main_window.with_webview(|platform_webview| {
@@ -474,7 +496,8 @@ pub fn run() {
             pause_update_download,
             cancel_update_download,
             get_update_download_state,
-            install_downloaded_update
+            install_downloaded_update,
+            cleanup_stale_update_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running GenAlpha OMR application");

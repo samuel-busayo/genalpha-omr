@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 
 function cleanSubdomainParam(raw: string): string {
     let s = decodeURIComponent(String(raw || "")).trim().toLowerCase();
@@ -84,13 +85,15 @@ export async function GET(
             );
         }
 
+        const effectiveBranding = resolveEffectiveSchoolBranding(school, school.group);
+
         return NextResponse.json({
             isMultiCampus: false,
             subdomain: school.subdomain,
             name: school.name,
-            logoUrl: school.logoUrl || school.group?.logoUrl || null,
-            themePrimary: school.themePrimary || school.group?.themePrimary || null,
-            themeSecondary: school.themeSecondary || school.group?.themeSecondary || null,
+            logoUrl: effectiveBranding.logoUrl,
+            themePrimary: effectiveBranding.themePrimary,
+            themeSecondary: effectiveBranding.themeSecondary,
             campuses: [],
         });
     } catch (error) {

@@ -680,7 +680,7 @@ export function OmrCornerCropModal({
     return (
         <div className="fixed inset-0 z-[60] bg-slate-950 text-white flex flex-col">
             {/* Top Bar */}
-            <div className="px-4 py-3 bg-slate-950 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <div className="px-4 py-3 bg-slate-950 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 safe-area-pt">
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
                         <Crop className="h-4 w-4 text-emerald-400 shrink-0" />
@@ -768,7 +768,7 @@ export function OmrCornerCropModal({
             </div>
 
             {/* Bottom CamScanner-Style Toolbar + Filter Strip */}
-            <div className="bg-slate-950 border-t border-white/10 px-4 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] space-y-2.5 shrink-0">
+            <div className="bg-slate-950 border-t border-white/10 px-4 pt-2.5 safe-area-pb space-y-2.5 shrink-0">
                 {/* Enhancement Filter Presets */}
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                     <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400 shrink-0 mr-1" />

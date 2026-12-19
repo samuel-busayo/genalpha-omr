@@ -27,6 +27,7 @@ import {
 import type { AppUserSession } from "../../lib/auth";
 import { saveDocumentInSuite } from "../../lib/inAppBrowser";
 import { portalFetch } from "../../lib/portalApi";
+import { useAppVersion } from "../../lib/useAppVersion";
 import {
     buildPortalCacheKey,
     getCachedPortalData,
@@ -48,6 +49,7 @@ interface AdminDashboardProps {
     user: AppUserSession;
     token: string;
     campusOverrideId?: string | null;
+    hideTopSafeArea?: boolean;
     onUserUpdated?: (patch: Partial<AppUserSession>) => void;
     onSignOut: () => void;
 }
@@ -67,6 +69,7 @@ export function AdminDashboard({
     user,
     token,
     campusOverrideId = null,
+    hideTopSafeArea = false,
     onUserUpdated,
     onSignOut,
 }: AdminDashboardProps) {
@@ -89,6 +92,7 @@ export function AdminDashboard({
     } | null>(null);
 
     const [overview, setOverview] = useState<any>(() => cachedSeed?.overview || null);
+    const appVersion = useAppVersion();
     const [examsData, setExamsData] = useState<any>(() => cachedSeed?.exams || null);
     const [resultsData, setResultsData] = useState<any>(() => cachedSeed?.results || null);
     const [studentsData, setStudentsData] = useState<any>(() => cachedSeed?.students || null);
@@ -808,6 +812,7 @@ export function AdminDashboard({
             onSignOut={onSignOut}
             banner={banner}
             onDismissBanner={() => setBanner(null)}
+            hideTopSafeArea={hideTopSafeArea}
         >
             {/* OVERVIEW */}
             {activeTab === "overview" && (
@@ -2070,7 +2075,7 @@ export function AdminDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.7
+                                GenAlpha OMR v{appVersion}
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.

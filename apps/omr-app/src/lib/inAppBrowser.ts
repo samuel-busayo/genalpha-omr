@@ -10,6 +10,9 @@ export interface AndroidNativeBridge {
     cancelUpdateDownload?: (url: string, filename: string) => void;
     getUpdateDownloadState?: (url: string, filename: string) => string;
     installDownloadedUpdate?: (filename: string) => boolean;
+    cleanupStaleUpdates?: (currentVersion: string) => void;
+    syncWindowInsets?: () => void;
+    setSystemBarsTheme?: (isDark: Boolean) => void;
     saveBase64ToDownloads: (filename: string, mimeType: string, base64Data: string) => string;
 }
 

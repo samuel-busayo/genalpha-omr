@@ -17,6 +17,7 @@ import {
     mergeSchoolConfig,
     saveOnboardingState,
     saveSchoolConfig,
+    syncLocalBrandSnapshot,
     type RegisterSchoolResult,
 } from "./lib/auth";
 import { dbSaveSession } from "./lib/db";
@@ -27,7 +28,11 @@ import {
 } from "./lib/omrSync";
 import { ensurePortalCacheScope } from "./lib/portalCache";
 import { UpdateChecker } from "./components/UpdateChecker";
-import { initThemeListener } from "./lib/theme";
+import {
+    initThemeListener,
+    isDarkThemeActive,
+    subscribeResolvedTheme,
+} from "./lib/theme";
 
 type RootScreenState =
     | "loading"
@@ -49,9 +54,16 @@ function App() {
     const [syncedOnLogin, setSyncedOnLogin] = useState(false);
     const [syncMessage, setSyncMessage] = useState("Refreshing school portal...");
     const [syncProgressPercent, setSyncProgressPercent] = useState<number>(0);
+    const [sessionRestored, setSessionRestored] = useState<boolean>(false);
+    const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => isDarkThemeActive());
 
     useEffect(() => {
-        return initThemeListener();
+        const stopThemeListener = initThemeListener();
+        const stopDarkSub = subscribeResolvedTheme(setIsDarkTheme);
+        return () => {
+            stopThemeListener();
+            stopDarkSub();
+        };
     }, []);
 
     useEffect(() => {
@@ -75,9 +87,17 @@ function App() {
             if (auth?.examiner) {
                 const restored = auth.examiner;
                 ensurePortalCacheScope(restored.userId);
-                setCurrentUser(restored);
+                const mergedRestored: AppUserSession = {
+                    ...restored,
+                    schoolLogoUrl: config?.logoUrl || restored.schoolLogoUrl || null,
+                    themePrimary: config?.themePrimary || restored.themePrimary || null,
+                    themeSecondary: config?.themeSecondary || restored.themeSecondary || null,
+                };
+                setCurrentUser(mergedRestored);
                 setAuthToken(auth.token);
-                const roleUpper = String(restored.role || "EXAMINER").toUpperCase();
+                syncLocalBrandSnapshot(mergedRestored.themePrimary, mergedRestored.themeSecondary);
+                setSessionRestored(true);
+                const roleUpper = String(mergedRestored.role || "EXAMINER").toUpperCase();
                 if (roleUpper === "DIRECTOR") {
                     setAppState("director");
                 } else if (roleUpper === "ADMIN" || roleUpper === "SUPERADMIN") {
@@ -86,6 +106,7 @@ function App() {
                     setAppState("examiner");
                 }
             } else {
+                setSessionRestored(true);
                 // First installation & unauthenticated launch: allow the gradual logo icon reveal to settle smoothly
                 const elapsed = Date.now() - startedAt;
                 const remaining = Math.max(0, 1450 - elapsed);
@@ -108,7 +129,21 @@ function App() {
                         if (!active || !fresh.success || !fresh.config) return;
                         const merged = mergeSchoolConfig(config, fresh.config);
                         await saveSchoolConfig(merged).catch(() => { });
-                        if (active) setSchoolConfig(merged);
+                        if (!active) return;
+                        setSchoolConfig(merged);
+                        setCurrentUser((prev) => {
+                            if (!prev) return prev;
+                            const nextUser: AppUserSession = {
+                                ...prev,
+                                schoolLogoUrl: merged.logoUrl || prev.schoolLogoUrl || null,
+                                themePrimary: merged.themePrimary || prev.themePrimary || null,
+                                themeSecondary: merged.themeSecondary || prev.themeSecondary || null,
+                            };
+                            if (auth?.token) {
+                                dbSaveSession(nextUser, auth.token, true).catch(() => {});
+                            }
+                            return nextUser;
+                        });
                     })
                     .catch(() => { });
             }
@@ -120,10 +155,20 @@ function App() {
         };
     }, []);
 
-    // Dynamic institution theme variables across all role workspaces
+    // Dynamic institution theme variables across all role workspaces (overridden uniformly in Dark Mode)
     useEffect(() => {
-        const primary = currentUser?.themePrimary || schoolConfig?.themePrimary;
-        const secondary = currentUser?.themeSecondary || schoolConfig?.themeSecondary;
+        if (isDarkTheme) {
+            document.documentElement.style.setProperty("--primary-color", "#2563eb");
+            document.documentElement.style.setProperty("--secondary-color", "#38bdf8");
+            return;
+        }
+        // Preserve pre-painted localStorage brand colors while initial SQLite restore is running
+        if (!sessionRestored && !schoolConfig && !currentUser) {
+            return;
+        }
+        const primary = schoolConfig?.themePrimary || currentUser?.themePrimary;
+        const secondary = schoolConfig?.themeSecondary || currentUser?.themeSecondary;
+        syncLocalBrandSnapshot(primary, secondary);
         if (primary) {
             document.documentElement.style.setProperty("--primary-color", primary);
         } else {
@@ -134,7 +179,7 @@ function App() {
         } else {
             document.documentElement.style.removeProperty("--secondary-color");
         }
-    }, [schoolConfig, currentUser]);
+    }, [schoolConfig, currentUser, isDarkTheme, sessionRestored]);
 
     const handleLoginSuccess = async (loggedInUser: AppUserSession) => {
         ensurePortalCacheScope(loggedInUser.userId);
@@ -144,13 +189,26 @@ function App() {
         setSyncedOnLogin(false);
 
         const existingCfg = await getSchoolConfig().catch(() => null);
-        if (existingCfg && loggedInUser.schoolLogoUrl && existingCfg.logoUrl !== loggedInUser.schoolLogoUrl) {
-            const updated = { ...existingCfg, logoUrl: loggedInUser.schoolLogoUrl };
-            await saveSchoolConfig(updated).catch(() => { });
+        if (existingCfg) {
+            const updated: SchoolConfig = {
+                ...existingCfg,
+                ...(loggedInUser.schoolLogoUrl ? { logoUrl: loggedInUser.schoolLogoUrl } : {}),
+                ...(loggedInUser.themePrimary ? { themePrimary: loggedInUser.themePrimary } : {}),
+                ...(loggedInUser.themeSecondary ? { themeSecondary: loggedInUser.themeSecondary } : {}),
+            };
+            if (
+                updated.logoUrl !== existingCfg.logoUrl ||
+                updated.themePrimary !== existingCfg.themePrimary ||
+                updated.themeSecondary !== existingCfg.themeSecondary
+            ) {
+                await saveSchoolConfig(updated).catch(() => { });
+            }
             setSchoolConfig(updated);
-        } else if (existingCfg) {
-            setSchoolConfig(existingCfg);
         }
+        syncLocalBrandSnapshot(
+            loggedInUser.themePrimary || existingCfg?.themePrimary,
+            loggedInUser.themeSecondary || existingCfg?.themeSecondary
+        );
 
         const roleUpper = String(loggedInUser.role || "EXAMINER").toUpperCase();
         if (roleUpper === "DIRECTOR") {
@@ -289,10 +347,16 @@ function App() {
             saveSchoolConfig(nextCfg).catch(() => { });
             return nextCfg;
         });
+        if (patch.themePrimary !== undefined || patch.themeSecondary !== undefined) {
+            syncLocalBrandSnapshot(
+                patch.themePrimary ?? schoolConfig?.themePrimary ?? currentUser?.themePrimary,
+                patch.themeSecondary ?? schoolConfig?.themeSecondary ?? currentUser?.themeSecondary
+            );
+        }
     };
 
     return (
-        <div className="h-screen w-screen overflow-hidden bg-slate-50">
+        <div className="h-dvh w-screen overflow-hidden bg-slate-50">
             {appState === "loading" && (
                 <div className="h-full w-full flex flex-col items-center justify-center bg-white px-6 select-none">
                     <div className="flex flex-col items-center gap-5 text-center">

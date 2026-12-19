@@ -16,12 +16,15 @@ import {
 } from "lucide-react";
 import type { AppUserSession } from "../../lib/auth";
 import { resolvePortalAssetUrl } from "../../lib/config";
-import { getThemeMode, setThemeMode, THEME_CHANGED_EVENT, type ThemeMode } from "../../lib/theme";
+import { useAppVersion } from "../../lib/useAppVersion";
 import {
-    getContrastInk,
-    isLightHexColor,
-    normalizeHexColor,
-} from "../../lib/themeColors";
+    getThemeMode,
+    isDarkThemeActive,
+    setThemeMode,
+    subscribeResolvedTheme,
+    type ThemeMode,
+} from "../../lib/theme";
+import { getMenuThemePalette } from "../../lib/themeColors";
 import { triggerAppUpdateCheck } from "../UpdateChecker";
 
 export interface ShellNavChild {
@@ -52,6 +55,7 @@ interface UnifiedShellLayoutProps {
     banner?: { text: string; tone: "info" | "success" | "warn" | "error" } | null;
     onDismissBanner?: () => void;
     headerExtra?: React.ReactNode;
+    hideTopSafeArea?: boolean;
     children: React.ReactNode;
 }
 
@@ -68,11 +72,14 @@ export function UnifiedShellLayout({
     banner,
     onDismissBanner,
     headerExtra,
+    hideTopSafeArea = false,
     children,
 }: UnifiedShellLayoutProps) {
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
+    const appVersion = useAppVersion();
+    const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => isDarkThemeActive());
 
     // Keep accordion groups containing the active tab open initially (matching web Sidebar)
     const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
@@ -94,9 +101,10 @@ export function UnifiedShellLayout({
     }, [activeTab, navItems]);
 
     useEffect(() => {
-        const onThemeChange = () => setThemeModeState(getThemeMode());
-        window.addEventListener(THEME_CHANGED_EVENT, onThemeChange);
-        return () => window.removeEventListener(THEME_CHANGED_EVENT, onThemeChange);
+        return subscribeResolvedTheme((dark) => {
+            setIsDarkTheme(dark);
+            setThemeModeState(getThemeMode());
+        });
     }, []);
 
     const cycleTheme = () => {
@@ -106,14 +114,16 @@ export function UnifiedShellLayout({
         setThemeModeState(next);
     };
 
-    const primaryHex = normalizeHexColor(user.themePrimary, "#141f52");
-    const secondaryHex = normalizeHexColor(user.themeSecondary, "#ffd700");
-    const lightPrimary = isLightHexColor(primaryHex);
-    const sidebarInk = getContrastInk(primaryHex);
-    const sidebarMutedInk = lightPrimary ? "rgba(15, 23, 42, 0.72)" : "rgba(226, 232, 240, 0.85)";
-    const sidebarBorder = lightPrimary ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.12)";
-    const sidebarSurfaceHover = lightPrimary ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.12)";
-    const secondaryInk = getContrastInk(secondaryHex);
+    const {
+        primaryHex,
+        secondaryHex,
+        accentTextHex,
+        ink: sidebarInk,
+        mutedInk: sidebarMutedInk,
+        border: sidebarBorder,
+        surfaceHover: sidebarSurfaceHover,
+        secondaryInk,
+    } = getMenuThemePalette(user.themePrimary, user.themeSecondary, isDarkTheme);
 
     const logoSrc = resolvePortalAssetUrl(user.schoolLogoUrl);
     const flatMobileTabs = navItems.flatMap((item) =>
@@ -161,7 +171,7 @@ export function UnifiedShellLayout({
                             >
                                 <span className={`flex items-center ${isCompact ? "" : "gap-3"} min-w-0`}>
                                     <span
-                                        style={{ color: isChildActive ? secondaryHex : sidebarMutedInk }}
+                                        style={{ color: isChildActive ? accentTextHex : sidebarMutedInk }}
                                         className="shrink-0 flex items-center"
                                     >
                                         <Icon className="h-[18px] w-[18px]" />
@@ -267,10 +277,14 @@ export function UnifiedShellLayout({
     );
 
     return (
-        <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 font-sans">
+        <div className="flex h-dvh w-screen overflow-hidden bg-slate-50 text-slate-900 font-sans">
             {/* Desktop Push-In / Push-Out Collapsible Sidebar (matches Web Sidebar UX/UI) */}
             <aside
-                style={{ backgroundColor: primaryHex, color: sidebarInk }}
+                style={{
+                    backgroundColor: primaryHex,
+                    color: sidebarInk,
+                    borderRight: isDarkTheme ? `1px solid ${sidebarBorder}` : undefined,
+                }}
                 className={`hidden md:flex h-full flex-col transition-all duration-300 ease-in-out relative shadow-lg z-20 select-none shrink-0 ${sidebarCollapsed ? "w-[70px]" : "w-[260px]"
                     }`}
             >
@@ -301,7 +315,7 @@ export function UnifiedShellLayout({
                 >
                     <div className="flex items-center gap-2.5 overflow-hidden">
                         {logoSrc ? (
-                            <div className="min-w-[28px] h-7 w-7 bg-white rounded-lg overflow-hidden flex items-center justify-center p-0.5 shrink-0 shadow-xs">
+                            <div className="min-w-[28px] h-7 w-7 omr-brand-badge bg-white rounded-lg overflow-hidden flex items-center justify-center p-0.5 shrink-0 shadow-xs">
                                 <img
                                     src={logoSrc}
                                     alt={user.schoolName}
@@ -313,7 +327,7 @@ export function UnifiedShellLayout({
                                 style={{ backgroundColor: sidebarSurfaceHover }}
                                 className="min-w-[28px] h-7 w-7 flex items-center justify-center rounded-lg shrink-0"
                             >
-                                <span style={{ color: secondaryHex }} className="flex items-center">
+                                <span style={{ color: accentTextHex }} className="flex items-center">
                                     <ScanLine className="h-4 w-4" />
                                 </span>
                             </div>
@@ -336,7 +350,7 @@ export function UnifiedShellLayout({
                     <button
                         type="button"
                         onClick={() => triggerAppUpdateCheck()}
-                        title={sidebarCollapsed ? "Check for Updates (v0.1.7)" : undefined}
+                        title={sidebarCollapsed ? `Check for Updates (v${appVersion})` : undefined}
                         style={{ color: sidebarMutedInk }}
                         className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "justify-between px-3"
                             } rounded-xl py-2 text-[13px] font-semibold hover:bg-white/10 transition-colors`}
@@ -346,7 +360,7 @@ export function UnifiedShellLayout({
                             {!sidebarCollapsed && <span className="truncate">Check Updates</span>}
                         </span>
                         {!sidebarCollapsed && (
-                            <span className="text-[10px] font-black opacity-80">v0.1.7</span>
+                            <span className="text-[10px] font-black opacity-80">v{appVersion}</span>
                         )}
                     </button>
 
@@ -384,10 +398,13 @@ export function UnifiedShellLayout({
                 </div>
             </aside>
 
-            {/* Main Content Column (matches apps/web/app/(portal)/layout.tsx h-14 Top Bar!) */}
+            {/* Main Content Column (matches apps/web/app/(portal)/layout.tsx min-h-14 Top Bar with Android notch clearance) */}
             <div className="flex flex-col flex-1 overflow-hidden min-w-0">
-                <header className="flex h-14 items-center justify-between border-b border-slate-200 bg-white px-3 md:px-5 shrink-0 transition-all min-w-0 gap-2 safe-area-pt">
-                    <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
+                <header
+                    className={`flex min-h-[3.5rem] items-center justify-between border-b border-slate-200 bg-white px-3 md:px-5 pb-2 shrink-0 transition-all min-w-0 gap-2 ${hideTopSafeArea ? "pt-2" : "safe-area-header-pt"
+                        }`}
+                >
+                    <div className="flex flex-1 items-center gap-2 sm:gap-3.5 min-w-0">
                         <button
                             type="button"
                             onClick={() => setMobileDrawerOpen(true)}
@@ -396,9 +413,9 @@ export function UnifiedShellLayout({
                         >
                             <Menu className="h-5 w-5" />
                         </button>
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
                             {logoSrc && (
-                                <div className="h-8 w-8 rounded-lg border border-slate-200 bg-white p-0.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                                <div className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg border border-slate-200 omr-brand-badge bg-white p-0.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
                                     <img
                                         src={logoSrc}
                                         alt={`${user.schoolName} Logo`}
@@ -406,13 +423,13 @@ export function UnifiedShellLayout({
                                     />
                                 </div>
                             )}
-                            <span className="font-black text-primary text-sm sm:text-lg lg:text-xl tracking-tight truncate max-w-[165px] sm:max-w-[360px] lg:max-w-none">
+                            <span className="font-black text-primary text-sm sm:text-lg lg:text-xl tracking-tight truncate min-w-0">
                                 {user.schoolName}
                             </span>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-3.5 shrink-0">
                         {headerExtra}
 
                         <span
@@ -443,11 +460,11 @@ export function UnifiedShellLayout({
                         <button
                             type="button"
                             onClick={() => triggerAppUpdateCheck()}
-                            title="Check for App Updates (v0.1.7)"
-                            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2 sm:px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-slate-600 transition shrink-0"
+                            title={`Check for App Updates (v${appVersion})`}
+                            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition shrink-0"
                         >
                             <Download className="h-3 w-3 text-primary" />
-                            <span>v0.1.7</span>
+                            <span>v{appVersion}</span>
                         </button>
 
                         <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-4">
@@ -500,7 +517,7 @@ export function UnifiedShellLayout({
                 </main>
 
                 {/* Responsive Mobile Quick Bottom Navigation */}
-                <nav className="md:hidden bg-white border-t border-slate-200 px-2 py-1.5 safe-area-pb flex items-center justify-around shrink-0">
+                <nav className="md:hidden bg-white border-t border-slate-200 px-1.5 pt-1.5 safe-area-pb flex items-center justify-around gap-0.5 shrink-0">
                     {mobilePrimaryTabs.map((item) => {
                         const Icon = item.icon;
                         const active =
@@ -553,7 +570,11 @@ export function UnifiedShellLayout({
                     onClick={() => setMobileDrawerOpen(false)}
                 />
                 <div
-                    style={{ backgroundColor: primaryHex, color: sidebarInk }}
+                    style={{
+                        backgroundColor: primaryHex,
+                        color: sidebarInk,
+                        borderRight: isDarkTheme ? `1px solid ${sidebarBorder}` : undefined,
+                    }}
                     className={`relative z-10 w-64 max-w-[82vw] h-full flex flex-col shadow-2xl transition-transform duration-300 ease-out safe-area-pt safe-area-pb ${mobileDrawerOpen ? "translate-x-0" : "-translate-x-full"
                         }`}
                 >
@@ -563,7 +584,7 @@ export function UnifiedShellLayout({
                     >
                         <div className="flex items-center gap-2 min-w-0">
                             {logoSrc ? (
-                                <div className="h-7 w-7 bg-white rounded-lg p-0.5 flex items-center justify-center shrink-0">
+                                <div className="h-7 w-7 omr-brand-badge bg-white rounded-lg p-0.5 flex items-center justify-center shrink-0">
                                     <img
                                         src={logoSrc}
                                         alt={user.schoolName}
@@ -571,7 +592,7 @@ export function UnifiedShellLayout({
                                     />
                                 </div>
                             ) : (
-                                <span style={{ color: secondaryHex }}>
+                                <span style={{ color: accentTextHex }}>
                                     <ScanLine className="h-4 w-4" />
                                 </span>
                             )}
@@ -606,7 +627,7 @@ export function UnifiedShellLayout({
                                 <Download className="h-[18px] w-[18px]" />
                                 <span>Check Updates</span>
                             </span>
-                            <span className="text-[10px] font-black opacity-80">v0.1.7</span>
+                            <span className="text-[10px] font-black opacity-80">v{appVersion}</span>
                         </button>
                         <button
                             type="button"

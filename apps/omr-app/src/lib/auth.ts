@@ -145,15 +145,46 @@ export async function removeSavedAccount(
     return dbRemoveSavedAccount(userId, schoolId);
 }
 
+export const BRAND_CACHE_STORAGE_KEY = "genalpha_omr_brand_v1";
+
+export function syncLocalBrandSnapshot(
+    themePrimary?: string | null,
+    themeSecondary?: string | null,
+    clearIfEmpty = false
+): void {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    try {
+        const primary = String(themePrimary || "").trim();
+        const secondary = String(themeSecondary || "").trim();
+        if (!primary && !secondary) {
+            if (clearIfEmpty) {
+                window.localStorage.removeItem(BRAND_CACHE_STORAGE_KEY);
+            }
+            return;
+        }
+        window.localStorage.setItem(
+            BRAND_CACHE_STORAGE_KEY,
+            JSON.stringify({
+                themePrimary: primary || null,
+                themeSecondary: secondary || null,
+            })
+        );
+    } catch {
+        // Ignore storage write failure in restricted webviews
+    }
+}
+
 export async function getSchoolConfig(): Promise<SchoolConfig | null> {
     return dbGetSchoolConfig();
 }
 
 export async function saveSchoolConfig(config: SchoolConfig) {
+    syncLocalBrandSnapshot(config.themePrimary, config.themeSecondary);
     return dbSaveSchoolConfig(config);
 }
 
 export async function clearSchoolConfig() {
+    syncLocalBrandSnapshot(null, null, true);
     return dbClearSchoolConfig();
 }
 
@@ -287,6 +318,7 @@ export async function loginAppUser(options: {
             const rawProfile = data.user || data.examiner;
             const user = normalizeAuthenticatedUser(rawProfile, cleanSubdomain);
             ensurePortalCacheScope(user.userId);
+            syncLocalBrandSnapshot(user.themePrimary, user.themeSecondary);
 
             await Promise.all([
                 dbSaveSession(user, data.token, saveLoginDetails),
@@ -405,19 +437,43 @@ export async function resumeSavedAccount(
 
     ensurePortalCacheScope(user.userId);
 
+    const applyBrandFromMeta = async (metaConfig: SchoolConfig) => {
+        const merged = mergeSchoolConfig(null, {
+            ...metaConfig,
+            campusId: undefined,
+        });
+        await dbSaveSchoolConfig(merged).catch(() => {});
+        syncLocalBrandSnapshot(merged.themePrimary, merged.themeSecondary);
+        let mutated = false;
+        if (merged.logoUrl && merged.logoUrl !== user.schoolLogoUrl) {
+            user.schoolLogoUrl = merged.logoUrl;
+            mutated = true;
+        }
+        if (merged.themePrimary && merged.themePrimary !== user.themePrimary) {
+            user.themePrimary = merged.themePrimary;
+            mutated = true;
+        }
+        if (merged.themeSecondary && merged.themeSecondary !== user.themeSecondary) {
+            user.themeSecondary = merged.themeSecondary;
+            mutated = true;
+        }
+        if (merged.name && !user.schoolName) {
+            user.schoolName = merged.name;
+            mutated = true;
+        }
+        return mutated;
+    };
+
     // If online, validate token with the lightweight /api/omr/auth endpoint (1 indexed PK query)
     if (typeof navigator === "undefined" || navigator.onLine) {
         const metaPromise = fetchSchoolMetadata(account.subdomain)
             .then(async (meta) => {
                 if (meta?.success && meta.config) {
-                    const merged = mergeSchoolConfig(null, {
-                        ...meta.config,
-                        campusId: undefined,
-                    });
-                    await dbSaveSchoolConfig(merged).catch(() => {});
+                    return await applyBrandFromMeta(meta.config);
                 }
+                return false;
             })
-            .catch(() => {});
+            .catch(() => false);
 
         try {
             const httpFetch = getHttpClient();
@@ -433,16 +489,50 @@ export async function resumeSavedAccount(
                     error: payload.error || "Saved login expired. Please type your password to continue.",
                 };
             }
+            if (res.ok) {
+                const authPayload = await res.json().catch(() => null);
+                if (authPayload?.valid) {
+                    if (authPayload.schoolLogoUrl !== undefined) {
+                        user.schoolLogoUrl = authPayload.schoolLogoUrl || null;
+                    }
+                    if (authPayload.themePrimary) {
+                        user.themePrimary = String(authPayload.themePrimary);
+                    }
+                    if (authPayload.themeSecondary) {
+                        user.themeSecondary = String(authPayload.themeSecondary);
+                    }
+                    if (authPayload.schoolName && String(user.role || "").toUpperCase() === "DIRECTOR") {
+                        user.schoolName = String(authPayload.schoolName);
+                    }
+                }
+            }
         } catch {
             // Allow offline resume for Examiner or cached view
         }
-        // Only await metadata if saved account lacked branding details; otherwise finish in background
-        if (!account.schoolLogoUrl && !account.themePrimary) {
+        // Only await metadata if account still lacks branding details; otherwise update SQLite when done
+        if (!account.schoolLogoUrl && !user.themePrimary) {
             await metaPromise;
+        } else {
+            metaPromise
+                .then(async (didMutate) => {
+                    if (didMutate) {
+                        await dbSaveSession(user, account.token, true).catch(() => {});
+                    }
+                })
+                .catch(() => {});
         }
     }
 
+    syncLocalBrandSnapshot(user.themePrimary, user.themeSecondary);
     await dbSaveSession(user, account.token, true);
+    await dbUpsertSavedAccount({
+        ...account,
+        schoolName: user.schoolName,
+        campusName: user.campusName || null,
+        schoolLogoUrl: user.schoolLogoUrl || null,
+        themePrimary: user.themePrimary || null,
+        themeSecondary: user.themeSecondary || null,
+    }).catch(() => {});
     return { success: true, user };
 }
 

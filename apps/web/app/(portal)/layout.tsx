@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { getPortalRole } from "@/app/actions/user-role";
 import { CbtDownloadButton } from "@/components/cbt-download-button";
 import { NotificationBell } from "@/components/notification-bell";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { hexToHsl } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -131,9 +132,10 @@ export default async function PortalLayout({
                 schoolName = sch.name;
             }
 
-            schoolLogoUrl = sch.logoUrl || grp?.logoUrl || null;
-            themePrimary = sch.themePrimary || grp?.themePrimary || null;
-            themeSecondary = sch.themeSecondary || grp?.themeSecondary || null;
+            const effectiveBranding = resolveEffectiveSchoolBranding(sch, grp);
+            schoolLogoUrl = effectiveBranding.logoUrl;
+            themePrimary = effectiveBranding.themePrimary;
+            themeSecondary = effectiveBranding.themeSecondary;
 
             // Suspended if either the specific campus OR the overarching school group is suspended
             isSuspended = sch.status === "SUSPENDED" || grp?.status === "SUSPENDED";

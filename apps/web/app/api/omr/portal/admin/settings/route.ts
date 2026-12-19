@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 import { normalizeHexBrandColor, requireCampusPortalAuth } from "@/lib/omr-portal-helpers";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 
 export async function OPTIONS() {
     return omrOptionsResponse();
@@ -13,7 +14,17 @@ export async function GET(req: Request) {
 
         const school = await db.school.findUnique({
             where: { id: auth.schoolId },
-            include: { group: { select: { name: true, subdomain: true, logoUrl: true } } },
+            include: {
+                group: {
+                    select: {
+                        name: true,
+                        subdomain: true,
+                        logoUrl: true,
+                        themePrimary: true,
+                        themeSecondary: true,
+                    },
+                },
+            },
         });
         if (!school) return omrJson({ error: "School not found." }, { status: 404 });
 
@@ -28,9 +39,7 @@ export async function GET(req: Request) {
                 phone: school.phone,
                 address: school.address,
                 slogan: school.slogan,
-                logoUrl: school.logoUrl || school.group?.logoUrl || null,
-                themePrimary: school.themePrimary,
-                themeSecondary: school.themeSecondary,
+                ...resolveEffectiveSchoolBranding(school, school.group),
                 status: school.status,
                 isGroupMember: Boolean(school.groupId),
             },
@@ -51,8 +60,14 @@ export async function PATCH(req: Request) {
             return omrJson({ error: "Please enter a valid school email address." }, { status: 400 });
         }
 
+        const currentSchool = await db.school.findUnique({
+            where: { id: auth.schoolId },
+            select: { groupId: true },
+        });
+        const isGroupMember = Boolean(currentSchool?.groupId);
+
         const updateData: Record<string, any> = {};
-        if (body?.name !== undefined && String(body.name).trim()) {
+        if (!isGroupMember && body?.name !== undefined && String(body.name).trim()) {
             updateData.name = String(body.name).trim();
         }
         if (body?.campusName !== undefined) {
@@ -62,10 +77,12 @@ export async function PATCH(req: Request) {
         if (body?.phone !== undefined) updateData.phone = String(body.phone || "").trim() || null;
         if (body?.slogan !== undefined) updateData.slogan = String(body.slogan || "").trim() || null;
         if (email !== undefined) updateData.email = email;
-        if (body?.logoUrl !== undefined) updateData.logoUrl = String(body.logoUrl || "").trim() || null;
+        if (!isGroupMember && body?.logoUrl !== undefined) {
+            updateData.logoUrl = String(body.logoUrl || "").trim() || null;
+        }
 
-        const primary = normalizeHexBrandColor(body?.themePrimary);
-        const secondary = normalizeHexBrandColor(body?.themeSecondary);
+        const primary = !isGroupMember ? normalizeHexBrandColor(body?.themePrimary) : null;
+        const secondary = !isGroupMember ? normalizeHexBrandColor(body?.themeSecondary) : null;
         if (primary) updateData.themePrimary = primary;
         if (secondary) updateData.themeSecondary = secondary;
 
@@ -83,10 +100,30 @@ export async function PATCH(req: Request) {
                 logoUrl: true,
                 themePrimary: true,
                 themeSecondary: true,
+                group: {
+                    select: {
+                        logoUrl: true,
+                        themePrimary: true,
+                        themeSecondary: true,
+                    },
+                },
             },
         });
 
-        return omrJson({ success: true, school: updated });
+        const branding = resolveEffectiveSchoolBranding(updated, updated.group);
+        return omrJson({
+            success: true,
+            school: {
+                id: updated.id,
+                name: updated.name,
+                campusName: updated.campusName,
+                address: updated.address,
+                email: updated.email,
+                phone: updated.phone,
+                slogan: updated.slogan,
+                ...branding,
+            },
+        });
     } catch (error) {
         console.error("[Admin Settings PATCH] Error:", error);
         return omrJson({ error: "Failed to update school settings." }, { status: 500 });

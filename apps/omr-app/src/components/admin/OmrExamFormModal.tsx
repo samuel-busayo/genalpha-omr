@@ -315,8 +315,8 @@ export function OmrExamFormModal({
     };
 
     return (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="w-full max-w-xl max-h-[84vh] flex flex-col bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 safe-area-pt safe-area-pb-ime">
+            <div className="w-full max-w-xl max-h-[86dvh] flex flex-col bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
                 <div className="p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
                     <div className="flex items-start gap-3">
                         <div className="h-9 w-9 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">

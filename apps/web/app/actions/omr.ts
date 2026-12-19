@@ -27,6 +27,7 @@ import {
 } from "@/lib/omr-exam-mutations";
 import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
 import { syncExamCompletionStatus } from "@/lib/omr-exam-lifecycle";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import {
     generateAnswerKeySampleFile,
     parseAnswerKeyUploadBuffer,
@@ -728,18 +729,21 @@ export async function getOmrExamDetail(examId: string) {
             schoolName: school?.campusName
                 ? `${school.group?.name || school.name} — ${school.campusName}`
                 : school?.name || "GenAlpha OMR Institution",
-            schoolInfo: {
-                name: school?.campusName
-                    ? `${school.group?.name || school.name} — ${school.campusName}`
-                    : school?.name || "GenAlpha OMR Institution",
-                address: school?.address || "",
-                email: school?.email || "",
-                phone: school?.phone || "",
-                slogan: school?.slogan || "",
-                logoUrl: school?.logoUrl || school?.group?.logoUrl || "",
-                themePrimary: school?.themePrimary || school?.group?.themePrimary || "#141f52",
-                themeSecondary: school?.themeSecondary || school?.group?.themeSecondary || "#FFD700",
-            },
+            schoolInfo: (() => {
+                const b = resolveEffectiveSchoolBranding(school, school?.group);
+                return {
+                    name: school?.campusName
+                        ? `${school.group?.name || school.name} — ${school.campusName}`
+                        : school?.name || "GenAlpha OMR Institution",
+                    address: school?.address || "",
+                    email: school?.email || "",
+                    phone: school?.phone || "",
+                    slogan: school?.slogan || "",
+                    logoUrl: b.logoUrl || "",
+                    themePrimary: b.themePrimary || "#141f52",
+                    themeSecondary: b.themeSecondary || "#FFD700",
+                };
+            })(),
         };
     } catch (error: any) {
         return { success: false, error: formatServerError(error, "Failed to load OMR exam details") };
@@ -2283,18 +2287,20 @@ export async function getExaminerPortalOverview() {
                     (role === "ADMIN" ? "CAMPUS-ADMIN" : "EXAMINER"),
                 phone: examinerProfile?.phone || "",
             },
-            school: {
-                id: school?.id || schoolId,
-                name: school?.campusName
-                    ? `${school.group?.name || school.name} — ${school.campusName}`
-                    : school?.name || "GenAlpha OMR Institution",
-                campusName: school?.campusName || null,
-                subdomain: resolvedSubdomain,
-                themePrimary: school?.themePrimary || school?.group?.themePrimary || "#141f52",
-                themeSecondary:
-                    school?.themeSecondary || school?.group?.themeSecondary || "#FFD700",
-                logoUrl: school?.logoUrl || school?.group?.logoUrl || null,
-            },
+            school: (() => {
+                const b = resolveEffectiveSchoolBranding(school, school?.group);
+                return {
+                    id: school?.id || schoolId,
+                    name: school?.campusName
+                        ? `${school.group?.name || school.name} — ${school.campusName}`
+                        : school?.name || "GenAlpha OMR Institution",
+                    campusName: school?.campusName || null,
+                    subdomain: resolvedSubdomain,
+                    themePrimary: b.themePrimary || "#141f52",
+                    themeSecondary: b.themeSecondary || "#FFD700",
+                    logoUrl: b.logoUrl,
+                };
+            })(),
             exams: enrichedExams,
             recentSyncBatches: resultPackages.map((rp: any) => ({
                 id: rp.id,
@@ -2634,17 +2640,19 @@ export async function getExaminerExamDetail(examId: string) {
             })),
             schoolName,
             subdomain: resolvedSubdomain,
-            schoolInfo: {
-                name: schoolName,
-                address: school?.address || "",
-                email: school?.email || "",
-                phone: school?.phone || "",
-                slogan: school?.slogan || "",
-                logoUrl: school?.logoUrl || school?.group?.logoUrl || "",
-                themePrimary: school?.themePrimary || school?.group?.themePrimary || "#141f52",
-                themeSecondary:
-                    school?.themeSecondary || school?.group?.themeSecondary || "#FFD700",
-            },
+            schoolInfo: (() => {
+                const b = resolveEffectiveSchoolBranding(school, school?.group);
+                return {
+                    name: schoolName,
+                    address: school?.address || "",
+                    email: school?.email || "",
+                    phone: school?.phone || "",
+                    slogan: school?.slogan || "",
+                    logoUrl: b.logoUrl || "",
+                    themePrimary: b.themePrimary || "#141f52",
+                    themeSecondary: b.themeSecondary || "#FFD700",
+                };
+            })(),
             releaseInfo: getOmrAppReleaseInfo(),
         };
     } catch (error: any) {

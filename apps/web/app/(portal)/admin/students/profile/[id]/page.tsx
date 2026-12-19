@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 import { StudentProfileForm } from "./profile-form";
@@ -27,7 +28,12 @@ export default async function StudentProfilePage({
     const [school, student, rawClasses] = await Promise.all([
         db.school.findUnique({
             where: { id: user.schoolId },
-            select: { name: true, themePrimary: true },
+            select: {
+                name: true,
+                themePrimary: true,
+                themeSecondary: true,
+                group: { select: { themePrimary: true, themeSecondary: true } },
+            },
         }),
         db.studentProfile.findFirst({
             where: { id, schoolId: user.schoolId },
@@ -60,7 +66,8 @@ export default async function StudentProfilePage({
         notFound();
     }
 
-    const schoolThemeColor = school?.themePrimary || "#1d4ed8";
+    const schoolThemeColor =
+        resolveEffectiveSchoolBranding(school, school?.group).themePrimary || "#141f52";
     const classes = rawClasses.map((c) => ({ id: c.id, name: c.name }));
     const allArms = rawClasses.flatMap((c) => c.arms);
 

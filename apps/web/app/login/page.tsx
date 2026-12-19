@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { resolveTenant } from "@/lib/tenant";
+import { resolveEffectiveSchoolBranding, resolveTenant } from "@/lib/tenant";
 import { LoginClientForm } from "./client-form";
 import { hexToHsl } from "@/lib/utils";
 import { ScanLine } from "lucide-react";
 import { Metadata } from "next";
+import { getOmrAppReleaseInfo } from "@/lib/omr-app-release";
 
 export const metadata: Metadata = {
     title: "Login to your OMR Portal — GenAlpha OMR",
@@ -16,6 +17,7 @@ export const metadata: Metadata = {
 };
 
 export default async function LoginPage() {
+    const appVersion = getOmrAppReleaseInfo().version;
     const headersList = await headers();
     const subdomain = headersList.get("x-subdomain");
 
@@ -53,12 +55,13 @@ export default async function LoginPage() {
         } else if (tenant.type === "CAMPUS_DIRECT") {
             const sch = tenant.school;
             const grp = tenant.group;
+            const effectiveBranding = resolveEffectiveSchoolBranding(sch, grp);
             schoolName = sch.campusName ? `${grp?.name || sch.name} — ${sch.campusName}` : sch.name;
             title = `Welcome to ${schoolName}`;
             subtitle = "Print custom exam sheets, scan with mobile, and instantly sync graded results.";
-            schoolLogoUrl = sch.logoUrl || grp?.logoUrl || null;
-            themePrimary = sch.themePrimary || grp?.themePrimary || null;
-            themeSecondary = sch.themeSecondary || grp?.themeSecondary || null;
+            schoolLogoUrl = effectiveBranding.logoUrl;
+            themePrimary = effectiveBranding.themePrimary;
+            themeSecondary = effectiveBranding.themeSecondary;
             fixedCampusId = sch.id;
             activeCampusLabel = sch.campusName?.trim() || sch.name;
         } else {
@@ -145,7 +148,11 @@ export default async function LoginPage() {
                     <div className="mt-4 pt-3 border-t border-slate-100 w-full">
                         <p className="text-[9px] sm:text-[10px] font-bold text-slate-400 capitalize tracking-[0.14em] sm:tracking-[0.2em] flex items-center justify-center gap-2 text-center">
                             <span className="h-px w-4 sm:w-8 shrink-0 bg-slate-200" />
-                            <span>{schoolName ? `Powered by GenAlpha OMR Engine v0.1.1` : `GenAlpha OMR Engine v0.1.1`}</span>
+                            <span>
+                                {schoolName
+                                    ? `Powered by GenAlpha OMR Engine v${appVersion}`
+                                    : `GenAlpha OMR Engine v${appVersion}`}
+                            </span>
                             <span className="h-px w-4 sm:w-8 shrink-0 bg-slate-200" />
                         </p>
                     </div>

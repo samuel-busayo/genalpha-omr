@@ -12,7 +12,7 @@ import {
     deduplicateEndpointUrls,
     getPortalBaseUrl,
 } from "../lib/config";
-import { AppPlatform, getAppRuntimeInfo } from "../lib/runtimePlatform";
+import { APP_VERSION, AppPlatform, getAppRuntimeInfo } from "../lib/runtimePlatform";
 
 export const OMR_CHECK_UPDATES_EVENT = "omr:check-for-updates";
 
@@ -163,8 +163,9 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
     const [status, setStatus] = useState<CheckStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string>("");
     const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-    const [currentVersion, setCurrentVersion] = useState<string>("0.1.7");
+    const [currentVersion, setCurrentVersion] = useState<string>(APP_VERSION);
     const [downloadState, setDownloadState] = useState<DownloadState>(INITIAL_DOWNLOAD_STATE);
+    const [isPillDismissed, setIsPillDismissed] = useState(false);
     const [runtimePlatform, setRuntimePlatform] = useState<AppPlatform>(() => {
         if (typeof navigator === "undefined") return "android";
         const ua = navigator.userAgent || "";
@@ -184,6 +185,10 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
     const downloadStageRef = useRef<DownloadStage>("idle");
     downloadStageRef.current = downloadState.stage;
+    const currentVersionRef = useRef<string>(currentVersion);
+    currentVersionRef.current = currentVersion;
+    const latestVersionRef = useRef<string | null>(null);
+    latestVersionRef.current = versionInfo?.version || null;
 
     const isActivelyDownloading =
         downloadState.stage === "downloading" ||
@@ -191,12 +196,28 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         downloadState.stage === "verifying" ||
         downloadState.stage === "installing";
 
-    // Read installed app version and OS platform cleanly once on mount
+    const cleanupStaleNativeUpdates = useCallback(async (installedVer: string) => {
+        if (!installedVer) return;
+        try {
+            if (typeof window !== "undefined" && window.GenAlphaNative?.cleanupStaleUpdates) {
+                window.GenAlphaNative.cleanupStaleUpdates(installedVer);
+                return;
+            }
+            if (isTauriEnvironment()) {
+                await invoke("cleanup_stale_update_files", { currentVersion: installedVer });
+            }
+        } catch {
+            // Non-fatal in pure browser dev mode
+        }
+    }, []);
+
+    // Read installed app version, purge any cached installers from this or older versions, and detect OS platform
     useEffect(() => {
         let isMounted = true;
         getAppRuntimeInfo().then((info) => {
             if (!isMounted) return;
             setCurrentVersion(info.version);
+            currentVersionRef.current = info.version;
             setRuntimePlatform(info.platform);
             if (info.platform === "windows") {
                 setSelectedTarget((prev) =>
@@ -207,11 +228,12 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             } else if (info.platform === "android") {
                 setSelectedTarget("android");
             }
+            void cleanupStaleNativeUpdates(info.version);
         });
         return () => {
             isMounted = false;
         };
-    }, []);
+    }, [cleanupStaleNativeUpdates]);
 
     const performUpdateCheck = useCallback(async () => {
         setIsOpen(true);
@@ -247,7 +269,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
 
         try {
             const runtime = await getAppRuntimeInfo();
-            const current = runtime.version || currentVersion || "0.1.7";
+            const current = runtime.version || currentVersion || APP_VERSION;
             setCurrentVersion(current);
             setRuntimePlatform(runtime.platform);
 
@@ -295,12 +317,16 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             }
 
             setVersionInfo(info);
+            latestVersionRef.current = info.version;
 
             if (isNewerVersion(info.version, current)) {
                 setStatus("available");
                 console.log(`[OMR] Update available: ${current} -> ${info.version}`);
             } else {
                 setStatus("up-to-date");
+                setDownloadState(INITIAL_DOWNLOAD_STATE);
+                setIsPillDismissed(false);
+                void cleanupStaleNativeUpdates(current);
             }
         } catch (e: any) {
             console.warn("[OMR] Update check failed:", e);
@@ -331,6 +357,19 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         const applyProgress = (detail: any) => {
             const parsed = normalizeProgressPayload(detail);
             if (!parsed) return;
+            if (
+                !isDownloadStateRelevantForVersion(
+                    parsed,
+                    currentVersionRef.current,
+                    latestVersionRef.current
+                )
+            ) {
+                setDownloadState(INITIAL_DOWNLOAD_STATE);
+                return;
+            }
+            if (parsed.stage === "downloading" || parsed.stage === "installing") {
+                setIsPillDismissed(false);
+            }
             setDownloadState(parsed);
         };
 
@@ -403,9 +442,13 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 : `omrtech-android-${versionInfo.version}.apk`
         : "GenAlpha-OMR-Update";
 
-    // Sync saved/resumable/active download state from native disk/service
+    // Sync saved/resumable/active download state only when a newer release actually exists
     const syncNativeDownloadState = useCallback(async () => {
         if (!versionInfo || activeTarget === "ios") return;
+        if (!isNewerVersion(versionInfo.version, currentVersion)) {
+            setDownloadState(INITIAL_DOWNLOAD_STATE);
+            return;
+        }
         try {
             if (typeof window !== "undefined" && window.GenAlphaNative?.getUpdateDownloadState) {
                 const rawJson = window.GenAlphaNative.getUpdateDownloadState(
@@ -414,7 +457,14 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                 );
                 if (rawJson) {
                     const parsed = normalizeProgressPayload(JSON.parse(rawJson));
-                    if (parsed) setDownloadState(parsed);
+                    if (
+                        parsed &&
+                        isDownloadStateRelevantForVersion(parsed, currentVersion, versionInfo.version)
+                    ) {
+                        setDownloadState(parsed);
+                    } else {
+                        setDownloadState(INITIAL_DOWNLOAD_STATE);
+                    }
                 }
                 return;
             }
@@ -425,12 +475,19 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
                     filename: suggestedUpdateFilename,
                 });
                 const parsed = normalizeProgressPayload(raw);
-                if (parsed) setDownloadState(parsed);
+                if (
+                    parsed &&
+                    isDownloadStateRelevantForVersion(parsed, currentVersion, versionInfo.version)
+                ) {
+                    setDownloadState(parsed);
+                } else {
+                    setDownloadState(INITIAL_DOWNLOAD_STATE);
+                }
             }
         } catch {
             // Non-fatal in pure browser dev mode
         }
-    }, [activeTarget, downloadUrl, suggestedUpdateFilename, versionInfo]);
+    }, [activeTarget, currentVersion, downloadUrl, suggestedUpdateFilename, versionInfo]);
 
     useEffect(() => {
         syncNativeDownloadState();
@@ -468,6 +525,7 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             return;
         }
 
+        setIsPillDismissed(false);
         setDownloadState((prev) => ({
             ...prev,
             stage: "downloading",
@@ -592,62 +650,88 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
         }
     };
 
-    // Floating background download pill when modal is minimized while a download is active/ready/paused
+    const hasAvailableUpdate = Boolean(
+        versionInfo && isNewerVersion(versionInfo.version, currentVersion)
+    );
+
+    // Floating background download pill when modal is minimized while a real newer download is active/ready/paused
     if (!isOpen) {
+        const stateRelevant = isDownloadStateRelevantForVersion(
+            downloadState,
+            currentVersion,
+            versionInfo?.version
+        );
         const showFloatingPill =
-            downloadState.stage === "downloading" ||
-            downloadState.stage === "reconnecting" ||
-            downloadState.stage === "verifying" ||
-            downloadState.stage === "installing" ||
-            downloadState.stage === "paused" ||
-            downloadState.stage === "ready";
+            stateRelevant &&
+            !isPillDismissed &&
+            (isActivelyDownloading ||
+                (hasAvailableUpdate &&
+                    (downloadState.stage === "paused" || downloadState.stage === "ready")));
         if (!showFloatingPill) return null;
 
+        const canDismissPill =
+            downloadState.stage === "ready" || downloadState.stage === "paused";
         const pillSpeed = formatDownloadSpeed(downloadState.speedBps);
         return (
-            <button
-                type="button"
-                onClick={() => setIsOpen(true)}
-                className="fixed bottom-4 right-4 z-[9990] flex items-center gap-2.5 px-4 py-2.5 rounded-2xl shadow-xl border border-indigo-200 bg-primary text-white text-xs font-black tracking-tight hover:bg-primary/95 transition-all cursor-pointer"
-            >
-                {downloadState.stage === "ready" ? (
-                    <>
-                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                        <span>Update Ready — Tap to Install</span>
-                    </>
-                ) : downloadState.stage === "installing" ? (
-                    <>
-                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
-                        <span>Installing &amp; Restarting...</span>
-                    </>
-                ) : downloadState.stage === "verifying" ? (
-                    <>
-                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-300 animate-pulse" />
-                        <span>Verifying Package (99%)...</span>
-                    </>
-                ) : downloadState.stage === "paused" ? (
-                    <>
-                        <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-                        <span>Update Paused ({downloadState.percent}%) — Resume</span>
-                    </>
-                ) : downloadState.stage === "reconnecting" ? (
-                    <>
-                        <span className="h-2.5 w-2.5 rounded-full bg-amber-300 animate-ping" />
-                        <span>Waiting for Network ({downloadState.percent}% saved)</span>
-                    </>
-                ) : (
-                    <>
-                        <svg className="h-3.5 w-3.5 animate-spin text-emerald-300" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                        </svg>
-                        <span>
-                            Updating {downloadState.percent}%
-                            {pillSpeed ? ` • ${pillSpeed}` : ""}
-                        </span>
-                    </>
+            <div className="fixed bottom-20 lg:bottom-4 right-4 z-40 flex items-center gap-1.5 rounded-2xl shadow-xl border border-indigo-200 bg-primary text-white text-xs font-black tracking-tight pr-1.5">
+                <button
+                    type="button"
+                    onClick={() => setIsOpen(true)}
+                    className="flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 hover:opacity-95 transition-opacity cursor-pointer"
+                >
+                    {downloadState.stage === "ready" ? (
+                        <>
+                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                            <span>Update Ready — Tap to Install</span>
+                        </>
+                    ) : downloadState.stage === "installing" ? (
+                        <>
+                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
+                            <span>Installing &amp; Restarting...</span>
+                        </>
+                    ) : downloadState.stage === "verifying" ? (
+                        <>
+                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-300 animate-pulse" />
+                            <span>Verifying Package (99%)...</span>
+                        </>
+                    ) : downloadState.stage === "paused" ? (
+                        <>
+                            <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                            <span>Update Paused ({downloadState.percent}%) — Resume</span>
+                        </>
+                    ) : downloadState.stage === "reconnecting" ? (
+                        <>
+                            <span className="h-2.5 w-2.5 rounded-full bg-amber-300 animate-ping" />
+                            <span>Waiting for Network ({downloadState.percent}% saved)</span>
+                        </>
+                    ) : (
+                        <>
+                            <svg className="h-3.5 w-3.5 animate-spin text-emerald-300" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                            </svg>
+                            <span>
+                                Updating {downloadState.percent}%
+                                {pillSpeed ? ` • ${pillSpeed}` : ""}
+                            </span>
+                        </>
+                    )}
+                </button>
+                {canDismissPill && (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setIsPillDismissed(true);
+                        }}
+                        className="h-7 w-7 rounded-xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                        title="Hide notification"
+                        aria-label="Hide update notification"
+                    >
+                        ×
+                    </button>
                 )}
-            </button>
+            </div>
         );
     }
 
@@ -971,6 +1055,43 @@ export function UpdateChecker({ isOnline }: UpdateCheckerProps) {
             </div>
         </div>
     );
+}
+
+/**
+ * Extracts a `major.minor.patch` semver string from an installer filename
+ * such as `omrtech-windows-0.1.7-x64-setup.exe` or `omrtech-android-0.1.7.apk`.
+ */
+export function extractVersionFromFilename(fileName?: string | null): string | null {
+    if (!fileName) return null;
+    const match = String(fileName).match(/(?:^|[^0-9])(\d+\.\d+\.\d+)(?:$|[^0-9])/);
+    return match?.[1] ?? null;
+}
+
+/**
+ * Prevents already-installed / older cached installers on disk from triggering
+ * a false "Update Ready — Tap to Install" banner when the app is already up to date.
+ */
+export function isDownloadStateRelevantForVersion(
+    state: Pick<DownloadState, "stage" | "fileName">,
+    currentVersion: string,
+    latestVersion?: string | null
+): boolean {
+    if (!state || state.stage === "idle") return false;
+    const isActivelyRunning =
+        state.stage === "downloading" ||
+        state.stage === "reconnecting" ||
+        state.stage === "verifying" ||
+        state.stage === "installing";
+
+    if (latestVersion && !isNewerVersion(latestVersion, currentVersion)) {
+        return false;
+    }
+
+    const fileVer = extractVersionFromFilename(state.fileName);
+    if (fileVer && !isNewerVersion(fileVer, currentVersion) && !isActivelyRunning) {
+        return false;
+    }
+    return true;
 }
 
 /**

@@ -1,4 +1,8 @@
+import pkg from "../../package.json";
+
 export type AppPlatform = "android" | "ios" | "windows" | "macos" | "linux" | "web";
+
+export const APP_VERSION: string = String(pkg.version || "0.1.8").trim();
 
 export interface AppRuntimeInfo {
     version: string;
@@ -64,13 +68,13 @@ export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
                     normalizedPlatform === "linux";
 
             return {
-                version: raw?.version || "0.1.7",
+                version: raw?.version || APP_VERSION,
                 platform: normalizedPlatform,
                 isDesktop,
             };
         } catch {
             return {
-                version: "0.1.7",
+                version: APP_VERSION,
                 platform: fallback.platform,
                 isDesktop: fallback.isDesktop,
             };

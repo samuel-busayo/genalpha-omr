@@ -34,6 +34,7 @@ import {
 } from "../lib/auth";
 import { IS_DEV_BUILD, getPortalBaseUrl, resolvePortalAssetUrl } from "../lib/config";
 import { getThemeMode, setThemeMode, THEME_CHANGED_EVENT, type ThemeMode } from "../lib/theme";
+import { useAppVersion } from "../lib/useAppVersion";
 import { DevServerConfig } from "./DevServerConfig";
 import { triggerAppUpdateCheck } from "./UpdateChecker";
 
@@ -71,6 +72,7 @@ export function Login({
     const [showServerConfig, setShowServerConfig] = useState(IS_DEV_BUILD);
     const [activePortalUrl, setActivePortalUrl] = useState(() => getPortalBaseUrl());
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
+    const appVersion = useAppVersion();
 
     useEffect(() => {
         const onThemeChange = () => setThemeModeState(getThemeMode());
@@ -240,14 +242,14 @@ export function Login({
                 : "Unified Portal & App Sign In";
 
     return (
-        <div className="h-screen w-full bg-white overflow-hidden flex font-sans">
+        <div className="h-dvh w-full bg-white overflow-hidden flex font-sans">
             {/* Left side: Scrollable Form (start-aligned so top school logo is never clipped off-screen) */}
-            <div className="flex w-full flex-col px-4 sm:px-8 lg:flex-none lg:w-[480px] xl:w-[520px] lg:px-12 xl:px-16 bg-white z-20 relative shadow-2xl h-full overflow-y-auto safe-area-pt safe-area-pb">
+            <div className="flex w-full flex-col gap-4 px-4 sm:px-8 lg:flex-none lg:w-[480px] xl:w-[520px] lg:px-12 xl:px-16 bg-white z-20 relative shadow-2xl h-full overflow-y-auto overflow-x-hidden safe-area-pt safe-area-pb-ime">
                 <div className="mx-auto my-auto w-full max-w-sm sm:max-w-md flex flex-col items-center text-center py-6 sm:py-8">
                     {/* Brand / School Logo */}
                     <div className="flex flex-col items-center mb-3 sm:mb-4 shrink-0">
                         {schoolConfig?.logoUrl ? (
-                            <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-white border border-slate-200 shadow-sm p-1.5 flex items-center justify-center overflow-hidden">
+                            <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl omr-brand-badge bg-white border border-slate-200 shadow-sm p-1.5 flex items-center justify-center overflow-hidden">
                                 <img
                                     src={getFullLogoUrl(schoolConfig.logoUrl) || ""}
                                     alt={`${schoolConfig.name} Logo`}
@@ -255,14 +257,14 @@ export function Login({
                                 />
                             </div>
                         ) : (
-                            <div className="flex items-center justify-center">
+                            <div className="inline-flex items-center justify-center rounded-2xl omr-brand-badge bg-white border border-slate-200 px-4 py-2 shadow-sm">
                                 <img
                                     src="/brand-logo.png"
                                     alt="GenAlpha OMR"
                                     onError={(e) => {
                                         e.currentTarget.src = "/icon.png";
                                     }}
-                                    className="h-16 w-auto max-w-[240px] object-contain drop-shadow-sm"
+                                    className="h-14 w-auto max-w-[220px] object-contain"
                                 />
                             </div>
                         )}
@@ -382,9 +384,9 @@ export function Login({
                                                 value={subdomainInput}
                                                 onChange={(e) => setSubdomainInput(e.target.value)}
                                                 placeholder="e.g. kingsway"
-                                                className="flex-1 h-11 bg-transparent px-2.5 text-sm font-bold text-slate-900 focus:outline-none"
+                                                className="flex-1 min-w-0 h-11 bg-transparent px-2.5 text-sm font-bold text-slate-900 focus:outline-none"
                                             />
-                                            <span className="px-3 text-[11px] font-mono font-bold text-slate-500 bg-slate-100 h-11 flex items-center border-l border-slate-200">
+                                            <span className="px-2.5 sm:px-3 text-[11px] font-mono font-bold text-slate-500 bg-slate-100 h-11 flex items-center border-l border-slate-200 shrink-0">
                                                 .omrtech.app
                                             </span>
                                         </div>
@@ -562,9 +564,10 @@ export function Login({
                             <button
                                 type="button"
                                 onClick={() => triggerAppUpdateCheck()}
+                                title={`Check for App Updates (v${appVersion})`}
                                 className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-slate-700 transition"
                             >
-                                <RefreshCw className="h-3 w-3" /> Updates
+                                <RefreshCw className="h-3 w-3" /> Updates (v{appVersion})
                             </button>
                             <button
                                 type="button"
@@ -603,6 +606,9 @@ export function Login({
                                 />
                             </div>
                         )}
+                        <p className="text-[10px] font-bold text-slate-400 text-center tracking-wider pt-1">
+                            GenAlpha OMR Engine v{appVersion}
+                        </p>
                     </div>
                 </div>
             </div>

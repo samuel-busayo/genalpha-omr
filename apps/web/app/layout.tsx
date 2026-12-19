@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { CURRENT_OMR_APP_VERSION } from "@/lib/app-version";
+import { getTenantInfo, resolveTenant } from "@/lib/tenant";
+import { hexToHsl } from "@/lib/utils";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { Suspense } from "react";
@@ -62,19 +66,43 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/icon.png?v=0.1.7", type: "image/png" },
-      { url: "/favicon.ico?v=0.1.7", sizes: "any" },
+      { url: `/icon.png?v=${CURRENT_OMR_APP_VERSION}`, type: "image/png" },
+      { url: `/favicon.ico?v=${CURRENT_OMR_APP_VERSION}`, sizes: "any" },
     ],
-    shortcut: "/favicon.ico?v=0.1.7",
-    apple: "/icon.png?v=0.1.7",
+    shortcut: `/favicon.ico?v=${CURRENT_OMR_APP_VERSION}`,
+    apple: `/icon.png?v=${CURRENT_OMR_APP_VERSION}`,
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  let tenantCss = "";
+  try {
+    const headerList = await headers();
+    const subdomain = (headerList.get("x-subdomain") || "").trim().toLowerCase();
+    if (subdomain) {
+      const tenant = await resolveTenant(subdomain);
+      const info = getTenantInfo(tenant);
+      if (info && (info.themePrimary || info.themeSecondary)) {
+        let vars = "";
+        if (info.themePrimary) {
+          const primaryHsl = hexToHsl(info.themePrimary);
+          vars += `--primary: ${primaryHsl}; --ring: ${primaryHsl};`;
+        }
+        if (info.themeSecondary) {
+          const secondaryHsl = hexToHsl(info.themeSecondary);
+          vars += `--secondary: ${secondaryHsl}; --accent: ${secondaryHsl};`;
+        }
+        tenantCss = `:root, .dark { ${vars} }`;
+      }
+    }
+  } catch {
+    // Non-request static render fallback keeps default palette cleanly
+  }
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -84,6 +112,12 @@ export default function RootLayout({
           href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap"
           rel="stylesheet"
         />
+        {tenantCss && (
+          <style
+            id="omr-tenant-theme"
+            dangerouslySetInnerHTML={{ __html: tenantCss }}
+          />
+        )}
       </head>
       <body
         className={cn(

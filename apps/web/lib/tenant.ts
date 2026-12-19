@@ -66,36 +66,36 @@ export async function isSubdomainAvailable(subdomain: string): Promise<{ availab
 
 export type TenantResolution =
   | {
-      type: "GROUP";
-      group: {
-        id: string;
-        name: string;
-        subdomain: string;
-        email: string | null;
-        logoUrl: string | null;
-        themePrimary: string | null;
-        themeSecondary: string | null;
-        status: string;
-        suspensionReason: string | null;
-        maxCampuses: number;
-      };
-      campuses: Array<{
-        id: string;
-        name: string;
-        campusName: string | null;
-        subdomain: string;
-        status: string;
-      }>;
-    }
+    type: "GROUP";
+    group: {
+      id: string;
+      name: string;
+      subdomain: string;
+      email: string | null;
+      logoUrl: string | null;
+      themePrimary: string | null;
+      themeSecondary: string | null;
+      status: string;
+      suspensionReason: string | null;
+      maxCampuses: number;
+    };
+    campuses: Array<{
+      id: string;
+      name: string;
+      campusName: string | null;
+      subdomain: string;
+      status: string;
+    }>;
+  }
   | {
-      type: "CAMPUS_DIRECT";
-      school: any;
-      group: any;
-    }
+    type: "CAMPUS_DIRECT";
+    school: any;
+    group: any;
+  }
   | {
-      type: "SINGLE_SCHOOL";
-      school: any;
-    }
+    type: "SINGLE_SCHOOL";
+    school: any;
+  }
   | null;
 
 /**
@@ -198,6 +198,39 @@ export const resolveTenant = cache(async (subdomain: string): Promise<TenantReso
   return null;
 });
 
+export interface BrandableTenantEntity {
+  logoUrl?: string | null;
+  themePrimary?: string | null;
+  themeSecondary?: string | null;
+}
+
+/**
+ * Canonical branding precedence shared across Portal SSR, OMR APIs, and Desktop/Mobile sync:
+ * When a campus belongs to a SchoolGroup, group-level branding governed by the School Director
+ * always takes precedence over per-campus defaults so all roles see the exact same brand theme.
+ */
+export function resolveEffectiveSchoolBranding(
+  school?: BrandableTenantEntity | null,
+  group?: BrandableTenantEntity | null
+): {
+  logoUrl: string | null;
+  themePrimary: string | null;
+  themeSecondary: string | null;
+} {
+  if (group) {
+    return {
+      logoUrl: group.logoUrl || school?.logoUrl || null,
+      themePrimary: group.themePrimary || school?.themePrimary || null,
+      themeSecondary: group.themeSecondary || school?.themeSecondary || null,
+    };
+  }
+  return {
+    logoUrl: school?.logoUrl || null,
+    themePrimary: school?.themePrimary || null,
+    themeSecondary: school?.themeSecondary || null,
+  };
+}
+
 export interface UnifiedTenantInfo {
   type: "GROUP" | "CAMPUS_DIRECT" | "SINGLE_SCHOOL";
   id: string;
@@ -237,14 +270,15 @@ export function getTenantInfo(tenant: TenantResolution): UnifiedTenantInfo | nul
     };
   }
   if (tenant.type === "CAMPUS_DIRECT") {
+    const branding = resolveEffectiveSchoolBranding(tenant.school, tenant.group);
     return {
       type: "CAMPUS_DIRECT",
       id: tenant.school.id,
       name: tenant.group?.name || tenant.school.name,
       subdomain: tenant.school.subdomain || tenant.group?.subdomain || "",
-      logoUrl: tenant.group?.logoUrl || tenant.school.logoUrl,
-      themePrimary: tenant.group?.themePrimary || tenant.school.themePrimary,
-      themeSecondary: tenant.group?.themeSecondary || tenant.school.themeSecondary,
+      logoUrl: branding.logoUrl,
+      themePrimary: branding.themePrimary,
+      themeSecondary: branding.themeSecondary,
       status: tenant.school.status,
       suspensionReason: tenant.school.suspensionReason || null,
       campuses: [{

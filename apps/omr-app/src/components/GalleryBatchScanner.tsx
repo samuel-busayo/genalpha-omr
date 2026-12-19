@@ -406,7 +406,7 @@ export function GalleryBatchScanner({
 
     return (
         <div className="fixed inset-0 z-50 bg-slate-50 text-slate-900 flex flex-col">
-            <div className="bg-white border-b border-slate-200 shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <div className="bg-white border-b border-slate-200 shrink-0 safe-area-header-pt">
                 <div className="max-w-5xl mx-auto w-full px-4 py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                         <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
@@ -546,7 +546,7 @@ export function GalleryBatchScanner({
             </div>
 
             {finished && (
-                <div className="bg-white border-t border-slate-200 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <div className="bg-white border-t border-slate-200 shrink-0 safe-area-pb">
                     <div className="max-w-5xl mx-auto w-full px-4 py-3 flex justify-end">
                         <button
                             type="button"

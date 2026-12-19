@@ -6,6 +6,7 @@ import {
 } from "@/lib/omr-portal-helpers";
 import { normalizeMarkingMode, resolveExamPeriodLabels } from "@/lib/omr-sheets";
 import { decryptPassword } from "@/lib/password-vault";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 
 export async function OPTIONS() {
     return omrOptionsResponse();
@@ -20,7 +21,17 @@ export async function GET(req: Request) {
         const [school, students, examiners, admins, classes, subjects] = await Promise.all([
             db.school.findUnique({
                 where: { id: schoolId },
-                include: { group: { select: { name: true, subdomain: true, logoUrl: true } } },
+                include: {
+                    group: {
+                        select: {
+                            name: true,
+                            subdomain: true,
+                            logoUrl: true,
+                            themePrimary: true,
+                            themeSecondary: true,
+                        },
+                    },
+                },
             }),
             db.studentProfile.findMany({
                 where: { schoolId },
@@ -193,9 +204,7 @@ export async function GET(req: Request) {
                     name: school.name,
                     campusName: school.campusName || null,
                     subdomain: school.group?.subdomain || school.subdomain,
-                    logoUrl: school.logoUrl || school.group?.logoUrl || null,
-                    themePrimary: school.themePrimary,
-                    themeSecondary: school.themeSecondary,
+                    ...resolveEffectiveSchoolBranding(school, school.group),
                     status: school.status,
                     email: school.email,
                     phone: school.phone,

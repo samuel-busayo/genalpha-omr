@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { CreateAdminForm } from "./create-admin-form";
 import { AdministratorsTable } from "./administrators-table";
@@ -36,6 +37,8 @@ export default async function AdministratorsPage() {
                 campusName: true,
                 groupId: true,
                 themePrimary: true,
+                themeSecondary: true,
+                group: { select: { themePrimary: true, themeSecondary: true } },
             },
         }),
         db.user.findMany({
@@ -53,7 +56,8 @@ export default async function AdministratorsPage() {
     ]);
 
     const isMultiCampus = Boolean(school?.groupId);
-    const themePrimary = school?.themePrimary || "#1d4ed8";
+    const themePrimary =
+        resolveEffectiveSchoolBranding(school, school?.group).themePrimary || "#141f52";
 
     const totalAdmins = admins.length;
     const approvedAdmins = admins.filter((a) => a.adminProfile?.isApproved !== false).length;

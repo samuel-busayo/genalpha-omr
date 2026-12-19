@@ -24,6 +24,7 @@ import {
     type SchoolConfig,
 } from "../../lib/auth";
 import { getThemeMode, setThemeMode, type ThemeMode } from "../../lib/theme";
+import { useAppVersion } from "../../lib/useAppVersion";
 
 interface WelcomeGatewayProps {
     onSchoolConnected: (
@@ -69,6 +70,7 @@ export function WelcomeGateway({
         null
     );
     const [subdomainInput, setSubdomainInput] = useState("");
+    const appVersion = useAppVersion();
     const [isConnecting, setIsConnecting] = useState(false);
     const [connectError, setConnectError] = useState<string | null>(null);
     const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
@@ -137,9 +139,9 @@ export function WelcomeGateway({
                     : "Connect School";
 
     return (
-        <div className="h-screen w-full bg-white overflow-y-auto flex flex-col justify-between px-5 sm:px-10 py-6 safe-area-pt safe-area-pb font-sans transition-colors">
+        <div className="h-dvh w-full bg-white overflow-y-auto overflow-x-hidden flex flex-col justify-between gap-6 px-4 sm:px-10 safe-area-pt safe-area-pb-ime font-sans transition-colors">
             {/* Minimal Top Bar — NO portal branding banner yet */}
-            <header className="max-w-3xl w-full mx-auto flex items-center justify-between gap-3 shrink-0">
+            <header className="max-w-3xl w-full mx-auto flex items-center justify-between gap-2.5 min-w-0 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                     <img
                         src="/icon.png"
@@ -428,9 +430,9 @@ export function WelcomeGateway({
                                         if (connectError) setConnectError(null);
                                     }}
                                     placeholder="yourschool"
-                                    className="flex-1 h-12 bg-transparent px-3 text-sm sm:text-base font-semibold text-slate-900 focus:outline-none"
+                                    className="flex-1 min-w-0 h-12 bg-transparent px-2.5 sm:px-3 text-sm sm:text-base font-semibold text-slate-900 focus:outline-none"
                                 />
-                                <span className="px-3.5 h-12 flex items-center text-xs font-mono font-semibold text-slate-500 bg-slate-100 border-l border-slate-200 shrink-0">
+                                <span className="px-2.5 sm:px-3.5 h-12 flex items-center text-[11px] sm:text-xs font-mono font-semibold text-slate-500 bg-slate-100 border-l border-slate-200 shrink-0">
                                     .omrtech.app
                                 </span>
                             </div>
@@ -477,7 +479,7 @@ export function WelcomeGateway({
             <footer className="max-w-3xl w-full mx-auto pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-400 shrink-0">
                 <span className="flex items-center gap-1.5 font-medium">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                    GenAlpha OMR v0.1.7
+                    GenAlpha OMR v{appVersion}
                 </span>
                 <button
                     type="button"

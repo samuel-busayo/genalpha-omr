@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { omrJson, omrOptionsResponse } from "@/lib/omr-cors";
 import { requireCampusPortalAuth } from "@/lib/omr-portal-helpers";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 
 export async function OPTIONS() {
     return omrOptionsResponse();
@@ -27,7 +28,17 @@ export async function GET(req: Request) {
         ] = await Promise.all([
             db.school.findUnique({
                 where: { id: schoolId },
-                include: { group: { select: { name: true, subdomain: true, logoUrl: true } } },
+                include: {
+                    group: {
+                        select: {
+                            name: true,
+                            subdomain: true,
+                            logoUrl: true,
+                            themePrimary: true,
+                            themeSecondary: true,
+                        },
+                    },
+                },
             }),
             db.studentProfile.count({ where: { schoolId } }),
             db.user.count({ where: { schoolId, role: "EXAMINER", isActive: true } }),
@@ -77,9 +88,7 @@ export async function GET(req: Request) {
                 name: school.name,
                 campusName: school.campusName || null,
                 subdomain: school.group?.subdomain || school.subdomain,
-                logoUrl: school.logoUrl || school.group?.logoUrl || null,
-                themePrimary: school.themePrimary,
-                themeSecondary: school.themeSecondary,
+                ...resolveEffectiveSchoolBranding(school, school.group),
                 status: school.status,
                 email: school.email,
                 phone: school.phone,

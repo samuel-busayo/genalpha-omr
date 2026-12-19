@@ -22,6 +22,7 @@ import {
 import type { AppUserSession } from "../../lib/auth";
 import { resolvePortalAssetUrl } from "../../lib/config";
 import { portalFetch } from "../../lib/portalApi";
+import { useAppVersion } from "../../lib/useAppVersion";
 import {
     buildPortalCacheKey,
     getCachedPortalData,
@@ -82,6 +83,7 @@ export function DirectorDashboard({
     } | null>(null);
 
     const [overview, setOverview] = useState<any>(() => cachedSeed?.overview || null);
+    const appVersion = useAppVersion();
     const [campusesData, setCampusesData] = useState<any>(() => cachedSeed?.campuses || null);
     const [staffData, setStaffData] = useState<any>(() => cachedSeed?.staff || null);
     const [examsData, setExamsData] = useState<any>(() => cachedSeed?.exams || null);
@@ -297,10 +299,10 @@ export function DirectorDashboard({
 
     if (inspectCampus) {
         return (
-            <div className="h-screen w-screen flex flex-col overflow-hidden">
-                <div className="bg-amber-500 text-slate-950 px-4 py-2 flex items-center justify-between text-xs font-black shrink-0">
-                    <span className="truncate">
-                        Director Campus View: Managing {inspectCampus.name}
+            <div className="h-dvh w-screen flex flex-col overflow-hidden">
+                <div className="bg-amber-500 text-slate-950 px-3 sm:px-4 pb-2 safe-area-header-pt flex items-center justify-between gap-2 text-xs font-black shrink-0 border-b border-amber-600/20">
+                    <span className="truncate min-w-0 flex-1">
+                        Campus View: {inspectCampus.name}
                     </span>
                     <button
                         type="button"
@@ -308,9 +310,11 @@ export function DirectorDashboard({
                             setInspectCampus(null);
                             loadBootstrap(false);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-950 text-white px-3 py-1 text-[11px] font-black"
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-950 text-white px-2.5 sm:px-3 py-1.5 text-[11px] font-black shrink-0"
                     >
-                        <ArrowLeft className="h-3.5 w-3.5" /> Back to Director Overview
+                        <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                        <span className="sm:hidden">Back</span>
+                        <span className="hidden sm:inline">Back to Director Overview</span>
                     </button>
                 </div>
                 <div className="flex-1 min-h-0">
@@ -319,9 +323,14 @@ export function DirectorDashboard({
                             ...user,
                             schoolId: inspectCampus.id,
                             campusName: inspectCampus.name,
+                            schoolLogoUrl: overview?.group?.logoUrl || user.schoolLogoUrl || null,
+                            themePrimary: overview?.group?.themePrimary || user.themePrimary || null,
+                            themeSecondary:
+                                overview?.group?.themeSecondary || user.themeSecondary || null,
                         }}
                         token={token}
                         campusOverrideId={inspectCampus.id}
+                        hideTopSafeArea
                         onSignOut={onSignOut}
                     />
                 </div>
@@ -447,7 +456,7 @@ export function DirectorDashboard({
                     <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="flex items-center gap-3.5 min-w-0">
                             {(overview?.group?.logoUrl || user.schoolLogoUrl) && (
-                                <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                                <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-slate-200 omr-brand-badge bg-white p-1.5 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
                                     <img
                                         src={
                                             resolvePortalAssetUrl(
@@ -599,8 +608,8 @@ export function DirectorDashboard({
                                         </div>
                                         <span
                                             className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${c.status === "ACTIVE"
-                                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                                    : "bg-rose-50 text-rose-700 border border-rose-200"
+                                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                : "bg-rose-50 text-rose-700 border border-rose-200"
                                                 }`}
                                         >
                                             {c.status}
@@ -686,8 +695,8 @@ export function DirectorDashboard({
                                         </h3>
                                         <span
                                             className={`px-2 py-0.5 rounded-full text-[10px] font-black ${c.status === "ACTIVE"
-                                                    ? "bg-emerald-100 text-emerald-800"
-                                                    : "bg-rose-100 text-rose-800"
+                                                ? "bg-emerald-100 text-emerald-800"
+                                                : "bg-rose-100 text-rose-800"
                                                 }`}
                                         >
                                             {c.status}
@@ -916,7 +925,7 @@ export function DirectorDashboard({
                                                         onClick={() => {
                                                             navigator.clipboard
                                                                 ?.writeText(ex.revealedPassword)
-                                                                .catch(() => {});
+                                                                .catch(() => { });
                                                             setCopiedStaffKey(ex.id);
                                                             setTimeout(
                                                                 () =>
@@ -1138,9 +1147,9 @@ export function DirectorDashboard({
                                             }
                                             style={{ backgroundColor: hex }}
                                             className={`h-7 w-7 rounded-lg border-2 transition ${settingsForm.themePrimary.toLowerCase() ===
-                                                    hex.toLowerCase()
-                                                    ? "border-slate-900 scale-110"
-                                                    : "border-white"
+                                                hex.toLowerCase()
+                                                ? "border-slate-900 scale-110"
+                                                : "border-white"
                                                 }`}
                                             aria-label={`Select primary color ${hex}`}
                                         />
@@ -1176,9 +1185,9 @@ export function DirectorDashboard({
                                             }
                                             style={{ backgroundColor: hex }}
                                             className={`h-7 w-7 rounded-lg border-2 transition ${settingsForm.themeSecondary.toLowerCase() ===
-                                                    hex.toLowerCase()
-                                                    ? "border-slate-900 scale-110"
-                                                    : "border-white"
+                                                hex.toLowerCase()
+                                                ? "border-slate-900 scale-110"
+                                                : "border-white"
                                                 }`}
                                             aria-label={`Select accent color ${hex}`}
                                         />
@@ -1200,7 +1209,7 @@ export function DirectorDashboard({
 
                         <div className="flex items-center gap-4 pt-1">
                             {settingsForm.logoUrl && (
-                                <div className="h-14 w-14 rounded-2xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+                                <div className="h-14 w-14 rounded-2xl border border-slate-200 omr-brand-badge bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
                                     <img
                                         src={
                                             resolvePortalAssetUrl(settingsForm.logoUrl) ||
@@ -1244,7 +1253,7 @@ export function DirectorDashboard({
                                 Application Version
                             </p>
                             <p className="text-sm font-black text-slate-900">
-                                GenAlpha OMR v0.1.7
+                                GenAlpha OMR v{appVersion}
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                                 Check for newer desktop or Android releases directly without signing out.

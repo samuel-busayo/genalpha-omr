@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+    extractVersionFromFilename,
     formatBytesMb,
     formatDownloadEta,
     formatDownloadSpeed,
+    isDownloadStateRelevantForVersion,
     isNewerVersion,
 } from "../../components/UpdateChecker";
 
@@ -36,6 +38,53 @@ describe("UpdateChecker resumable download helpers", () => {
         expect(isNewerVersion("0.1.7", "0.1.7")).toBe(false);
         expect(isNewerVersion("0.1.6", "0.1.7")).toBe(false);
         expect(isNewerVersion("0.2.0", "0.1.9")).toBe(true);
+    });
+
+    it("extracts semver versions from installer filenames cleanly", () => {
+        expect(extractVersionFromFilename("omrtech-windows-0.1.7-x64-setup.exe")).toBe("0.1.7");
+        expect(extractVersionFromFilename("omrtech-windows-0.1.8-x64.msi")).toBe("0.1.8");
+        expect(extractVersionFromFilename("omrtech-android-0.1.7.apk")).toBe("0.1.7");
+        expect(extractVersionFromFilename("GenAlpha-OMR-Update.exe")).toBeNull();
+    });
+
+    it("rejects stale ready/paused update states when the app is already up to date", () => {
+        // Cached installer from current version (0.1.7) when running 0.1.7 must never show Update Ready
+        expect(
+            isDownloadStateRelevantForVersion(
+                { stage: "ready", fileName: "omrtech-windows-0.1.7-x64-setup.exe" },
+                "0.1.7",
+                "0.1.7"
+            )
+        ).toBe(false);
+        expect(
+            isDownloadStateRelevantForVersion(
+                { stage: "ready", fileName: "omrtech-android-0.1.7.apk" },
+                "0.1.7",
+                null
+            )
+        ).toBe(false);
+        expect(
+            isDownloadStateRelevantForVersion(
+                { stage: "paused", fileName: "omrtech-windows-0.1.6-x64.msi" },
+                "0.1.7",
+                null
+            )
+        ).toBe(false);
+        // Legitimate newer release ready/paused MUST still show
+        expect(
+            isDownloadStateRelevantForVersion(
+                { stage: "ready", fileName: "omrtech-windows-0.1.8-x64-setup.exe" },
+                "0.1.7",
+                "0.1.8"
+            )
+        ).toBe(true);
+        expect(
+            isDownloadStateRelevantForVersion(
+                { stage: "idle", fileName: "omrtech-windows-0.1.8-x64-setup.exe" },
+                "0.1.7",
+                "0.1.8"
+            )
+        ).toBe(false);
     });
 });
 

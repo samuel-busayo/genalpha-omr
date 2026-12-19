@@ -329,8 +329,8 @@ export function ScanReviewModal({
     };
 
     return (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 flex flex-col justify-end sm:justify-center sm:p-4">
-            <div className="bg-white rounded-t-3xl sm:rounded-3xl max-h-[94vh] w-full max-w-4xl lg:max-w-6xl mx-auto flex flex-col overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex flex-col justify-end sm:justify-center sm:p-4 safe-area-pt">
+            <div className="bg-white rounded-t-3xl sm:rounded-3xl max-h-[90dvh] w-full max-w-4xl lg:max-w-6xl mx-auto flex flex-col overflow-hidden shadow-2xl">
                 {/* Header */}
                 <div
                     className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${wrongSheetError
@@ -842,7 +842,7 @@ export function ScanReviewModal({
                 </div>
 
                 {/* Sticky Footer Actions */}
-                <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+                <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5 shrink-0 safe-area-pb">
                     {wrongSheetError ? (
                         <>
                             <div className="flex items-center gap-2">

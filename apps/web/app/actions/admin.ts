@@ -398,6 +398,7 @@ export async function updateSchoolName(formData: FormData) {
             }
         });
 
+        revalidatePath("/", "layout");
         revalidatePath("/admin/settings");
         revalidatePath("/admin/exams");
         revalidatePath("/admin");
@@ -607,6 +608,7 @@ export async function updateSchoolInfo(input: {
         });
 
         revalidatePath("/admin/school-info");
+        revalidatePath("/", "layout");
         revalidatePath("/admin/settings");
         revalidatePath("/admin/exams");
         revalidatePath("/admin");

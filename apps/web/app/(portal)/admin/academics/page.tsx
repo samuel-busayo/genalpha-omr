@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { AcademicsTabs } from "./academics-tabs";
 
@@ -24,7 +25,13 @@ export default async function AcademicsPage() {
     const [school, sessions, classes, subjects, gradingSystems] = await Promise.all([
         db.school.findUnique({
             where: { id: schoolId },
-            select: { name: true, campusName: true, themePrimary: true },
+            select: {
+                name: true,
+                campusName: true,
+                themePrimary: true,
+                themeSecondary: true,
+                group: { select: { themePrimary: true, themeSecondary: true } },
+            },
         }),
         (db as any).academicSession.findMany({
             where: { schoolId },
@@ -83,7 +90,8 @@ export default async function AcademicsPage() {
         0
     );
 
-    const schoolThemeColor = school?.themePrimary || "#1d4ed8";
+    const effectiveBranding = resolveEffectiveSchoolBranding(school, school?.group);
+    const schoolThemeColor = effectiveBranding.themePrimary || "#141f52";
 
     return (
         <div className="space-y-6 pb-12">
@@ -108,20 +116,18 @@ export default async function AcademicsPage() {
 
                 <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-center">
                     <span
-                        className={`inline-flex items-center text-xs font-bold px-3 py-1.5 rounded-lg border ${
-                            activeSession
+                        className={`inline-flex items-center text-xs font-bold px-3 py-1.5 rounded-lg border ${activeSession
                                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                                 : "bg-amber-50 border-amber-200 text-amber-800"
-                        }`}
+                            }`}
                     >
                         Session: {activeSession ? activeSession.name : "None Active"}
                     </span>
                     <span
-                        className={`inline-flex items-center text-xs font-bold px-3 py-1.5 rounded-lg border ${
-                            activeTerm
+                        className={`inline-flex items-center text-xs font-bold px-3 py-1.5 rounded-lg border ${activeTerm
                                 ? "bg-sky-50 border-sky-200 text-sky-800"
                                 : "bg-amber-50 border-amber-200 text-amber-800"
-                        }`}
+                            }`}
                     >
                         Term: {activeTerm ? activeTerm.name : "None Active"}
                     </span>

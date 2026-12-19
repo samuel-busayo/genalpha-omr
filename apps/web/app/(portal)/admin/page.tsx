@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import { prisma as db } from "@/lib/db";
 import { formatStudentListName } from "@/lib/utils";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
@@ -162,9 +163,9 @@ export default async function AdminDashboardPage() {
     const activeTerm = activeSessionData?.terms?.[0] ? activeSessionData.terms[0].name : "Not Set";
     const adminName = dbUser?.name || user.name || "Administrator";
     const roleTitle = dbUser?.adminProfile?.roleTitle || "School Administrator";
-    const schoolLogoUrl = schoolInfo?.logoUrl || schoolInfo?.group?.logoUrl || null;
-    const schoolThemeColor =
-        schoolInfo?.themePrimary || schoolInfo?.group?.themePrimary || "hsl(var(--primary))";
+    const effectiveBranding = resolveEffectiveSchoolBranding(schoolInfo, schoolInfo?.group);
+    const schoolLogoUrl = effectiveBranding.logoUrl;
+    const schoolThemeColor = effectiveBranding.themePrimary || "hsl(var(--primary))";
     const needsOnboarding = schoolInfo && schoolInfo.onboardingCompleted === false && classCount === 0;
 
     const maleCount = Array.isArray(genderStats)
@@ -204,8 +205,8 @@ export default async function AdminDashboardPage() {
                     schoolName={schoolInfo?.group?.name || schoolInfo?.name || "Your Institution"}
                     campusName={schoolInfo?.campusName}
                     isMultiCampusChild={Boolean(schoolInfo?.groupId)}
-                    initialPrimary={schoolInfo?.themePrimary || schoolInfo?.group?.themePrimary}
-                    initialSecondary={schoolInfo?.themeSecondary || schoolInfo?.group?.themeSecondary}
+                    initialPrimary={effectiveBranding.themePrimary}
+                    initialSecondary={effectiveBranding.themeSecondary}
                 />
             )}
 
@@ -622,8 +623,8 @@ export default async function AdminDashboardPage() {
                                                     </span>
                                                     <span
                                                         className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${exam.status === "PUBLISHED"
-                                                                ? "bg-emerald-100 text-emerald-800"
-                                                                : "bg-amber-100 text-amber-800"
+                                                            ? "bg-emerald-100 text-emerald-800"
+                                                            : "bg-amber-100 text-amber-800"
                                                             }`}
                                                     >
                                                         {exam.status}

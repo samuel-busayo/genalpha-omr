@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Download, X, Smartphone, Monitor, Package, ArrowUpRight } from "lucide-react";
 import { Button } from "./ui/button";
+import { CURRENT_OMR_APP_VERSION } from "@/lib/app-version";
 
 interface FloatingReleaseState {
   version: string;
@@ -24,9 +25,9 @@ interface FloatingReleaseState {
 export function CbtDownloadButton({ role }: { role?: string }) {
   const [isVisible, setIsVisible] = useState(false);
   const [release, setRelease] = useState<FloatingReleaseState>({
-    version: "0.1.1",
+    version: CURRENT_OMR_APP_VERSION,
     downloads: {
-      android: "/downloads/omrtech-android-0.1.1.apk",
+      android: `/downloads/omrtech-android-${CURRENT_OMR_APP_VERSION}.apk`,
       ios: "/api/omr/download/ios",
       windowsExe: "/api/omr/download/windows-exe",
       windowsMsi: "/api/omr/download/windows-msi",

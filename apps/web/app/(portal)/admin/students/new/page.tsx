@@ -1,6 +1,7 @@
 import { prisma as db } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { resolveEffectiveSchoolBranding } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { ArrowLeft, UserPlus } from "lucide-react";
@@ -19,7 +20,12 @@ export default async function AddStudentPage() {
     const [school, rawClasses] = await Promise.all([
         db.school.findUnique({
             where: { id: user.schoolId },
-            select: { name: true, themePrimary: true }
+            select: {
+                name: true,
+                themePrimary: true,
+                themeSecondary: true,
+                group: { select: { themePrimary: true, themeSecondary: true } },
+            },
         }),
         db.class.findMany({
             where: { schoolId: user.schoolId },
@@ -35,7 +41,8 @@ export default async function AddStudentPage() {
         })
     ]);
 
-    const schoolThemeColor = school?.themePrimary || "#1d4ed8";
+    const schoolThemeColor =
+        resolveEffectiveSchoolBranding(school, school?.group).themePrimary || "#141f52";
     const classes = rawClasses.map(c => ({ id: c.id, name: c.name }));
     const arms = rawClasses.flatMap(c => c.arms);
 
